@@ -1,0 +1,10 @@
+[Unit]
+Description=FinnancialDaemon Analysts daily scan schedule (set by you)
+
+[Timer]
+# Supplied by YOU at install time (--scan-calendar); there is no default. systemd calendar syntax, see `man systemd.time`.
+OnCalendar=@SCAN_CALENDAR@
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,50 @@
+# Linux smoke checklist
+
+Everything below could **not** be tested on the macOS development machine (stubs and lint only). Run it on the real server after `./setup.sh --profile server`.
+Tick each line; a failure goes into the troubleshooting table of `docs/deploy_ubuntu.md`. No command here prints a secret.
+
+```
+# 1. platform
+lsb_release -rs                                   # 22.04 or 24.04
+python3.12 --version
+systemd-analyze --version | head -1               # RestartSteps= needs >= 254; the units work without it
+
+# 2. units lint (the test suite skipped this off Linux)
+cd /opt/findaemon/InfraSetup
+systemd-analyze verify /etc/systemd/system/findaemon*.service /etc/systemd/system/findaemon*.timer /etc/systemd/system/findaemon.target
+systemd-analyze security findaemon-eventhub findaemon-datafeeder findaemon-newsfeeder findaemon-waker | tail -n 12   # informational scores
+
+# 3. services
+systemctl is-active findaemon-eventhub findaemon-datafeeder findaemon-newsfeeder findaemon-waker   # four times "active"
+systemctl list-timers 'findaemon-*'
+ss -ltnp | grep -E ':(8701|8703|8704|5432)\b'      # every line must show 127.0.0.1 or [::1]; nothing on 0.0.0.0
+sudo -u findaemon curl -s -m 5 https://example.com -o /dev/null -w '%{http_code}\n'   # waker/feeders: reachable (expected 200); eventhub is the loopback-only one:
+sudo systemd-run --pty -p User=findaemon -p IPAddressDeny=any -p IPAddressAllow=localhost curl -s -m 5 -o /dev/null -w '%{http_code}\n' https://example.com   # expect failure (000), proves the directive
+
+# 4. sandbox really applied
+systemctl show findaemon-eventhub -p NoNewPrivileges -p ProtectSystem -p ProtectHome -p IPAddressDeny -p User
+sudo -u findaemon test -w /opt/findaemon/EventHub && echo "BAD: code is writable by the service"   # expect no output
+sudo -u findaemon test -r /var/lib/findaemon/eventhub/secrets && echo ok-readable-by-owner
+test -r /var/lib/findaemon/eventhub/secrets && echo "BAD: readable by you" ; true                  # you are not findaemon: expect no output
+
+# 5. PostgreSQL and TimescaleDB
+sudo -u postgres psql -Atc "show listen_addresses; show shared_preload_libraries"                  # localhost ; ...timescaledb...
+sudo -u postgres psql -Atc "select rolname,rolsuper,rolcreatedb,rolcreaterole,rolconnlimit from pg_roles where rolname in ('datafeeder','newsfeeder')"   # f|f|f
+sudo -u postgres psql -d datafeeder -Atc "select extname from pg_extension where extname='timescaledb'"
+sudo -u postgres psql -d datafeeder_test -Atc "select extname from pg_extension where extname='timescaledb'"
+./setup.sh --verify                               # services, health, roles, and the Postgres + Timescale test suites on <db>_test (counts printed)
+
+# 6. backup and restore
+sudo systemctl start findaemon-backup && journalctl -u findaemon-backup -n 20 --no-pager
+ls -l /srv/findaemon-backup/*/                    # folders drwx------, files -rw-------
+( cd "$(ls -d /srv/findaemon-backup/2*Z | tail -n1)" && sha256sum -c MANIFEST.sha256 )
+# restore drill on a COPY (never on live data): restore.sh --snapshot SNAP --home /tmp/restore-drill --db <relpath> --yes   (make /tmp/restore-drill/<dir> first)
+sudo systemctl start findaemon-tokencheck && journalctl -u findaemon-tokencheck -n 5 --no-pager   # only if installed
+
+# 7. the off-box command (if any): run the backup unit and check the remote
+# 8. reboot test: sudo reboot; then repeat steps 3 and 5 (units are enabled, PostgreSQL first)
+# 9. waker: sudo -u findaemon /opt/findaemon/Analysts/.venv/bin/analysts --home /var/lib/findaemon/analysts waker status   # lists what is unset; nothing wakes yet
+```
+
+Not verified anywhere yet: apt/PGDG/Timescale package names on a real 22.04 and 24.04; the deadsnakes path; `psql`'s `\password` prompt through `sudo -u postgres ... -f -`;
+`ProtectHome=yes` with your launcher; whether each reader re-reads a rotated token; the off-box command; the backup unit's SQLite read access to WAL databases under `ProtectSystem=strict`.

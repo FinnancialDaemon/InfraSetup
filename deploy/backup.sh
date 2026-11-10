@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# FinnancialDaemon backup: every SQLite database (online, with the sqlite3 backup API) and a pg_dump of each feeder's
+# PostgreSQL database, into a new time-stamped folder under a directory YOU choose, with a SHA-256 manifest.
+#
+#   deploy/backup.sh --backup-dir DIR [--home DIR] [--offbox-cmd CMD | env FINDAEMON_OFFBOX_CMD_FILE=FILE] [--dry-run]
+#
+# Rules: it NEVER deletes or overwrites anything (retention is yours: it only prints a prune suggestion); folders are mode 700,
+# files 600; no default backup directory; a failure exits non-zero and says so on stderr (journald when run by systemd);
+# a snapshot is built as <stamp>.partial and renamed to <stamp> only when complete, so a half backup is never mistaken for a
+# good one. The PostgreSQL password and DSN are never printed and never put in an argument list (deploy/pgrun.py).
+# Exit: 0 ok, 1 failed, 2 usage, 3 local backup ok but the off-box step failed.
+# Bash 3.2 compatible.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKUP_DIR=""; HOME_DIR="${FINDAEMON_HOME:-/var/lib/findaemon}"; OFFBOX_CMD=""; DRY=0
+PY="${PYTHON:-python3}"
+OFFBOX_FILE="${FINDAEMON_OFFBOX_CMD_FILE:-}"
+
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "backup: error: $*" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --backup-dir) [ $# -ge 2 ] || die "--backup-dir needs a value"; BACKUP_DIR="$2"; shift ;;
+    --home) [ $# -ge 2 ] || die "--home needs a value"; HOME_DIR="$2"; shift ;;
+    --offbox-cmd) [ $# -ge 2 ] || die "--offbox-cmd needs a value"; OFFBOX_CMD="$2"; shift ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "backup: unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+[ -n "$BACKUP_DIR" ] || { echo "backup: --backup-dir is required (there is no default)" >&2; exit 2; }
+[ -d "$HOME_DIR" ] || die "data home not found: $HOME_DIR"
+if [ -z "$OFFBOX_CMD" ] && [ -n "$OFFBOX_FILE" ] && [ -f "$OFFBOX_FILE" ]; then OFFBOX_CMD="$(cat "$OFFBOX_FILE")"; fi
+
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+SNAP="$BACKUP_DIR/$STAMP"; PART="$SNAP.partial"
+if [ -e "$SNAP" ] || [ -e "$PART" ]; then die "$SNAP already exists; nothing was overwritten (wait a second and retry)"; fi
+
+# what to back up: SQLite files (never inside secrets/) and the feeders' Postgres DSN files
+DBS="$(find "$HOME_DIR" -maxdepth 5 -type f \( -name events.db -o -name market.db -o -name news.db -o -name analysts.db -o -name '*-auth.db' \) \
+  -not -path '*/secrets/*' 2>/dev/null | sort)"
+DSNS=""
+for p in datafeeder newsfeeder; do
+  [ -f "$HOME_DIR/$p/secrets/pg.dsn" ] && DSNS="$DSNS $HOME_DIR/$p/secrets/pg.dsn"
+done
+[ -n "$DBS$DSNS" ] || die "no database found under $HOME_DIR"
+
+echo "backup: snapshot $SNAP"
+if [ "$DRY" -eq 1 ]; then
+  echo "backup: dry run, nothing is written. It would copy:"
+  for f in $DBS; do echo "  sqlite  $f"; done
+  for d in $DSNS; do echo "  pg_dump $("$PY" "$HERE/pgrun.py" --print-dbname "$d")   (connection from $d, not shown)"; done
+  [ -n "$OFFBOX_CMD" ] && echo "  then the off-box command (not shown)"
+  exit 0
+fi
+
+command -v "$PY" >/dev/null 2>&1 || die "$PY not found"
+( umask 077; mkdir -p "$BACKUP_DIR"; mkdir "$PART" )
+chmod 700 "$BACKUP_DIR" 2>/dev/null || true   # only tightens our own directory; fails harmlessly on one we do not own
+chmod 700 "$PART"
+mkdir -m 700 "$PART/sqlite"
+
+n=0
+for f in $DBS; do
+  rel="${f#"$HOME_DIR"/}"
+  # a readable flat name: eventhub__instances__default__events.db
+  flat="$(printf '%s' "$rel" | sed 's#/#__#g')"
+  "$PY" "$HERE/sqlite_backup.py" "$f" "$PART/sqlite/$flat" || die "SQLite backup failed for $rel (the partial snapshot $PART was kept)"
+  echo "backup: sqlite ok  $rel"
+  n=$((n + 1))
+done
+m=0
+if [ -n "$DSNS" ]; then
+  command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found but a PostgreSQL backend is configured (apt install postgresql-client-16)"
+  mkdir -m 700 "$PART/postgres"
+  for d in $DSNS; do
+    name="$("$PY" "$HERE/pgrun.py" --print-dbname "$d")"
+    "$PY" "$HERE/pgrun.py" --pg-env "$d" -- pg_dump --format=custom --no-password --file "$PART/postgres/$name.dump" \
+      || die "pg_dump failed for database $name (the partial snapshot $PART was kept)"
+    chmod 600 "$PART/postgres/$name.dump"
+    echo "backup: postgres ok  $name"
+    m=$((m + 1))
+  done
+fi
+
+# manifest: sha256sum-style lines, relative paths, so  cd SNAPSHOT && sha256sum -c MANIFEST.sha256  works
+( cd "$PART" && : > MANIFEST.sha256 && chmod 600 MANIFEST.sha256
+  find . -type f ! -name MANIFEST.sha256 | sed 's#^\./##' | sort | while IFS= read -r rel; do
+    printf '%s  %s\n' "$(sha256_of "$rel")" "$rel" >> MANIFEST.sha256
+  done )
+mv "$PART" "$SNAP"
+echo "backup: done: $n SQLite and $m PostgreSQL database(s) in $SNAP (manifest MANIFEST.sha256)"
+echo "backup: nothing is ever deleted by this script. Retention is yours; to list snapshots older than 30 days, review:"
+echo "  find '$BACKUP_DIR' -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mtime +30 -print"
+
+if [ -n "$OFFBOX_CMD" ]; then
+  echo "backup: running the off-box command (not shown; it receives FINDAEMON_BACKUP_DIR and FINDAEMON_BACKUP_ROOT)"
+  if FINDAEMON_BACKUP_DIR="$SNAP" FINDAEMON_BACKUP_ROOT="$BACKUP_DIR" sh -c "$OFFBOX_CMD"; then
+    echo "backup: off-box ok"
+  else
+    echo "backup: ERROR: the off-box command failed; the local snapshot $SNAP is complete" >&2
+    exit 3
+  fi
+else
+  echo "backup: no off-box command set (local copy only)"
+fi

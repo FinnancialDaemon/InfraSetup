@@ -1,0 +1,34 @@
+# Fails (visible in `systemctl --failed` and journald) when any token expires within the window you chose at install time.
+[Unit]
+Description=FinnancialDaemon token expiry check
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+ExecStart=/usr/local/lib/findaemon/tokencheck.sh --within-days @TOKEN_WINDOW_DAYS@ --home @FINDAEMON_HOME@ --code-dir @CODE_DIR@
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=findaemon-tokencheck
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINDAEMON_HOME@
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+IPAddressDeny=any
+IPAddressAllow=localhost

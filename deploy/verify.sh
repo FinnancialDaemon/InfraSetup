@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Verify a FinnancialDaemon server: services active, health endpoints "ready", PostgreSQL roles connect, and the PostgreSQL +
+# TimescaleDB test suites of DataFeeder and NewsFeeder pass against a THROWAWAY database (<db>_test), never the production one.
+#
+#   deploy/verify.sh [--home DIR] [--code-dir DIR] [--user NAME] [--tools-dir DIR] [--skip NAME]... [--no-tests]
+#     --home       data home (default $FINDAEMON_HOME or /var/lib/findaemon)
+#     --code-dir   where the checkouts are (default /opt/findaemon)
+#     --user       the service user that owns the secrets; commands that read them run as it with sudo (default findaemon;
+#                  empty string = run as the current user, for a single-user setup)
+#     --skip NAME  datafeeder, newsfeeder, eventhub or analysts
+#     --no-tests   skip the test suites (they take a minute)
+#   The test DSNs are read from <home>/<feeder>/secrets/pg-test.dsn (mode 600, made by setup.sh from the DBA role script with
+#   dbname <db>_test) and handed to pytest through the environment (DATAFEEDER_TEST_PG_DSN / NEWSFEEDER_TEST_PG_DSN) by
+#   pgrun.py. Nothing prints a DSN or a password; pytest output is scrubbed of postgresql:// strings.
+# Exit 0 only when nothing failed. Bash 3.2 compatible.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOME_DIR="${FINDAEMON_HOME:-/var/lib/findaemon}"; CODE="/opt/findaemon"; SVC="findaemon"; TOOLS=""; TESTS=1
+SKIP=" "; PY="${PYTHON:-python3}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --home) HOME_DIR="$2"; shift ;;
+    --code-dir) CODE="$2"; shift ;;
+    --user) SVC="$2"; shift ;;
+    --tools-dir) TOOLS="$2"; shift ;;
+    --skip) SKIP="$SKIP$2 "; shift ;;
+    --no-tests) TESTS=0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "verify: unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ -z "$TOOLS" ]; then if [ -f /usr/local/lib/findaemon/pgrun.py ] && [ -n "$SVC" ]; then TOOLS=/usr/local/lib/findaemon; else TOOLS="$HERE"; fi; fi
+
+NFAIL=0; NOK=0; NSKIP=0
+ok()   { NOK=$((NOK + 1)); echo "ok    - $*"; }
+bad()  { NFAIL=$((NFAIL + 1)); echo "FAIL  - $*"; }
+skp()  { NSKIP=$((NSKIP + 1)); echo "skip  - $*"; }
+skipped() { case "$SKIP" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+as_svc() { if [ -z "$SVC" ] || [ "$(id -un)" = "$SVC" ]; then "$@"; else sudo -u "$SVC" "$@"; fi; }
+scrub() { sed -E 's#postgres(ql)?://[^[:space:]"'"'"']*#postgresql://***#g'; }
+
+echo "== services"
+for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder waker:analysts; do
+  unit="${u%%:*}"; proj="${u##*:}"
+  skipped "$proj" && { skp "findaemon-$unit (skipped)"; continue; }
+  if command -v systemctl >/dev/null 2>&1; then
+    if systemctl is-active --quiet "findaemon-$unit.service" 2>/dev/null; then ok "findaemon-$unit.service is active"
+    else bad "findaemon-$unit.service is not active (journalctl -u findaemon-$unit -n 50)"; fi
+  else skp "findaemon-$unit: systemctl not found"; fi
+done
+
+echo "== health (must say ready)"
+for e in eventhub:8704 newsfeeder:8701 datafeeder:8703; do
+  proj="${e%%:*}"; port="${e##*:}"
+  skipped "$proj" && { skp "$proj health (skipped)"; continue; }
+  body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/v1/health" 2>/dev/null || true)"
+  if printf '%s' "$body" | grep -Eq '"status": *"ready"'; then ok "$proj on 127.0.0.1:$port is ready"
+  else bad "$proj on 127.0.0.1:$port did not answer ready"; fi
+done
+
+echo "== PostgreSQL roles and test suites"
+for e in datafeeder:DATAFEEDER:DataFeeder newsfeeder:NEWSFEEDER:NewsFeeder; do
+  proj="${e%%:*}"; rest="${e#*:}"; envp="${rest%%:*}"; dir="${rest##*:}"
+  skipped "$proj" && { skp "$proj postgres (skipped)"; continue; }
+  sec="$HOME_DIR/$proj/secrets"
+  if ! as_svc test -f "$sec/pg.dsn" 2>/dev/null; then skp "$proj: no PostgreSQL connection file ($sec/pg.dsn): SQLite backend"; continue; fi
+  who="$(as_svc "$PY" "$TOOLS/pgrun.py" --pg-env "$sec/pg.dsn" -- psql -X -At --no-password -c 'select current_user' 2>/dev/null)"
+  if [ -n "$who" ]; then ok "$proj: role $who connects to its database"; else bad "$proj: the role cannot connect (pg_isready; journalctl -u postgresql)"; fi
+  [ "$TESTS" -eq 1 ] || { skp "$proj test suite (--no-tests)"; continue; }
+  if ! as_svc test -f "$sec/pg-test.dsn" 2>/dev/null; then bad "$proj: $sec/pg-test.dsn is missing (re-run setup.sh --server to create the <db>_test database)"; continue; fi
+  pt="$CODE/$dir/.venv/bin/pytest"
+  if [ ! -x "$pt" ]; then bad "$proj: $pt not found (run $dir/install.sh --with-tests --with-postgres)"; continue; fi
+  out="$(mktemp "${TMPDIR:-/tmp}/verify.XXXXXX")"; chmod 600 "$out"
+  ( cd "$CODE/$dir" && as_svc env PYTHONDONTWRITEBYTECODE=1 "$PY" "$TOOLS/pgrun.py" --require-db-suffix _test --dsn-env "${envp}_TEST_PG_DSN" "$sec/pg-test.dsn" -- \
+      "$pt" -q -p no:cacheprovider -rs ) > "$out" 2>&1
+  rc=$?
+  summary="$(grep -E '^(=+ )?[0-9]+ (passed|failed|skipped|error)|passed|failed' "$out" | tail -n 1 | scrub)"
+  passed="$(printf '%s' "$summary" | grep -Eo '[0-9]+ passed' | grep -Eo '[0-9]+' || echo 0)"
+  failed="$(printf '%s' "$summary" | grep -Eo '[0-9]+ failed' | grep -Eo '[0-9]+' || echo 0)"
+  skippedn="$(printf '%s' "$summary" | grep -Eo '[0-9]+ skipped' | grep -Eo '[0-9]+' || echo 0)"
+  if [ "$rc" -eq 0 ] && [ -n "$summary" ]; then ok "$proj tests on its <db>_test database: $passed passed, $failed failed, $skippedn skipped"
+  else bad "$proj tests on its <db>_test database: rc=$rc, $passed passed, $failed failed, $skippedn skipped"; grep -E '^(FAILED|ERROR)' "$out" | scrub | head -n 20; fi
+  ts="$(grep -i 'SKIPPED.*timescale' "$out" | scrub | head -n 1)"
+  if [ "$proj" = datafeeder ]; then
+    if [ -n "$ts" ]; then echo "      TimescaleDB tests were SKIPPED: the extension is not in the test database ($ts)"
+    elif [ "$rc" -eq 0 ]; then echo "      TimescaleDB tests ran (no skip for the extension)"; fi
+  fi
+  rm -f "$out"
+done
+
+echo
+echo "verify: $NOK ok, $NFAIL failed, $NSKIP skipped"
+[ "$NFAIL" -eq 0 ]

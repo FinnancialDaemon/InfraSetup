@@ -1,0 +1,37 @@
+# Queue today's Analysts daily scan (`analysts waker scan`: once per UTC day, safe to call twice; the running waker applies the
+# person's limits and cost cap). Run by findaemon-scan.timer. Writes only analysts.db.
+[Unit]
+Description=FinnancialDaemon Analysts daily scan request
+After=findaemon-waker.service
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=@CODE_DIR@/Analysts/.venv/bin/analysts --home @FINDAEMON_HOME@/analysts --instance default waker scan
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=findaemon-scan
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINDAEMON_HOME@
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+IPAddressDeny=any
+IPAddressAllow=localhost

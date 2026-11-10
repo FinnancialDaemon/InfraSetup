@@ -1,0 +1,11 @@
+[Unit]
+Description=FinnancialDaemon backup schedule
+
+[Timer]
+# Supplied at install time (--backup-calendar, shown in the plan); systemd calendar syntax, see `man systemd.time`.
+OnCalendar=@BACKUP_CALENDAR@
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,223 @@
+# Deploying FinnancialDaemon on an Ubuntu server
+
+A runbook for **Ubuntu 22.04 or 24.04 LTS** with systemd system units, a dedicated non-login account, a local PostgreSQL + TimescaleDB,
+nightly local backups and an optional off-box copy. An agent doing this for you should follow `docs/AGENT_PLAYBOOK.md` (stages and gates);
+this page is the reference for what the installer does and how to operate the result.
+Nothing here places orders: the system predicts and analyses, real orders stay manual. A design for splitting the agents from the
+services by Unix identity is in `docs/role_separation.md` (not approved, not implemented: everything below runs as ONE service account).
+
+**Verified vs not.** The installer, the units, the backup, restore (SQLite), token-expiry check and verify scripts are tested offline
+with stubs on macOS (`tests/test_deploy.sh`). Nothing was run on Linux, with a real `sudo`, apt, systemd or PostgreSQL yet: the first
+real run is the test. `docs/linux_smoke.md` is the list of commands that close that gap.
+
+## 1. What you get
+
+| Thing | Where |
+|---|---|
+| service account (no login shell) | `findaemon` (`--service-user`) |
+| code (clones, one `.venv` each; owned by the installing user, read-only to the services) | `/opt/findaemon/{DataFeeder,NewsFeeder,EventHub,Analysts,agentic_trading}` |
+| data homes, tokens, DSN files (owner `findaemon`, homes 750, `secrets/` 700, files 600) | `/var/lib/findaemon/{datafeeder,newsfeeder,eventhub,analysts,trading}` |
+| helper scripts the units call (root-owned) | `/usr/local/lib/findaemon/` |
+| units | `/etc/systemd/system/findaemon-{eventhub,datafeeder,newsfeeder,waker}.service`, `findaemon.target`, `findaemon-backup.{service,timer}`, optional `findaemon-scan.*`, `findaemon-tokencheck.*` |
+| off-box command (if set) | `/etc/findaemon/offbox.cmd` (root:findaemon, 640) |
+| PostgreSQL 16 (PGDG), TimescaleDB, one least-privilege role per feeder | roles `datafeeder`, `newsfeeder`; databases of the same names plus `datafeeder_test`, `newsfeeder_test` |
+
+Ports (all loopback): NewsFeeder 8701, DataFeeder 8703, EventHub 8704, PostgreSQL 5432.
+Registrar: not built; `setup.sh` has a commented placeholder and clones nothing. agentic_trading is installed by the profile but has no unit and the
+engine is not started (no new wiring to it; its home is `/var/lib/findaemon/trading`).
+
+## 2. Before you start
+
+- A normal user with `sudo` (not root). The installer runs as that user and asks before every `sudo`.
+- Access to the repositories (private ones: `gh auth login` or an SSH key for that user).
+- Decisions only you can make (the installer has no default for them): the **backup directory** (outside `/home`, ideally another disk), whether
+  there is an **off-box command**, the **scan time** (or none), the **token warning window** in days (or none), and, for OpenCode, your **model endpoint,
+  key file and model names**. Passwords for the two database roles are typed by you at psql's hidden prompt.
+- Python 3.12: in the Ubuntu 24.04 archive. On **22.04** it is not: the installer explains the **deadsnakes PPA** (community-run, installs as root), asks, and
+  refuses to add it under `--yes` unless you also pass `--allow-deadsnakes`. Alternative: build Python 3.12 yourself, or use 24.04.
+- `ufw` (or whatever firewall): the services listen on 127.0.0.1 only, so **nothing needs opening**. If you enable ufw, keep SSH allowed first:
+  `sudo ufw allow OpenSSH && sudo ufw enable`. Do not open 8701/8703/8704/5432. PostgreSQL is set to `listen_addresses = 'localhost'` by the installer.
+- Remote access to a port (say to browse the health endpoint or an MCP server from your laptop): an SSH tunnel, never an open port:
+  `ssh -N -L 8704:127.0.0.1:8704 you@server` then `curl http://127.0.0.1:8704/v1/health` locally.
+- `InfraSetup` itself: clone it somewhere the service account can read (for example `/opt/findaemon/InfraSetup`), not in a 750 home directory: the
+  OpenCode generator runs as the service account.
+
+## 3. Install
+
+```
+git clone <InfraSetup URL> /opt/findaemon/InfraSetup && cd /opt/findaemon/InfraSetup     # as your user; sudo mkdir/chown first if /opt/findaemon is root's
+./setup.sh --profile server --backup-dir /srv/findaemon-backup --dry-run  [--offbox-cmd '...'] [--scan-calendar '*-*-* 21:30:00'] [--token-check-days 10] \
+           [--oc endpoint-url https://HOST/v1 --oc key-file /path/key --oc model-operator NAME]
+```
+
+Read the whole list with the person: every `sudo` and `apt` line, the PGDG and Timescale repositories (keys pinned with `signed-by`), the roles, the units.
+Then the same command without `--dry-run`. Steps, in order, each shown and approved before it runs (`--yes` alone is refused; `--approve-sudo` lets `--yes` run
+the list you already read, but the role passwords still need a terminal):
+
+1. **Prerequisites** (`apt-get install ca-certificates curl gnupg git python3 python3.12 python3.12-venv`, plus the PPA on 22.04 if you agreed).
+2. **PostgreSQL**: PGDG repository and key, `postgresql-16` (or the version already installed), and with TimescaleDB the packagecloud repository and
+   `timescaledb-2-postgresql-<N>`; `listen_addresses = 'localhost'`; `shared_preload_libraries` gets `timescaledb` appended (a restart follows).
+3. **Account and folders** (`useradd --system`, modes above, helper scripts to `/usr/local/lib/findaemon`).
+4. **Checkouts** of the five projects (as you, so private clones work; read-only to the service).
+5. **Roles**: each project's `scripts/create_pg_role.sql`, run by the PostgreSQL superuser through `sudo -u postgres psql`: LOGIN only, no CREATEDB/CREATEROLE,
+   CONNECT+CREATE on its own database; `with_timescaledb=1` for DataFeeder; then the same script for `<db>_test`. psql asks for the password (hidden); the installer asks once
+   more to write the DSN files (it verifies the password by connecting). Files: `<home>/secrets/pg.dsn` and `pg-test.dsn`, mode 600, never printed, never overwritten.
+6. **Projects**: each `install.sh` (feeders with `--with-postgres --with-tests`), then each `setup.sh` **as the service account**. Nothing is enabled: providers,
+   sources and symbols stay empty until you add them.
+7. **Tokens** (section 5), **OpenCode config** if asked (section 9), **units** (section 6), **verify** (section 8).
+
+`./setup.sh` is safe to re-run: it keeps clones, token files and DSN files.
+
+## 4. What the installer will never do
+
+Print or log a token, DSN, password, API key or the off-box command; overwrite a token or DSN file; run `sudo` without showing it first; choose providers, sources,
+symbols, limits, a launcher, rules or a Lens for you; delete data (`uninstall` removes unit files only); use or require `claude`.
+
+## 5. Tokens
+
+Created only by each service's own CLI, as the service account, into mode-600 files. Default lifetime 30 days, maximum 90. A stale token **silently stops** the waker,
+an MCP tool or a feeder's sink, so set `--token-check-days` (section 6).
+
+| File (under `/var/lib/findaemon`) | Service, scope | Used by |
+|---|---|---|
+| `datafeeder/secrets/agents.token`, `newsfeeder/secrets/agents.token` | each feeder (one secret each) | your agents / curl |
+| `datafeeder/secrets/eventhub-publish.token`, `newsfeeder/secrets/eventhub-publish.token` | EventHub `publish`, bound to its source | each feeder's event sink |
+| `eventhub/secrets/eventhub.token` | EventHub `read,ack`, name `trading` | trading (only if trading is installed) |
+| `analysts/secrets/datafeeder.token`, `newsfeeder.token` | each feeder's default read scope (NewsFeeder: `read:untrusted`, the only one its routes accept), name `analysts` | `analysts mcp` |
+| `analysts/secrets/eventhub.token` | EventHub `read` only, name `analysts` | `analysts mcp` |
+| `analysts/secrets/waker.token` | EventHub `read,ack`, name `waker` | the waker only; never given to a launcher or an agent |
+| `<feeder>/secrets/mcp.token`, `eventhub/secrets/mcp.token` | `read` | OpenCode's MCP servers (only with `--register-opencode`) |
+| `trading/secrets/datafeeder.token` | DataFeeder `read`, name `trading` | trading |
+
+Two EventHub tokens for Analysts on purpose: agents never hold `ack`.
+
+### Token rotation (per token)
+
+`tokens rotate NAME [--grace 1h]` keeps the id, scopes and source, issues a **new secret** and lets the old one live for the grace period (feeders: at most 1 day).
+**The new secret is printed to stdout, never to a file by the CLI**, so redirect it into a private file yourself and never let it reach a terminal or a log:
+
+```
+H=/var/lib/findaemon
+sudo -u findaemon sh -c 'umask 077; /opt/findaemon/EventHub/.venv/bin/eventhub --home '$H'/eventhub tokens rotate waker --grace 1h \
+    > '$H'/analysts/secrets/waker.token.new && mv '$H'/analysts/secrets/waker.token.new '$H'/analysts/secrets/waker.token'
+sudo systemctl restart findaemon-waker          # long-running: re-reads the file only on start (restart to be sure)
+```
+
+Pattern for every row of the table: `<service CLI> --home <service home> tokens rotate <NAME> --grace 1h > <FILE>.new && mv <FILE>.new <FILE>`, then restart what reads it:
+
+| Rotated token | Restart |
+|---|---|
+| `analysts` (EventHub, DataFeeder, NewsFeeder) | nothing: `analysts mcp` starts per session. Check with a new session |
+| `waker` | `sudo systemctl restart findaemon-waker` |
+| `datafeeder-publish`, `newsfeeder-publish` | `sudo systemctl restart findaemon-datafeeder` / `findaemon-newsfeeder` (the sink reads the file per request; restart if in doubt) |
+| `mcp` | nothing (per session) |
+| `trading` | trading's own processes |
+| `agents` | whatever uses it |
+
+Always rotate **in place** (same name): a renamed waker token is a new hub consumer with a new cursor. Check: `sudo -u findaemon <cli> --home <home> tokens list` shows the new
+expiry (names, ids and dates only), then `./setup.sh --verify`. To drop a token: `tokens revoke NAME`, then remove its file. To create one that does not exist yet:
+`tokens create NAME --file PATH` (refuses to overwrite). Whether rotate restarts the 30-day clock and whether each reader re-reads its file without a restart were not verified here.
+
+## 6. systemd
+
+`--systemd` (the profile turns it on) installs the units from `deploy/systemd/`, runs `daemon-reload`, **enables** them and **starts them only with `--start`** (the profile starts them).
+
+- Services run the project's foreground command (`... run`) as `User=findaemon`, after `network-online.target` (feeders also after `postgresql.service`), `Restart=on-failure`,
+  `RestartSec=5s`, start-limit 5 in 300 s, logs to journald (`journalctl -u findaemon-eventhub -f`).
+- Hardening: `NoNewPrivileges`, `PrivateTmp`, `PrivateDevices`, `ProtectSystem=strict` with `ReadWritePaths=/var/lib/findaemon`, `ProtectHome=yes`, `ProtectKernel*`, `ProtectControlGroups`,
+  `RestrictAddressFamilies`, `SystemCallFilter=@system-service`, empty capability set, `UMask=0077`. `MemoryMax` and `TasksMax` are **commented examples**: size them, uncomment.
+  Check a unit's exposure with `systemd-analyze security findaemon-eventhub`.
+- **No secrets in units**: only token and DSN file paths exist (in the programs' own homes).
+- EventHub (and the scan unit) are loopback-only (`IPAddressDeny=any`, `IPAddressAllow=localhost`). The feeders and the **waker are left open on purpose**: the feeders fetch from the providers you
+  enable; the waker's **launcher** (for this server `opencode run ...`) must reach your model endpoint, and the launcher inherits the unit's sandbox.
+  Because of `ProtectHome=yes` a launcher must live outside `/home` (OpenCode installed system-wide, e.g. by the npm method of `bootstrap.sh`).
+- The waker unit runs `analysts ... waker run --token-file .../waker.token` (foreground, never `waker start`). It **wakes nothing** until you set its five limits, a rule and a launcher
+  (`sudo -u findaemon /opt/findaemon/Analysts/.venv/bin/analysts --home /var/lib/findaemon/analysts waker status` shows what is unset). The launcher line printed by the OpenCode generator is yours to set.
+- Timers: `findaemon-backup.timer` (default `*-*-* 03:15:00`, `--backup-calendar`), **`findaemon-scan.timer`** only if you pass `--scan-calendar` (no default), **`findaemon-tokencheck.timer`**
+  (daily) only if you pass `--token-check-days N`. A failing check or backup shows as a failed unit: `systemctl --failed`, `journalctl -u findaemon-backup -u findaemon-tokencheck`.
+- Control: `sudo systemctl start|stop|restart findaemon.target`, `systemctl list-timers 'findaemon-*'`.
+- **Remove**: `./setup.sh uninstall` (or `--remove-systemd`): `systemctl disable --now` every findaemon unit, then removes only the unit files and reloads. The user, `/var/lib/findaemon`, backups,
+  `/etc/findaemon` and the helper scripts stay.
+
+## 7. Backups
+
+`deploy/backup.sh` (run by `findaemon-backup.service`, or by hand: `sudo -u findaemon /usr/local/lib/findaemon/backup.sh --backup-dir DIR --home /var/lib/findaemon [--dry-run]`).
+
+- Every SQLite database (`events.db`, `market.db`, `news.db`, `analysts.db` and each `*-auth.db`) with SQLite's online **backup API** (never a file copy; safe while the service runs), integrity-checked;
+  `pg_dump --format=custom` of each feeder's PostgreSQL database, the password handed over through the environment only.
+- Into `DIR/<UTC stamp>/` (`sqlite/`, `postgres/`, `MANIFEST.sha256`): folders 700, files 600. Built as `<stamp>.partial` and renamed only when complete; a failure keeps the partial one,
+  exits non-zero and prints `backup: error` (journald: the unit fails).
+- **Never deletes anything.** Retention is yours: the script prints a `find ... -mtime +30 -print` suggestion; review it and delete by hand.
+- **Not in a backup**: tokens, DSN files, API keys (`secrets/` is excluded on purpose: tokens can be re-created, and a backup should not hold credentials). After a restore on a new
+  machine run `setup.sh` again (roles, DSN files, tokens).
+- Off-box: `--offbox-cmd 'CMD'` is stored in `/etc/findaemon/offbox.cmd` and run after a successful local backup with `FINDAEMON_BACKUP_DIR` (the snapshot) and `FINDAEMON_BACKUP_ROOT` set.
+  Examples (yours to choose, not defaults): `rclone copy "$FINDAEMON_BACKUP_DIR" remote:findaemon/"$(basename "$FINDAEMON_BACKUP_DIR")"` or `scp -r "$FINDAEMON_BACKUP_DIR" host:/backups/`. Keep its credentials in the tool's
+  own config file (mode 600, readable by `findaemon`), not in the command; the command text is never logged, but its own output is. A failing off-box step exits 3 and leaves the local snapshot intact.
+  The unit has network access for this reason.
+- Check a snapshot at any time: `cd DIR/<stamp> && sha256sum -c MANIFEST.sha256`.
+
+## 8. Verify
+
+`./setup.sh --verify` (or `deploy/verify.sh`): services active; `GET /v1/health` says `ready` on 8704, 8701, 8703; each feeder's PostgreSQL role connects; and it **runs the Postgres and TimescaleDB test suites
+of DataFeeder and NewsFeeder against `<db>_test`** (never the production database: the test DSN's database name must end in `_test`, checked before anything runs), with the DSNs read from
+`<home>/secrets/pg-test.dsn` and handed over through the environment (`DATAFEEDER_TEST_PG_DSN` / `NEWSFEEDER_TEST_PG_DSN`). It prints pass/fail/skip counts, says when the Timescale tests were skipped
+(extension missing in the test database), scrubs any `postgresql://` string from pytest's output, and exits non-zero on any failure. This is the "run the Postgres tests on the Linux server" item.
+
+## 9. OpenCode (no Claude Code on the server)
+
+`--register-opencode` runs `deploy/opencode/gen_opencode_config.sh` as the service account with **your** `--oc endpoint-url`, `--oc key-file`, `--oc model-operator` (asked when missing; no defaults) and any other
+generator option via `--oc NAME VALUE` (`model-coder`, `analyst-prompt`, `model-analyst`, ... see its `--help`). It writes `/var/lib/findaemon/opencode/opencode.json` and, with an analyst slot,
+`run-analyst.sh`, the argument for `analysts waker launcher set -- ...` (your decision, together with rules, limits and the Lens). It needs read tokens `mcp.token` for the three services; setup creates them
+when the flag is given. Details: `deploy/opencode/README.md`.
+
+## 10. Restore
+
+SQLite (tested for real in `tests/test_deploy.sh`):
+
+```
+sudo systemctl stop findaemon-eventhub                       # the service that owns the database
+sudo -u findaemon /usr/local/lib/findaemon/restore.sh \
+     --snapshot /srv/findaemon-backup/20261110T031500Z --home /var/lib/findaemon --db eventhub/instances/default/events.db
+sudo systemctl start findaemon-eventhub && curl -s http://127.0.0.1:8704/v1/health
+```
+
+`restore.sh` verifies the manifest and SQLite's integrity check, refuses if a process holds the file, asks (or `--yes`), **moves the current file aside** as `.pre-restore-<stamp>` (with its `-wal`/`-shm`) and writes
+the copy with the backup API, mode 600. It deletes nothing; remove the `.pre-restore-*` files yourself once satisfied. Database paths are as `find /var/lib/findaemon -name '*.db'` shows (`<project>/instances/<instance>/...`).
+
+PostgreSQL (the dump is a `pg_dump` custom-format file; **not exercised by the tests**, try it on a scratch database first):
+
+```
+sudo systemctl stop findaemon-datafeeder
+sudo -u postgres createdb datafeeder_restore -O datafeeder
+sudo -u postgres pg_restore --no-owner --role=datafeeder -d datafeeder_restore /srv/findaemon-backup/<stamp>/postgres/datafeeder.dump
+# check it, then swap: rename the databases (ALTER DATABASE ... RENAME TO ...) or restore into the real one after moving it aside; never DROP before the dump is verified
+sudo systemctl start findaemon-datafeeder
+```
+
+Dry-run your restore on a spare machine at least once.
+
+## 11. Updates
+
+```
+cd /opt/findaemon/<Project> && git pull --ff-only && ./install.sh [--with-postgres --with-tests]      # as the user who owns the checkout; pinned lock files
+sudo systemctl restart findaemon-<project>             # or findaemon.target
+./setup.sh --verify
+```
+
+`./setup.sh --profile server ...` can be re-run too: it keeps what exists. Read each project's changelog first; take a backup before a schema-changing update (`sudo systemctl start findaemon-backup`).
+
+## 12. Troubleshooting
+
+| Symptom | Look at |
+|---|---|
+| a unit is failed/restarting | `systemctl status findaemon-X`, `journalctl -u findaemon-X -n 100 --no-pager`; start-limit hit: `systemctl reset-failed findaemon-X` after fixing |
+| `status=226/NAMESPACE` | a `ReadWritePaths` directory does not exist (backup dir?) |
+| `status=203/EXEC` | the `.venv` is missing: run the project's `install.sh` |
+| `Permission denied` on a secrets file | the file must be owned by `findaemon`, mode 600; the services cannot read your own files; do not run setup steps as another user |
+| health not `ready` | `curl -s http://127.0.0.1:PORT/v1/health`; PostgreSQL feeders: `pg_isready -h localhost`; `journalctl -u postgresql` |
+| the waker does nothing | normal until limits, a rule and a launcher are set: `analysts waker status`; `analysts waker audit` |
+| waker/MCP/sink stopped after weeks | an expired token: `tokens list`; rotate (section 5); install the token-check timer |
+| `verify` reports the Timescale tests skipped | the extension is not in `<db>_test`: re-run the roles step (`with_timescaledb`), `shared_preload_libraries` and a PostgreSQL restart |
+| role password forgotten | remove `<home>/secrets/pg.dsn`, re-run `setup.sh`: it asks psql for a new one |
+| backup failed | `journalctl -u findaemon-backup`; a `.partial` folder is kept for inspection; nothing was deleted |
+| `setup.sh` stops at `--yes does not approve` | read the list, then `--approve-sudo` or run without `--yes` |
