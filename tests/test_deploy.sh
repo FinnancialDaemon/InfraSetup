@@ -212,8 +212,8 @@ check "pgrun --print-dbname prints only the name" '[ "$("$PY" "$D/pgrun.py" --pr
 echo "# tokencheck.sh"
 CODE="$T/code"; for e in DataFeeder:datafeeder EventHub:eventhub NewsFeeder:newsfeeder; do
   dir="${e%%:*}"; bin="${e##*:}"; mkdir -p "$CODE/$dir/.venv/bin" "$T/th/$bin"
-  d5="$("$PY" -c "import datetime; print(datetime.date.today()+datetime.timedelta(days=5))")"; d60="$("$PY" -c "import datetime; print(datetime.date.today()+datetime.timedelta(days=60))")"
-  dm="$("$PY" -c "import datetime; print(datetime.date.today()-datetime.timedelta(days=2))")"
+  d5="$("$PY" -c "import datetime; print(datetime.datetime.now(datetime.timezone.utc).date()+datetime.timedelta(days=5))")"; d60="$("$PY" -c "import datetime; print(datetime.datetime.now(datetime.timezone.utc).date()+datetime.timedelta(days=60))")"
+  dm="$("$PY" -c "import datetime; print(datetime.datetime.now(datetime.timezone.utc).date()-datetime.timedelta(days=2))")"
   {
     echo '#!/bin/sh'
     echo "echo 'agents               abc123 active   scopes=read expires=$d60 calls=3'"
