@@ -51,6 +51,9 @@ endpoint/key/models (`--register-opencode --oc ...`) are yours. **No Claude Code
    - where things go (checkouts of the four services, Analysts included, in `~/FinnancialDaemon`, then `~/agentic_trading`, data in `~/.findaemon`, trading home `~/.trading`);
    - the **Bearer token name** and your contact e-mail;
    - optionally, what to collect (providers, news sources, symbols). Left empty, nothing is enabled.
+     News sources can be typed one by one (`NAME:SECONDS`) or picked from NewsFeeder's shipped examples as `LIST:SECONDS` (names, numbers or `all`;
+     see `newsfeeder sources examples`), optionally allowing their hosts. For an unattended run set `NF_PICK="sec_press,fed_monetary:900"` and
+     `NF_ALLOW_SRC=1`; they become `--enable-sources` and `--allow-source-domains` on NewsFeeder's own `setup.sh` (needs NewsFeeder `main` from 2026-11-17 or later).
 3. **Shows a plan** and waits for your OK.
 4. **Prepares PostgreSQL** if asked: on macOS it installs it with Homebrew, creates the role (with permission to create databases) and writes the connection
    strings to private temp files that are deleted when the script ends; on Ubuntu it takes the server path (no CREATEDB role: the DBA scripts make a least-privilege role per feeder).

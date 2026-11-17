@@ -63,7 +63,7 @@ the list you already read, but the role passwords still need a terminal):
    CONNECT+CREATE on its own database; `with_timescaledb=1` for DataFeeder; then the same script for `<db>_test`. psql asks for the password (hidden); the installer asks once
    more to write the DSN files (it verifies the password by connecting). Files: `<home>/secrets/pg.dsn` and `pg-test.dsn`, mode 600, never printed, never overwritten.
 6. **Projects**: each `install.sh` (feeders with `--with-postgres --with-tests`), then each `setup.sh` **as the service account**. Nothing is enabled: providers,
-   sources and symbols stay empty until you add them.
+   sources and symbols stay empty until you add them. To choose NewsFeeder sources at install time from its shipped list, set `NF_PICK` (`LIST:SECONDS`, for example `sec_press,fed_monetary:900`) and optionally `NF_ALLOW_SRC=1` before running `setup.sh`; the choice and the interval are yours.
 7. **Tokens** (section 5), **OpenCode config** if asked (section 9), **units** (section 6), **verify** (section 8).
 
 `./setup.sh` is safe to re-run: it keeps clones, token files and DSN files.

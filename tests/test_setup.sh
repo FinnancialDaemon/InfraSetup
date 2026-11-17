@@ -168,5 +168,17 @@ env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="
 check "wizard (SQLite, custom token name) succeeds" '[ $rc -eq 0 ]'
 check "wizard used the typed token name" 'grep -q -- "--token-name mytoken" "$LOG"'
 
+# 7. NewsFeeder example sources chosen from its shipped list (NF_PICK = LIST:SECONDS, NF_ALLOW_SRC=1 also allows their hosts)
+NF_PICK="sec_press,fed_monetary:900 bls_cpi:1800" NF_ALLOW_SRC=1 run --yes --contact me@example.com; rc=$?
+check "example sources run succeeds" '[ $rc -eq 0 ]'
+check "NewsFeeder gets each --enable-sources entry as typed" \
+  'grep "^setup.sh .*newsfeeder" "$LOG" | grep -q -- "--enable-sources sec_press,fed_monetary:900 --enable-sources bls_cpi:1800"'
+check "NewsFeeder gets --allow-source-domains when asked" 'grep "^setup.sh .*newsfeeder" "$LOG" | grep -q -- "--allow-source-domains"'
+check "DataFeeder gets no source flags" '! grep "^setup.sh .*datafeeder" "$LOG" | grep -q -- "--enable-sources\|--allow-source-domains"'
+NF_PICK="all:900" run --yes --contact me@example.com; rc=$?
+check "example sources without the allow flag allow no host" '! grep "^setup.sh .*newsfeeder" "$LOG" | grep -q -- "--allow-source-domains"'
+run --yes --contact me@example.com; rc=$?
+check "no NF_PICK: no source flag at all (nothing is chosen for you)" '! grep "^setup.sh" "$LOG" | grep -q -- "--enable-sources\|--enable-source "'
+
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
