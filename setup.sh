@@ -397,6 +397,8 @@ wizard() {
       ask "DataFeeder: symbols to collect:" ""; DF_SYMS="$REPLY"
       ask "NewsFeeder: domains to reach:" ""; NF_DOMAINS="$REPLY"
       ask "NewsFeeder: sources as NAME:SECONDS:" ""; NF_SOURCES="$REPLY"
+      ask "NewsFeeder: shipped example sources as LIST:SECONDS, LIST = names, numbers or 'all' (see: newsfeeder sources examples), one interval each:" ""; NF_PICK="$REPLY"
+      if [ -n "$NF_PICK" ] && yesno "NewsFeeder: also allow the hosts those example sources fetch from?" n; then NF_ALLOW_SRC=1; fi
       ask "NewsFeeder: symbols to watch (SYMBOL or SYMBOL:Company):" ""; NF_WATCH="$REPLY"
       ask "EventHub: symbols to watch:" ""; EH_WATCH="$REPLY"
     fi
@@ -566,6 +568,8 @@ setup_feeder() {  # setup_feeder NAME DIR HOMEDIR DSNFILE KIND(data|news)
   else
     for d in ${NF_DOMAINS:-}; do args+=(--allow-domain "$d"); done
     for d in ${NF_SOURCES:-}; do args+=(--enable-source "$d"); done
+    for d in ${NF_PICK:-}; do args+=(--enable-sources "$d"); done    # e.g. sec_press,fed_monetary:900 (needs NewsFeeder with --enable-sources)
+    [ -n "${NF_PICK:-}" ] && [ "${NF_ALLOW_SRC:-0}" = 1 ] && args+=(--allow-source-domains)
     for d in ${NF_WATCH:-}; do args+=(--watch "$d"); done
   fi
   [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && args+=(--start)    # with systemd the units start them
