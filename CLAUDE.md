@@ -1,6 +1,6 @@
 # InfraSetup: instructions for the agent that deploys this server
 
-You were started in a clone of InfraSetup, the installer of the FinnancialDaemon suite (DataFeeder, NewsFeeder, EventHub, Analysts, agentic_trading)
+You were started in a clone of InfraSetup, the installer of the FinnancialDaemon suite (DataFeeder, NewsFeeder, EventHub, Analysts, Registrar, agentic_trading)
 on an Ubuntu LTS server (systemd, PostgreSQL with TimescaleDB). The server runs no Claude Code; afterwards OpenCode agents operate it.
 You may be Claude Code on the person's workstation driving the server over SSH, or any other agent.
 
@@ -22,4 +22,6 @@ You may be Claude Code on the person's workstation driving the server over SSH, 
 - Stop at gates, on any failed verification, and on anything unexpected. Do not "fix forward" past a failed check: use the stage's rollback or ask.
 - Other projects are separate repositories with their own `CLAUDE.md`: read theirs before running their scripts; do not edit them from here.
 
-Tests: `bash tests/test_setup.sh`, `bash tests/test_deploy.sh`, `bash tests/test_opencode.sh` (offline).
+Real run options (`--operate`, `--symbols`, `--suggested-tickers`, `--tickers-file`, `--registrar-seed-examples`, `--first-run`) store EXAMPLE politics only on the person's explicit option, never over existing values; see README, Real run. Use the ONE instance everywhere (`--feeder-instance`).
+
+Tests: `bash tests/test_setup.sh`, `bash tests/test_deploy.sh`, `bash tests/test_findaemon.sh`, `bash tests/test_opencode.sh` (offline).

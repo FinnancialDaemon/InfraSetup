@@ -41,10 +41,19 @@ ls -l /srv/findaemon-backup/*/                    # folders drwx------, files -r
 # restore drill on a COPY (never on live data): restore.sh --snapshot SNAP --home /tmp/restore-drill --db <relpath> --yes   (make /tmp/restore-drill/<dir> first)
 sudo systemctl start findaemon-tokencheck && journalctl -u findaemon-tokencheck -n 5 --no-pager   # only if installed
 
+# 6b. Registrar (PostgreSQL only; no unit)
+sudo -u postgres psql -Atc "select rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls from pg_roles where rolname in ('registrar_owner','registrar_app','registrar_ro','predictor_app')"   # four rows, all f
+sudo -u findaemon env REGISTRAR_HOME=/var/lib/findaemon/registrar /opt/findaemon/Registrar/.venv/bin/registrar doctor   # no FAIL
+sudo stat -c '%a %U %n' /var/lib/findaemon/registrar/secrets/*                                     # 600 findaemon for db.env, test.env, datafeeder.token
+sudo -u findaemon /opt/findaemon/Registrar/.venv/bin/pip list 2>/dev/null | grep -i psycopg          # psycopg 3.3.8 (pinned)
+ls /srv/findaemon-backup/$(ls /srv/findaemon-backup | tail -n1)/postgres/ | grep registrar.dump     # present, and first in the backup output
+bin/findaemon status registrar                                                                       # doctor ok (or WARN)
+# restore drill: pg_restore the dump into a scratch database as in docs/deploy_ubuntu.md section 10, then point registrar doctor at it
+
 # 7. the off-box command (if any): run the backup unit and check the remote
 # 8. reboot test: sudo reboot; then repeat steps 3 and 5 (units are enabled, PostgreSQL first)
 # 9. waker: sudo -u findaemon /opt/findaemon/Analysts/.venv/bin/analysts --home /var/lib/findaemon/analysts waker status   # lists what is unset; nothing wakes yet
 ```
 
-Not verified anywhere yet: apt/PGDG/Timescale package names on a real 22.04 and 24.04; the deadsnakes path; `psql`'s `\password` prompt through `sudo -u postgres ... -f -`;
+Not verified anywhere yet: the Registrar steps against a real PostgreSQL and the real Registrar repository (role script through `\password`, `pip install -e .[test]`, migrate, doctor, the whole-database dump, pg_restore); whether the Predictor needs more than a read token; apt/PGDG/Timescale package names on a real 22.04 and 24.04; the deadsnakes path; `psql`'s `\password` prompt through `sudo -u postgres ... -f -`;
 `ProtectHome=yes` with your launcher; whether each reader re-reads a rotated token; the off-box command; the backup unit's SQLite read access to WAL databases under `ProtectSystem=strict`.

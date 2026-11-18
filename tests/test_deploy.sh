@@ -56,6 +56,8 @@ check "the backup unit calls the installed script, reads the off-box command fro
 check "timers: backup has OnCalendar from the install, scan has NO default calendar in the template, tokencheck daily" \
   'grep -q "^OnCalendar=\*-\*-\* 03:15:00" "$T/units/findaemon-backup.timer" && grep -q "^OnCalendar=@SCAN_CALENDAR@" "$D/systemd/findaemon-scan.timer" && grep -q "^OnCalendar=daily" "$T/units/findaemon-tokencheck.timer"'
 check "the scan unit runs 'waker scan', loopback only" 'grep -q "waker scan$" "$T/units/findaemon-scan.service" && grep -qx "IPAddressAllow=localhost" "$T/units/findaemon-scan.service"'
+check "the Registrar has NO daemon: no unit template, not in the target, not in the unit lists of ubuntu.sh" \
+  '[ -z "$(ls "$D"/systemd | grep -i registrar)" ] && ! grep -qi registrar "$D"/systemd/* && ! grep -E "^(UNITS_SVC|ALL_UNITS)=" "$D/ubuntu.sh" | grep -qi registrar'
 check "the target wants the four services" 'for u in eventhub datafeeder newsfeeder waker; do grep -q "^Wants=.*findaemon-$u.service" "$T/units/findaemon.target" || exit 1; done'
 if command -v systemd-analyze >/dev/null 2>&1; then
   # verify wants the ExecStart binaries to exist: point them at /bin/true for the lint
@@ -176,6 +178,40 @@ PATH="$T/bin:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 
 check "a DSN file that is not mode 600 is refused (backup fails, no secret printed)" '[ $rc -ne 0 ] && grep -q "mode 600" "$out" && ! grep -q "S3cr3t" "$out"'
 chmod 600 "$H/datafeeder/secrets/pg.dsn"
 
+echo "# backup.sh with the Registrar (db.env, whole-database pg_dump as registrar_owner FIRST, filings archive)"
+mkdir -p "$H/registrar/secrets" "$H/registrar/filings"
+( umask 077
+  { printf 'REGISTRAR_OWNER_DSN=postgresql://registrar_owner:%s@localhost:5432/registrar\n' "S3cr3t%21pw-Zq9"
+    printf 'REGISTRAR_DSN=postgresql://registrar_app:%s@localhost:5432/registrar\n' "S3cr3t%21pw-Zq9"; } > "$H/registrar/secrets/db.env"
+  echo '{"bundle":"one"}' > "$H/registrar/filings/aaa.json"; echo '{"bundle":"two"}' > "$H/registrar/filings/bbb.json" )
+: > "$T/pgdump.log"; sleep 1
+bash "$D/backup.sh" --home "$H" --backup-dir "$BK" --dry-run > "$out" 2>&1; rc=$?
+check "dry run lists the Registrar pg_dump FIRST (before every SQLite file and the feeders), its filings archive, and shows no connection string" \
+  '[ $rc -eq 0 ] && [ "$(grep -n "Registrar, FIRST" "$out" | head -n1 | cut -d: -f1)" -lt "$(grep -n "  sqlite " "$out" | head -n1 | cut -d: -f1)" ] && grep -q "registrar/filings" "$out" && ! grep -q "S3cr3t\|postgresql://" "$out"'
+PATH="$T/bin:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
+SNAP3="$(ls -d "$BK"/2*Z | tail -n 1)"
+check "backup with the Registrar succeeds: registrar.dump (mode 600) in postgres/, in the manifest, together with the feeders' dumps" \
+  '[ $rc -eq 0 ] && [ -f "$SNAP3/postgres/registrar.dump" ] && [ "$(mode "$SNAP3/postgres/registrar.dump")" = 600 ] && grep -q "postgres/registrar.dump" "$SNAP3/MANIFEST.sha256" && [ -f "$SNAP3/postgres/datafeeder.dump" ]'
+check "the Registrar was dumped first, as registrar_owner, whole database (no --schema), and the password reached pg_dump through the environment only" \
+  '[ "$(head -n1 "$T/pgdump.log" | grep -c "pg_dump argv")" -eq 1 ] && sed -n 2p "$T/pgdump.log" | grep -q "env password ok, user registrar_owner db registrar" && ! grep -q -- "--schema" "$T/pgdump.log" && ! grep -q "S3cr3t" "$T/pgdump.log" "$out" && ! grep -q "postgresql://" "$T/pgdump.log" "$out"'
+check "the filings archive is copied (files 600, in the manifest) and the progress lines name the Registrar first" \
+  '[ -f "$SNAP3/files/registrar-filings/aaa.json" ] && [ "$(mode "$SNAP3/files/registrar-filings/bbb.json")" = 600 ] && [ "$(mode "$SNAP3/files")" = 700 ] && grep -q "files/registrar-filings/aaa.json" "$SNAP3/MANIFEST.sha256" && [ "$(grep -n "Registrar, priority" "$out" | cut -d: -f1)" -lt "$(grep -n "sqlite ok" "$out" | head -n1 | cut -d: -f1)" ] && ( cd "$SNAP3" && { sha256sum -c MANIFEST.sha256 2>/dev/null || shasum -a 256 -c MANIFEST.sha256; } >/dev/null )'
+check "db.env and its DSNs are never in the snapshot (secrets/ stays excluded)" '! grep -rl "S3cr3t" "$SNAP3" >/dev/null 2>&1 && [ -z "$(find "$SNAP3" -name "db.env")" ]'
+# a failing Registrar dump stops the backup at once: nothing else is written after it, the partial snapshot is kept
+cat > "$T/bin/pg_dump_fail" <<'EOS'
+#!/bin/sh
+exit 1
+EOS
+mkdir -p "$T/binfail"; cp "$T/bin/pg_dump_fail" "$T/binfail/pg_dump"; chmod +x "$T/binfail/pg_dump"; sleep 1
+PATH="$T/binfail:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
+check "a failing Registrar dump fails the backup before any SQLite copy and keeps the .partial" \
+  '[ $rc -ne 0 ] && grep -q "pg_dump failed for the Registrar database registrar" "$out" && ! grep -q "sqlite ok" "$out" && ls -d "$BK"/*.partial >/dev/null 2>&1'
+check "(cleanup of the deliberate failure's partial snapshot is the person's call: the script deleted nothing)" '[ "$(ls -d "$BK"/*.partial | wc -l | tr -d " ")" -ge 1 ]'
+chmod 644 "$H/registrar/secrets/db.env"; sleep 1
+PATH="$T/bin:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
+check "a db.env that is not mode 600 is refused (no secret printed)" '[ $rc -ne 0 ] && grep -q "mode 600" "$out" && ! grep -q "S3cr3t" "$out"'
+chmod 600 "$H/registrar/secrets/db.env"
+
 # ---------------------------------------------------------------------------------------------------------------
 echo "# restore.sh (a real SQLite restore)"
 EV="$H/eventhub/instances/default/events.db"
@@ -207,6 +243,36 @@ check "pgrun refuses a database that does not end in _test when asked" '! "$PY" 
 "$PY" "$D/pgrun.py" --require-db-suffix _test --dsn-env XDSN "$T/b.dsn" -- sh -c 'case "$XDSN" in postgresql://r1:*@localhost:5432/db1_test) echo envok ;; esac' > "$out" 2>&1
 check "pgrun hands the DSN to the command through the environment" 'grep -q envok "$out"'
 check "pgrun --print-dbname prints only the name" '[ "$("$PY" "$D/pgrun.py" --print-dbname "$T/b.dsn")" = db1_test ]'
+echo "# mkdsn.py --env-out and pgrun.py --var / --export-all (the Registrar's db.env and test.env)"
+rm -f "$T/e.env" "$T/et.env"
+for r in OWNER:own APP:app; do
+  printf '%s' "$PW-${r#*:}" | "$PY" "$D/mkdsn.py" --role "reg_${r#*:}" --env-out "$T/e.env:REGISTRAR_${r%%:*}_DSN:regdb" --env-out "$T/et.env:REGISTRAR_TEST_${r%%:*}_DSN:regdb_test" > "$out" 2>&1; rc=$?
+done
+check "mkdsn --env-out creates a mode-600 KEY=VALUE file, one line per call, the right user and database, and prints no password" \
+  '[ $rc -eq 0 ] && [ "$(mode "$T/e.env")" = 600 ] && [ "$(wc -l < "$T/e.env" | tr -d " ")" -eq 2 ] && grep -q "^REGISTRAR_OWNER_DSN=postgresql://reg_own:" "$T/e.env" && grep -q "^REGISTRAR_APP_DSN=postgresql://reg_app:.*@localhost:5432/regdb$" "$T/e.env" && grep -q "^REGISTRAR_TEST_APP_DSN=.*/regdb_test$" "$T/et.env" && ! grep -q "S3cr3t" "$out"'
+printf '%s' "other" | "$PY" "$D/mkdsn.py" --role reg_own --env-out "$T/e.env:REGISTRAR_OWNER_DSN:regdb" > "$out" 2>&1
+check "mkdsn --env-out keeps a variable that is already there (never replaced, never duplicated)" \
+  'grep -q "kept existing REGISTRAR_OWNER_DSN" "$out" && [ "$(grep -c "^REGISTRAR_OWNER_DSN=" "$T/e.env")" -eq 1 ] && ! grep -q other "$T/e.env"'
+chmod 644 "$T/e.env"; printf '%s' "x" | "$PY" "$D/mkdsn.py" --role reg_ro --env-out "$T/e.env:REGISTRAR_RO_DSN:regdb" > "$out" 2>&1; rc=$?
+check "mkdsn --env-out refuses an existing file that is not mode 600" '[ $rc -ne 0 ] && grep -q "mode 600" "$out" && ! grep -q "REGISTRAR_RO_DSN" "$T/e.env"'
+chmod 600 "$T/e.env"
+check "pgrun --var picks one DSN out of a KEY=VALUE file (database name only, no secret)" '[ "$("$PY" "$D/pgrun.py" --var REGISTRAR_APP_DSN --print-dbname "$T/e.env")" = regdb ]'
+"$PY" "$D/pgrun.py" --pg-env --var REGISTRAR_OWNER_DSN "$T/e.env" -- sh -c 'echo "$PGUSER $PGDATABASE ${PGPASSWORD:+pwset}"' > "$out" 2>&1
+check "pgrun --pg-env --var exports the chosen role through PG* variables only" 'grep -q "^reg_own regdb pwset$" "$out"'
+check "pgrun --var with an unknown variable fails without printing anything secret" '! "$PY" "$D/pgrun.py" --var NOPE --print-dbname "$T/e.env" > "$out" 2>&1 && ! grep -q "S3cr3t" "$out"'
+"$PY" "$D/pgrun.py" --require-db-suffix _test --export-all "$T/et.env" -- sh -c 'case "$REGISTRAR_TEST_OWNER_DSN$REGISTRAR_TEST_APP_DSN" in *regdb_test*regdb_test) echo allexported ;; esac' > "$out" 2>&1
+check "pgrun --export-all exports every variable of the file when all of them end in _test" 'grep -q allexported "$out"'
+check "pgrun --export-all refuses the whole file when ONE database does not end in _test (the production file is never used for tests)" \
+  '! "$PY" "$D/pgrun.py" --require-db-suffix _test --export-all "$T/e.env" -- true > "$out" 2>&1 && grep -q "refusing" "$out" && ! grep -q "S3cr3t" "$out"'
+echo "# deploy/ubuntu.sh: rg_write_dsns asks each role once and writes db.env and test.env (the password prompt is stubbed)"
+( DRY=0; SERVER=0; YES=0; PG_HOST=localhost; PG_PORT=5432; PY="$PY"
+  note() { :; }; die() { echo "$*" >&2; exit 1; }
+  . "$D/ubuntu.sh"
+  pg_read_pw() { PG_PASS="pw-$1-Zq"; return 0; }
+  mkdir -p "$T/rgsec"
+  rg_write_dsns "$T/rgsec" regdb; rg_write_dsns "$T/rgsec" regdb ) > "$out" 2>&1 ; rc=$?
+check "rg_write_dsns: four variables in db.env, four in test.env, mode 600, each role's own password, none printed, a second call changes nothing" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$T/rgsec/db.env" | tr -d " ")" -eq 4 ] && [ "$(wc -l < "$T/rgsec/test.env" | tr -d " ")" -eq 4 ] && [ "$(mode "$T/rgsec/db.env")" = 600 ] && [ "$(mode "$T/rgsec/test.env")" = 600 ] && grep -q "^REGISTRAR_OWNER_DSN=postgresql://registrar_owner:pw-registrar_owner-Zq@" "$T/rgsec/db.env" && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://predictor_app:pw-predictor_app-Zq@localhost:5432/regdb$" "$T/rgsec/db.env" && grep -q "^REGISTRAR_RO_DSN=.*registrar_ro:" "$T/rgsec/db.env" && grep -q "^REGISTRAR_TEST_PREDICTOR_DSN=.*/regdb_test$" "$T/rgsec/test.env" && ! grep -q "pw-" "$out" && ! grep -q "postgresql://" "$out"'
 
 # ---------------------------------------------------------------------------------------------------------------
 echo "# tokencheck.sh"
@@ -274,6 +340,53 @@ printf '#!/bin/sh\necho "{}"\n' > "$V/bin/curl"
 vrun --skip newsfeeder --no-tests; rc=$?
 check "a health endpoint that does not say ready fails the verify" '[ $rc -ne 0 ] && grep -q "did not answer ready" "$out"'
 
+echo "# verify.sh: the Registrar (no daemon: role, doctor, test suite on <db>_test)"
+printf '#!/bin/sh\necho "{\\"status\\": \\"ready\\"}"\n' > "$V/bin/curl"
+RS="$V/home/registrar/secrets"; mkdir -p "$RS" "$V/code/Registrar/.venv/bin"
+( umask 077
+  { printf 'REGISTRAR_OWNER_DSN=postgresql://registrar_owner:%s@localhost:5432/registrar\n' "S3cr3t%21pw-Zq9"
+    printf 'REGISTRAR_DSN=postgresql://registrar_app:%s@localhost:5432/registrar\n' "S3cr3t%21pw-Zq9"; } > "$RS/db.env"
+  { printf 'REGISTRAR_TEST_OWNER_DSN=postgresql://registrar_owner:%s@localhost:5432/registrar_test\n' "S3cr3t%21pw-Zq9"
+    printf 'REGISTRAR_TEST_APP_DSN=postgresql://registrar_app:%s@localhost:5432/registrar_test\n' "S3cr3t%21pw-Zq9"; } > "$RS/test.env" )
+cat > "$V/code/Registrar/.venv/bin/registrar" <<'EOS'
+#!/bin/sh
+[ "$1" = doctor ] || exit 2
+echo "OK   connect: as registrar_app"
+echo "WARN rules: no rules"
+[ -n "$DOCTOR_FAIL" ] && echo "FAIL append-only: leaked postgresql://u:S3cr3t@h/db"
+[ -n "$DOCTOR_FAIL" ] && exit 1
+exit 0
+EOS
+cat > "$V/code/Registrar/.venv/bin/pytest" <<'EOS'
+#!/bin/sh
+case "$REGISTRAR_TEST_OWNER_DSN$REGISTRAR_TEST_APP_DSN" in *registrar_test*registrar_test) ;; *) echo "WRONG DB"; exit 9 ;; esac
+[ -n "$REGISTRAR_DSN$REGISTRAR_OWNER_DSN" ] && { echo "PRODUCTION DSN LEAKED INTO THE TESTS"; exit 9; }
+echo "SKIPPED [3] tests/test_pg.py:10: unreachable"
+echo "120 passed, 3 skipped in 9.1s"
+EOS
+chmod +x "$V"/code/Registrar/.venv/bin/*
+rvrun() { PATH="$V/bin:$PATH" bash "$D/verify.sh" --user "" --home "$V/home" --code-dir "$V/code" --tools-dir "$D" --skip eventhub --skip analysts --skip datafeeder --skip newsfeeder "$@" > "$out" 2>&1; }
+rvrun; rc=$?
+check "verify: the Registrar's role connects, the doctor has no FAIL (warnings shown), the test suite runs on _test with the counts, exit 0, and no production DSN reached pytest" \
+  '[ $rc -eq 0 ] && grep -q "registrar: role registrar_app connects" "$out" && grep -q "registrar doctor: no FAIL (1 warning(s))" "$out" && grep -q "WARN rules: no rules" "$out" && grep -q "registrar tests on its <db>_test database: 120 passed, 0 failed, 3 skipped" "$out" && ! grep -q "WRONG DB\|LEAKED" "$out"'
+check "verify: the Registrar section needs no service and no health endpoint, and prints no DSN or password" '! grep -q "findaemon-registrar" "$out" && ! grep -q "S3cr3t" "$out" && ! grep -qE "postgres(ql)?://[a-z]" "$out"'
+DOCTOR_FAIL=1 rvrun --no-tests; rc=$?
+check "verify: a doctor FAIL fails the verify, and a DSN inside its output is scrubbed" \
+  '[ $rc -ne 0 ] && grep -q "registrar doctor: 1 FAIL" "$out" && grep -q "FAIL append-only" "$out" && ! grep -q "S3cr3t" "$out" && grep -q "postgresql://\*\*\*" "$out"'
+rvrun --no-tests; rc=$?
+check "verify --no-tests skips the Registrar suite (and runs role and doctor)" '[ $rc -eq 0 ] && grep -q "registrar test suite (--no-tests)" "$out"'
+cp "$RS/test.env" "$T/test.env.good"; ( umask 077; sed 's#registrar_test$#registrar#' "$T/test.env.good" > "$RS/test.env" )
+rvrun; rc=$?
+check "verify: a test.env that points at a database NOT ending in _test is refused before pytest runs" '[ $rc -ne 0 ] && ! grep -q "WRONG DB\|120 passed" "$out" && grep -q "FAIL.*registrar tests" "$out"'
+rm -f "$RS/test.env"; rvrun; rc=$?
+check "verify: a missing test.env is a FAIL with the way to fix it" '[ $rc -ne 0 ] && grep -q "test.env is missing" "$out"'
+cp "$T/test.env.good" "$RS/test.env"; chmod 600 "$RS/test.env"
+rvrun --skip registrar; rc=$?
+check "verify --skip registrar skips it" '[ $rc -eq 0 ] && grep -q "registrar (skipped)" "$out"'
+mv "$RS/db.env" "$RS/db.env.off"; rvrun; rc=$?
+check "verify: no db.env means not installed: skipped, not a failure" '[ $rc -eq 0 ] && grep -q "registrar: not installed" "$out"'
+mv "$RS/db.env.off" "$RS/db.env"
+
 # ---------------------------------------------------------------------------------------------------------------
 echo "# setup.sh --profile server (stubs: no sudo, no apt, no systemd, no network)"
 SU="$ROOT/setup.sh"
@@ -290,10 +403,12 @@ mkproj() {  # a stub repo that logs its arguments
   printf '#!/bin/sh\necho "trading $*" >> "$LOG"\n' > "$d/bin/trading"
   for c in eventhub datafeeder newsfeeder analysts; do printf '#!/bin/sh\necho "%s $*" >> "$LOG"\n' "$c" > "$d/.venv/bin/$c"; done
   echo "-- stub DBA script" > "$d/scripts/create_pg_role.sql"
+  printf '[project]\nname = "stub"\n' > "$d/pyproject.toml"
+  for c in registrar pip python; do printf '#!/bin/sh\necho "%s $*" >> "$LOG"\n' "$c" > "$d/.venv/bin/$c"; done
   chmod +x "$d/install.sh" "$d/setup.sh" "$d/bin/trading" "$d/.venv/bin/"*
   git -C "$d" add -A; git -C "$d" -c user.email=t@t -c user.name=t commit -qm init
 }
-for n in DataFeeder NewsFeeder EventHub Analysts agentic_trading; do mkproj "$n"; done
+for n in DataFeeder NewsFeeder EventHub Analysts Registrar agentic_trading; do mkproj "$n"; done
 # stub sudo: logs everything; runs `-u findaemon -H CMD` (so the project stubs log) and install/rm/mkdir only inside the sandbox
 cat > "$S/bin/sudo" <<'EOS'
 #!/bin/sh
@@ -317,7 +432,7 @@ sr() {  # sr ARGS...: a server-path run with every stub; HOME is a temp dir; std
   : > "$CALLS"; : > "$LOG"
   env -u TRADING_HOME -u FINDAEMON_HOME PATH="$S/bin:$PATH" HOME="$S/home" TMPDIR="$S" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="${OSREL:-$S/os-release}" \
     INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$S/root/etc/systemd/system" CALLS="$CALLS" LOG="$LOG" STUB_ROOT="$STUB_ROOT" \
-    DATAFEEDER_URL="$S/src/DataFeeder" NEWSFEEDER_URL="$S/src/NewsFeeder" EVENTHUB_URL="$S/src/EventHub" ANALYSTS_URL="$S/src/Analysts" TRADING_URL="$S/src/agentic_trading" \
+    DATAFEEDER_URL="$S/src/DataFeeder" NEWSFEEDER_URL="$S/src/NewsFeeder" EVENTHUB_URL="$S/src/EventHub" ANALYSTS_URL="$S/src/Analysts" REGISTRAR_URL="$S/src/Registrar" TRADING_URL="$S/src/agentic_trading" \
     bash "$SU" "$@" < /dev/null > "$S/out" 2>&1
 }
 SF="--findaemon-home $S/root/var/lib/findaemon --feeders-dir $S/root/opt/findaemon"
@@ -332,8 +447,16 @@ check "dry run shows the roles via the DBA scripts (set_password, with_timescale
 check "dry run shows the service account, the folders with modes 700 for secrets, and the systemd steps" \
   'grep -q "sudo useradd --system --user-group" "$S/out" && grep -q "install -d -m 700 -o findaemon -g findaemon .*/datafeeder/secrets" "$S/out" && grep -q "sudo systemctl daemon-reload" "$S/out" && grep -q "sudo systemctl enable findaemon.target" "$S/out" && grep -q "findaemon-tokencheck.timer" "$S/out" && grep -q "findaemon-scan.timer" "$S/out" && grep -q "findaemon-backup.timer" "$S/out"'
 check "the profile starts the target (profile choice) and runs verify at the end" 'grep -q "sudo systemctl start findaemon.target" "$S/out" && grep -q "verify.sh --home" "$S/out"'
-check "the profile covers all five projects, Registrar is a placeholder only, and no Claude Code step appears" \
-  'for p in DataFeeder NewsFeeder EventHub Analysts agentic_trading; do grep -q "git clone .*/$p" "$S/out" || exit 1; done; ! grep -qi "git clone.*registrar" "$S/out" && ! grep -q "claude mcp\|register-mcp-run" "$S/out" && grep -q "Claude Code: never used" "$S/out"'
+check "the profile covers all six projects, Registrar included, and no Claude Code step appears" \
+  'for p in DataFeeder NewsFeeder EventHub Analysts Registrar agentic_trading; do grep -q "git clone .*/$p" "$S/out" || exit 1; done; ! grep -q "claude mcp\|register-mcp-run" "$S/out" && grep -q "Claude Code: never used" "$S/out"'
+check "Registrar roles: its own DBA script with four hidden password prompts (no role/timescale flags), then the _test database; secrets dir mode 700" \
+  'grep -q "dbname=registrar -v set_password=1 -f Registrar/scripts/create_pg_role.sql" "$S/out" && grep -q "four roles registrar_owner, registrar_app, registrar_ro, predictor_app" "$S/out" && grep -q "registrar_test" "$S/out" && ! grep "Registrar/scripts" "$S/out" | grep -q "role=\|with_timescaledb" && grep -q "install -d -m 700 -o findaemon -g findaemon .*/registrar/secrets" "$S/out"'
+check "Registrar install: venv, editable pip install WITH the test extra on the server, migrate and doctor as the service user, DataFeeder token by DataFeeder's CLI" \
+  'grep -q -- "-m venv .*/Registrar/.venv" "$S/out" && grep -q "pip install --quiet -e .*/Registrar\[test\]" "$S/out" && grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar .*/Registrar/.venv/bin/registrar migrate" "$S/out" && grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar .*/Registrar/.venv/bin/registrar doctor" "$S/out" && grep -q "datafeeder --home .*/datafeeder tokens create registrar --file .*/registrar/secrets/datafeeder.token" "$S/out"'
+check "Registrar has no unit and nothing is scheduled: no registrar unit, timer or cron line in the plan, and the cron/timer pointer is printed" \
+  '! grep -qi "findaemon-registrar" "$S/out" && ! grep -qi "crontab\|OnCalendar.*registrar" "$S/out" && grep -q "nothing is scheduled" "$S/out"'
+check "the dry run lists the Registrar plan lines without any password, DSN or token value" '! grep -q "S3cr3t\|postgresql://" "$S/out" && ! grep -qE "df_[0-9a-f]{8}|eh_[0-9a-f]{8}" "$S/out"'
+check "the final verify is asked to cover the Registrar (not skipped)" 'grep "verify.sh --home" "$S/out" | grep -vq -- "--skip registrar"'
 check "with --register-opencode the feeders and EventHub get a read-only mcp token for the generated MCP servers" 'grep -q "datafeeder --home .*/datafeeder tokens create mcp --file .*/datafeeder/secrets/mcp.token" "$S/out" && grep -q "newsfeeder --home .*/newsfeeder tokens create mcp --file" "$S/out" && grep -q "eventhub --home .*/eventhub tokens create mcp --scopes read --file" "$S/out"'
 check "the OpenCode hook passes the three required values through and the layout (--code-dir, --data-home), no defaults of its own" 'grep -q "gen_opencode_config.sh --endpoint-url https://llm.example/v1 --key-file /srv/llm.key --model-operator m-op --code-dir .*/opt/findaemon --data-home .*/var/lib/findaemon" "$S/out"'
 check "the off-box command and no token/DSN/password is printed anywhere" '! grep -q "SECRETREMOTE" "$S/out" && ! grep -qE "eh_[0-9a-f]{8}|postgres(ql)?://[a-z]+:" "$S/out"'
@@ -356,6 +479,17 @@ sr --profile server --yes --dry-run $SF --backup-dir /srv/b --scan-calendar 'x; 
 check "calendar expressions with shell characters are refused" '[ $rc -ne 0 ]'
 sr --systemd --yes --dry-run; rc=$?
 check "--systemd without --server is refused" '[ $rc -ne 0 ]'
+
+sr --profile server --yes --dry-run $SF --backup-dir /srv/b --skip registrar; rc=$?
+check "--skip registrar on the server profile: no clone, no roles, no steps, and verify is told to skip it" \
+  '[ $rc -eq 0 ] && ! grep -q "git clone .*Registrar" "$S/out" && ! grep -q "Registrar/scripts" "$S/out" && ! grep -q "registrar/secrets" "$S/out" && grep "verify.sh --home" "$S/out" | grep -q -- "--skip registrar"'
+sr --profile server --yes --dry-run $SF --backup-dir /srv/b --pg-db-registrar recdb; rc=$?
+check "--pg-db-registrar names the database and its _test sibling" '[ $rc -eq 0 ] && grep -q "dbname=recdb -v set_password=1" "$S/out" && grep -q "recdb_test" "$S/out"'
+sr --verify --dry-run $SF --skip registrar; rc=$?
+check "setup.sh --verify --skip registrar passes the skip through" '[ $rc -eq 0 ] && grep -q -- "--skip registrar" "$S/out"'
+sr --server --systemd --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --backup-dir "$S/root/srv/bk0"; rc=$?
+check "server path without PostgreSQL: the Registrar (PostgreSQL only) is skipped with the reason, nothing cloned or run, no registrar unit" \
+  '[ $rc -eq 0 ] && grep -q "Registrar *skipped: needs PostgreSQL" "$S/out" && [ ! -e "$S/root/opt/findaemon/Registrar" ] && ! grep -qi registrar "$LOG" "$CALLS" && [ ! -e "$S/root/etc/systemd/system/findaemon-registrar.service" ]'
 
 # stubbed REAL run on the server path, no postgres (so no password prompt): sudo is a logging stub, project scripts are stubs
 sr --server --systemd --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --backup-dir "$S/root/srv/bk" --offbox-cmd 'rclone copy SECRETREMOTE' --scan-calendar '*-*-* 21:30:00' --token-check-days 7 --start; rc=$?
@@ -407,6 +541,19 @@ cat > "$S/bin/verify-stub" <<'EOS'
 EOS
 sr --verify --dry-run $SF; rc=$?
 check "setup.sh --verify (dry run) names the verify script with the home and the code dir" '[ $rc -eq 0 ] && grep -q "deploy/verify.sh --home .* --code-dir .* --user findaemon" "$S/out"'
+
+# the real-run pieces on the server path: the units run the programs' own "default" instance, so no --instance is passed; the history
+# and Registrar steps run as the service user; the operational check runs in server mode; findaemon start is not used (systemd starts)
+sr --profile server --yes --dry-run $SF --backup-dir /srv/findaemon-backup --symbols aapl,msft --registrar-seed-examples --first-run; rc=$?
+check "server dry run with --symbols: the history steps run as the service user, in order: allow domain, enable cboe with backfill, watch (benchmark added), collect once" \
+  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && a=$(grep -n "sudo -u findaemon -H .*/DataFeeder/.venv/bin/datafeeder --home .*/datafeeder domains allow cdn-api.cboe.com" "$S/out" | head -n1 | cut -d: -f1) && b=$(grep -n "providers enable cboe --interval 86400 --backfill-days 3300" "$S/out" | head -n1 | cut -d: -f1) && c=$(grep -n "watch add AAPL MSFT SPY" "$S/out" | head -n1 | cut -d: -f1) && d=$(grep -n "datafeeder .*collect once" "$S/out" | head -n1 | cut -d: -f1) && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ]'
+check "server: no --instance anywhere for the feeders (the systemd units run default), the plan says so" '! grep "bin/datafeeder\|bin/newsfeeder\|bin/eventhub\|/DataFeeder/setup.sh\|/NewsFeeder/setup.sh\|/EventHub/setup.sh" "$S/out" | grep "^+ " | grep -v "trading init" | grep -q -- "--instance" && grep -q "instance of DataFeeder, NewsFeeder and EventHub .*: default" "$S/out"'
+check "server: the Registrar seeds and first run run as the service user, under the registrar home; EXAMPLE labels in the plan" \
+  'grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar .*/registrar rules add --from .*/registrar/config/rules.json" "$S/out" && grep -q "gate set --from .*/Registrar/examples/gate_example.json" "$S/out" && grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar DATAFEEDER_URL=.* .*/predictor replay --predictor null_random" "$S/out" && grep -q "EXAMPLE politics" "$S/out"'
+check "server: the operational check runs in server mode at the end (bin/findaemon --mode server ... check); no findaemon start (systemd starts the target)" \
+  'grep -q "bin/findaemon --mode server --instance default check" "$S/out" && ! grep -q "findaemon.* start all" "$S/out"'
+sr --profile server --yes --dry-run $SF --backup-dir /srv/findaemon-backup --registrar-home /x/reg; rc=$?
+check "server: --registrar-home is refused (its data lives under the findaemon home)" '[ $rc -ne 0 ] && grep -q "registrar-home is not for the server path" "$S/out"'
 
 # ---------------------------------------------------------------------------------------------------------------
 echo "# static checks"

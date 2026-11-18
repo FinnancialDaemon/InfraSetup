@@ -161,9 +161,9 @@ server_account() {
     plan_add useradd --system --user-group --home-dir "$FD_HOME" --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
   fi
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"
-  for p in datafeeder newsfeeder eventhub analysts; do
+  for p in datafeeder newsfeeder eventhub analysts registrar; do
     case "$p" in datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
-      eventhub) [ $SKIP_EH -eq 1 ] && continue ;; analysts) [ $SKIP_AN -eq 1 ] && continue ;; esac
+      eventhub) [ $SKIP_EH -eq 1 ] && continue ;; analysts) [ $SKIP_AN -eq 1 ] && continue ;; registrar) [ $SKIP_RG -eq 1 ] && continue ;; esac
     plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p"
     plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p/secrets"
   done
@@ -182,7 +182,7 @@ pg_read_pw() {   # asks twice-free: psql asked for it already; we need it once m
   local tries=0 pw=""
   while [ $tries -lt 3 ]; do
     ask_secret "Type that same password once more, hidden (it goes into the mode-600 DSN file and is checked by connecting):"; pw="$REPLY"
-    if [ -n "$pw" ] && PGHOST=localhost PGPORT=5432 PGUSER="$1" PGDATABASE="$2" PGPASSWORD="$pw" psql -X -At -c 'select 1' >/dev/null 2>&1; then
+    if [ -n "$pw" ] && PGHOST="${PG_HOST:-localhost}" PGPORT="${PG_PORT:-5432}" PGUSER="$1" PGDATABASE="$2" PGPASSWORD="$pw" psql -X -At -c 'select 1' >/dev/null 2>&1; then
       PG_PASS="$pw"; return 0
     fi
     note "that password does not connect as role $1; try again"; tries=$((tries + 1))
@@ -210,13 +210,59 @@ pg_make_role() {   # pg_make_role PROJECT(DataFeeder|NewsFeeder) DBNAME LOWER
     if ! svc_test -f "$dsnt"; then note "WARNING: $dsnt is missing; verify cannot run the test suite until it exists (remove $dsn to be asked for the password again)"; fi
   fi
 }
+# The Registrar has FOUR roles in one database (owner, app, ro, predictor), made by its own scripts/create_pg_role.sql.
+# After the script, each role's password is asked once more (hidden), verified by connecting, and written to two mode-600
+# KEY=VALUE files by deploy/mkdsn.py: secrets/db.env (REGISTRAR_OWNER_DSN, REGISTRAR_DSN, REGISTRAR_RO_DSN, REGISTRAR_PREDICTOR_DSN)
+# and secrets/test.env (REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR}_DSN, database <db>_test). No password is in an argument list or a file but those.
+rg_write_dsns() {   # rg_write_dsns SECRETS_DIR DBNAME
+  local sec="$1" db="$2" r role var tvar mk
+  if [ "$SERVER" = 1 ]; then mk=(sudo -u "$SVC_USER" "$LIBDIR/mkdsn.py"); else mk=("$PY" "$DEPLOY_DIR/mkdsn.py"); fi
+  for r in registrar_owner:REGISTRAR_OWNER_DSN:REGISTRAR_TEST_OWNER_DSN registrar_app:REGISTRAR_DSN:REGISTRAR_TEST_APP_DSN \
+           registrar_ro:REGISTRAR_RO_DSN:REGISTRAR_TEST_RO_DSN predictor_app:REGISTRAR_PREDICTOR_DSN:REGISTRAR_TEST_PREDICTOR_DSN; do
+    role="${r%%:*}"; var="${r#*:}"; tvar="${var#*:}"; var="${var%%:*}"
+    note "Registrar: now the password of role '$role' again"
+    pg_read_pw "$role" "$db" || die "could not confirm the password for $role; re-run: it will ask again"
+    printf '%s' "$PG_PASS" | "${mk[@]}" --role "$role" --host "${PG_HOST:-localhost}" --port "${PG_PORT:-5432}" \
+      --env-out "$sec/db.env:$var:$db" --env-out "$sec/test.env:$tvar:${db}_test" >/dev/null || die "could not write the DSN files"
+    PG_PASS=""
+  done
+  note "Registrar: db.env and test.env written (mode 600, not shown) in $sec"
+}
+pg_make_registrar() {   # server path: pg_make_registrar DBNAME
+  local db="$1" script sec have=0 pwflag=()
+  script="$(dba_script Registrar)"; sec="$FD_HOME/registrar/secrets"
+  [ -f "$script" ] || die "$script not found: the Registrar checkout must exist before its roles are made"
+  svc_test -f "$sec/db.env" && have=1
+  [ "$have" = 0 ] && pwflag=(-v set_password=1)
+  [ "$have" = 0 ] && note "Registrar: psql will now ask you for the passwords of four roles (hidden, each typed twice)"
+  sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" ${pwflag[@]+"${pwflag[@]}"} -f - < "$script" || die "the DBA script failed for $db"
+  # throwaway database for the test suite: same four roles, never the production database
+  sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f - < "$script" || die "the DBA script failed for ${db}_test"
+  if [ "$have" = 0 ]; then rg_write_dsns "$sec" "$db"
+  else
+    note "Registrar: $sec/db.env already exists (kept); grants re-asserted"
+    svc_test -f "$sec/test.env" || note "WARNING: $sec/test.env is missing; verify cannot run the Registrar test suite until it exists (remove db.env to be asked for the passwords again)"
+  fi
+}
+pg_registrar_local() {   # non-server path: the same four roles, made by a PostgreSQL superuser through psql (no sudo)
+  local sec="$1" db="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_HOST:-localhost}" pt="${PG_PORT:-5432}"
+  if [ -e "$sec/db.env" ]; then note "Registrar: $sec/db.env already exists (kept; no roles are touched)"; return 0; fi
+  note "Registrar: psql runs scripts/create_pg_role.sql as the superuser '$PG_ADMIN' on $h:$pt and asks for four passwords (hidden, each typed twice)"
+  must_have "$script"
+  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v set_password=1 -f "$script"
+  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f "$script"
+  if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env and test.env (mode 600)"; return 0; fi
+  ( umask 077; mkdir -p "$sec" )
+  rg_write_dsns "$sec" "$db"
+}
 server_roles() {
-  step "D. PostgreSQL roles (least privilege, one per feeder)"
+  step "D. PostgreSQL roles (least privilege: one per feeder, four for the Registrar)"
   plan_reset
   say "   Each role is made by the project's own scripts/create_pg_role.sql, run as the PostgreSQL superuser: LOGIN only, no CREATEDB/CREATEROLE,"
   say "   CONNECT+CREATE on its own database; a second database <db>_test is made for the test suites (the role is the same)."
   [ $SKIP_DF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_DF -v dbname=$PG_DB_DF -v set_password=1$([ "$TSDB" = 1 ] && echo ' -v with_timescaledb=1') -f DataFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_DF}_test)" "pg_make_role DataFeeder $PG_DB_DF datafeeder"
   [ $SKIP_NF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_NF -v dbname=$PG_DB_NF -v set_password=1 -f NewsFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_NF}_test)" "pg_make_role NewsFeeder $PG_DB_NF newsfeeder"
+  [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (four roles registrar_owner, registrar_app, registrar_ro, predictor_app, four hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
   if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
 }

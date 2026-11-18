@@ -7,11 +7,14 @@
 #     --code-dir   where the checkouts are (default /opt/findaemon)
 #     --user       the service user that owns the secrets; commands that read them run as it with sudo (default findaemon;
 #                  empty string = run as the current user, for a single-user setup)
-#     --skip NAME  datafeeder, newsfeeder, eventhub or analysts
+#     --skip NAME  datafeeder, newsfeeder, eventhub, analysts or registrar
 #     --no-tests   skip the test suites (they take a minute)
 #   The test DSNs are read from <home>/<feeder>/secrets/pg-test.dsn (mode 600, made by setup.sh from the DBA role script with
 #   dbname <db>_test) and handed to pytest through the environment (DATAFEEDER_TEST_PG_DSN / NEWSFEEDER_TEST_PG_DSN) by
 #   pgrun.py. Nothing prints a DSN or a password; pytest output is scrubbed of postgresql:// strings.
+#   The Registrar (PostgreSQL only, no daemon, so no service or health check): its role connects (REGISTRAR_DSN from
+#   <home>/registrar/secrets/db.env), `registrar doctor` has no FAIL, and its test suite runs on <db>_test with the four
+#   REGISTRAR_TEST_*_DSN variables from <home>/registrar/secrets/test.env (every one must name a database ending in _test).
 # Exit 0 only when nothing failed. Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,7 +28,7 @@ while [ $# -gt 0 ]; do
     --tools-dir) TOOLS="$2"; shift ;;
     --skip) SKIP="$SKIP$2 "; shift ;;
     --no-tests) TESTS=0 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "verify: unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -88,6 +91,41 @@ for e in datafeeder:DATAFEEDER:DataFeeder newsfeeder:NEWSFEEDER:NewsFeeder; do
   fi
   rm -f "$out"
 done
+
+echo "== Registrar (PostgreSQL only; no daemon, no health endpoint)"
+if skipped registrar; then skp "registrar (skipped)"
+else
+  rsec="$HOME_DIR/registrar/secrets"; rbin="$CODE/Registrar/.venv/bin"
+  if ! as_svc test -f "$rsec/db.env" 2>/dev/null; then skp "registrar: not installed (no $rsec/db.env)"
+  else
+    who="$(as_svc "$PY" "$TOOLS/pgrun.py" --pg-env --var REGISTRAR_DSN "$rsec/db.env" -- psql -X -At --no-password -c 'select current_user' 2>/dev/null)"
+    if [ -n "$who" ]; then ok "registrar: role $who connects to its database"; else bad "registrar: the role cannot connect (pg_isready; journalctl -u postgresql)"; fi
+    if [ -x "$rbin/registrar" ]; then
+      dout="$(as_svc env REGISTRAR_HOME="$HOME_DIR/registrar" "$rbin/registrar" doctor 2>&1 | scrub)"
+      dfail="$(printf '%s\n' "$dout" | grep -c '^FAIL')"; dwarn="$(printf '%s\n' "$dout" | grep -c '^WARN')"
+      if [ "$dfail" -eq 0 ] && [ -n "$dout" ]; then ok "registrar doctor: no FAIL ($dwarn warning(s))"; else bad "registrar doctor: $dfail FAIL"; fi
+      printf '%s\n' "$dout" | grep -E '^(FAIL|WARN)' | head -n 20 | sed 's/^/      /'
+    else bad "registrar: $rbin/registrar not found (re-run setup.sh)"; fi
+    if [ "$TESTS" -eq 1 ]; then
+      if ! as_svc test -f "$rsec/test.env" 2>/dev/null; then bad "registrar: $rsec/test.env is missing (re-run setup.sh --server to create the <db>_test database)"
+      elif [ ! -x "$rbin/pytest" ]; then bad "registrar: $rbin/pytest not found (install with the test extra: pip install -e '.[test]')"
+      else
+        out="$(mktemp "${TMPDIR:-/tmp}/verify.XXXXXX")"; chmod 600 "$out"
+        ( cd "$CODE/Registrar" && as_svc env PYTHONDONTWRITEBYTECODE=1 "$PY" "$TOOLS/pgrun.py" --require-db-suffix _test --export-all "$rsec/test.env" -- \
+            "$rbin/pytest" -q -p no:cacheprovider -rs ) > "$out" 2>&1
+        rc=$?
+        summary="$(grep -E '^(=+ )?[0-9]+ (passed|failed|skipped|error)|passed|failed' "$out" | tail -n 1 | scrub)"
+        passed="$(printf '%s' "$summary" | grep -Eo '[0-9]+ passed' | grep -Eo '[0-9]+' || echo 0)"
+        failed="$(printf '%s' "$summary" | grep -Eo '[0-9]+ failed' | grep -Eo '[0-9]+' || echo 0)"
+        skippedn="$(printf '%s' "$summary" | grep -Eo '[0-9]+ skipped' | grep -Eo '[0-9]+' || echo 0)"
+        if [ "$rc" -eq 0 ] && [ -n "$summary" ]; then ok "registrar tests on its <db>_test database: $passed passed, $failed failed, $skippedn skipped"
+        else bad "registrar tests on its <db>_test database: rc=$rc, $passed passed, $failed failed, $skippedn skipped"; grep -E '^(FAILED|ERROR)' "$out" | scrub | head -n 20; fi
+        [ "$skippedn" -gt 0 ] && echo "      $skippedn Registrar test(s) were skipped (the Postgres tests skip when the test database is unreachable)"
+        rm -f "$out"
+      fi
+    else skp "registrar test suite (--no-tests)"; fi
+  fi
+fi
 
 echo
 echo "verify: $NOK ok, $NFAIL failed, $NSKIP skipped"

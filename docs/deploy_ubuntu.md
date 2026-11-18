@@ -15,15 +15,15 @@ real run is the test. `docs/linux_smoke.md` is the list of commands that close t
 | Thing | Where |
 |---|---|
 | service account (no login shell) | `findaemon` (`--service-user`) |
-| code (clones, one `.venv` each; owned by the installing user, read-only to the services) | `/opt/findaemon/{DataFeeder,NewsFeeder,EventHub,Analysts,agentic_trading}` |
-| data homes, tokens, DSN files (owner `findaemon`, homes 750, `secrets/` 700, files 600) | `/var/lib/findaemon/{datafeeder,newsfeeder,eventhub,analysts,trading}` |
+| code (clones, one `.venv` each; owned by the installing user, read-only to the services) | `/opt/findaemon/{DataFeeder,NewsFeeder,EventHub,Analysts,Registrar,agentic_trading}` |
+| data homes, tokens, DSN files (owner `findaemon`, homes 750, `secrets/` 700, files 600) | `/var/lib/findaemon/{datafeeder,newsfeeder,eventhub,analysts,registrar,trading}` |
 | helper scripts the units call (root-owned) | `/usr/local/lib/findaemon/` |
 | units | `/etc/systemd/system/findaemon-{eventhub,datafeeder,newsfeeder,waker}.service`, `findaemon.target`, `findaemon-backup.{service,timer}`, optional `findaemon-scan.*`, `findaemon-tokencheck.*` |
 | off-box command (if set) | `/etc/findaemon/offbox.cmd` (root:findaemon, 640) |
-| PostgreSQL 16 (PGDG), TimescaleDB, one least-privilege role per feeder | roles `datafeeder`, `newsfeeder`; databases of the same names plus `datafeeder_test`, `newsfeeder_test` |
+| PostgreSQL 16 (PGDG), TimescaleDB, one least-privilege role per feeder, four for the Registrar | roles `datafeeder`, `newsfeeder`, `registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`; databases `datafeeder`, `newsfeeder`, `registrar` plus a `_test` sibling of each |
 
 Ports (all loopback): NewsFeeder 8701, DataFeeder 8703, EventHub 8704, PostgreSQL 5432.
-Registrar: not built; `setup.sh` has a commented placeholder and clones nothing. agentic_trading is installed by the profile but has no unit and the
+Registrar: no port and no unit (a cron-driven CLI, PostgreSQL only; section 13). agentic_trading is installed by the profile but has no unit and the
 engine is not started (no new wiring to it; its home is `/var/lib/findaemon/trading`).
 
 ## 2. Before you start
@@ -58,10 +58,11 @@ the list you already read, but the role passwords still need a terminal):
 2. **PostgreSQL**: PGDG repository and key, `postgresql-16` (or the version already installed), and with TimescaleDB the packagecloud repository and
    `timescaledb-2-postgresql-<N>`; `listen_addresses = 'localhost'`; `shared_preload_libraries` gets `timescaledb` appended (a restart follows).
 3. **Account and folders** (`useradd --system`, modes above, helper scripts to `/usr/local/lib/findaemon`).
-4. **Checkouts** of the five projects (as you, so private clones work; read-only to the service).
+4. **Checkouts** of the six projects (as you, so private clones work; read-only to the service).
 5. **Roles**: each project's `scripts/create_pg_role.sql`, run by the PostgreSQL superuser through `sudo -u postgres psql`: LOGIN only, no CREATEDB/CREATEROLE,
    CONNECT+CREATE on its own database; `with_timescaledb=1` for DataFeeder; then the same script for `<db>_test`. psql asks for the password (hidden); the installer asks once
    more to write the DSN files (it verifies the password by connecting). Files: `<home>/secrets/pg.dsn` and `pg-test.dsn`, mode 600, never printed, never overwritten.
+   The Registrar's script makes **four** roles (`registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`) and asks four passwords; the files are `registrar/secrets/db.env` and `test.env` (section 13).
 6. **Projects**: each `install.sh` (feeders with `--with-postgres --with-tests`), then each `setup.sh` **as the service account**. Nothing is enabled: providers,
    sources and symbols stay empty until you add them. To choose NewsFeeder sources at install time from its shipped list, set `NF_PICK` (`LIST:SECONDS`, for example `sec_press,fed_monetary:900`) and optionally `NF_ALLOW_SRC=1` before running `setup.sh`; the choice and the interval are yours.
 7. **Tokens** (section 5), **OpenCode config** if asked (section 9), **units** (section 6), **verify** (section 8).
@@ -88,6 +89,7 @@ an MCP tool or a feeder's sink, so set `--token-check-days` (section 6).
 | `analysts/secrets/waker.token` | EventHub `read,ack`, name `waker` | the waker only; never given to a launcher or an agent |
 | `<feeder>/secrets/mcp.token`, `eventhub/secrets/mcp.token` | `read` | OpenCode's MCP servers (only with `--register-opencode`) |
 | `trading/secrets/datafeeder.token` | DataFeeder `read`, name `trading` | trading |
+| `registrar/secrets/datafeeder.token` | DataFeeder default read scope, name `registrar` | the Registrar's `track` and the Predictor (read by default from `<REGISTRAR_HOME>/secrets/datafeeder.token`) |
 
 Two EventHub tokens for Analysts on purpose: agents never hold `ack`.
 
@@ -145,7 +147,8 @@ expiry (names, ids and dates only), then `./setup.sh --verify`. To drop a token:
 
 - Every SQLite database (`events.db`, `market.db`, `news.db`, `analysts.db` and each `*-auth.db`) with SQLite's online **backup API** (never a file copy; safe while the service runs), integrity-checked;
   `pg_dump --format=custom` of each feeder's PostgreSQL database, the password handed over through the environment only.
-- Into `DIR/<UTC stamp>/` (`sqlite/`, `postgres/`, `MANIFEST.sha256`): folders 700, files 600. Built as `<stamp>.partial` and renamed only when complete; a failure keeps the partial one,
+- **The Registrar first** (if installed): one `pg_dump` of its whole database (schemas `registrar` and `predictor`) as `registrar_owner` (from `registrar/secrets/db.env`, handed over through the environment), written to `postgres/registrar.dump` before anything else; if it fails the backup stops and keeps the `.partial`. Its filings archive (`registrar/filings/*.json`, the bundles that evidence references point to) is copied to `files/registrar-filings/`. The `registrar` schema is the permanent record and cannot be rebuilt; `predictor` could be.
+- Into `DIR/<UTC stamp>/` (`sqlite/`, `postgres/`, `files/`, `MANIFEST.sha256`): folders 700, files 600. Built as `<stamp>.partial` and renamed only when complete; a failure keeps the partial one,
   exits non-zero and prints `backup: error` (journald: the unit fails).
 - **Never deletes anything.** Retention is yours: the script prints a `find ... -mtime +30 -print` suggestion; review it and delete by hand.
 - **Not in a backup**: tokens, DSN files, API keys (`secrets/` is excluded on purpose: tokens can be re-created, and a backup should not hold credentials). After a restore on a new
@@ -159,9 +162,11 @@ expiry (names, ids and dates only), then `./setup.sh --verify`. To drop a token:
 ## 8. Verify
 
 `./setup.sh --verify` (or `deploy/verify.sh`): services active; `GET /v1/health` says `ready` on 8704, 8701, 8703; each feeder's PostgreSQL role connects; and it **runs the Postgres and TimescaleDB test suites
-of DataFeeder and NewsFeeder against `<db>_test`** (never the production database: the test DSN's database name must end in `_test`, checked before anything runs), with the DSNs read from
+of DataFeeder and NewsFeeder against `<db>_test`** (and the Registrar's, below) (never the production database: the test DSN's database name must end in `_test`, checked before anything runs), with the DSNs read from
 `<home>/secrets/pg-test.dsn` and handed over through the environment (`DATAFEEDER_TEST_PG_DSN` / `NEWSFEEDER_TEST_PG_DSN`). It prints pass/fail/skip counts, says when the Timescale tests were skipped
 (extension missing in the test database), scrubs any `postgresql://` string from pytest's output, and exits non-zero on any failure. This is the "run the Postgres tests on the Linux server" item.
+
+The Registrar has no service or health endpoint, so verify checks: `REGISTRAR_DSN` connects, `registrar doctor` has no FAIL (warnings are listed), and the Registrar's pytest suite passes on `registrar_test`, with the four `REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR}_DSN` read from `registrar/secrets/test.env` and exported through `pgrun.py --export-all` (refused unless every database name ends in `_test`; the production DSNs are not in that environment). `--skip registrar` skips it.
 
 ## 9. OpenCode (no Claude Code on the server)
 
@@ -194,6 +199,14 @@ sudo -u postgres pg_restore --no-owner --role=datafeeder -d datafeeder_restore /
 sudo systemctl start findaemon-datafeeder
 ```
 
+Registrar (same `pg_restore`, **not exercised by the tests**; it needs the owner role, because the schemas, append-only triggers and grants are in the dump). Restore into a scratch database first, check it with `registrar doctor` pointed at it, then swap; never DROP before the dump is verified:
+
+```
+sudo -u postgres createdb registrar_restore -O registrar_owner
+sudo -u postgres pg_restore --no-owner --role=registrar_owner -d registrar_restore /srv/findaemon-backup/<stamp>/postgres/registrar.dump
+sudo -u findaemon cp -n /srv/findaemon-backup/<stamp>/files/registrar-filings/*.json /var/lib/findaemon/registrar/filings/   # the filings archive; doctor warns when bundles are missing
+```
+
 Dry-run your restore on a spare machine at least once.
 
 ## 11. Updates
@@ -218,6 +231,47 @@ sudo systemctl restart findaemon-<project>             # or findaemon.target
 | the waker does nothing | normal until limits, a rule and a launcher are set: `analysts waker status`; `analysts waker audit` |
 | waker/MCP/sink stopped after weeks | an expired token: `tokens list`; rotate (section 5); install the token-check timer |
 | `verify` reports the Timescale tests skipped | the extension is not in `<db>_test`: re-run the roles step (`with_timescaledb`), `shared_preload_libraries` and a PostgreSQL restart |
-| role password forgotten | remove `<home>/secrets/pg.dsn`, re-run `setup.sh`: it asks psql for a new one |
+| role password forgotten | remove `<home>/secrets/pg.dsn`, re-run `setup.sh`: it asks psql for a new one (Registrar: remove `registrar/secrets/db.env` and `test.env`; the four roles get new passwords) |
 | backup failed | `journalctl -u findaemon-backup`; a `.partial` folder is kept for inspection; nothing was deleted |
 | `setup.sh` stops at `--yes does not approve` | read the list, then `--approve-sudo` or run without `--yes` |
+
+## 13. Registrar (PostgreSQL only, no daemon)
+
+`setup.sh` (profile server or `--postgres existing|install`) clones the Registrar, builds `.venv` (`pip install -e .[test]`, dependencies pinned in its `pyproject.toml`), runs its `scripts/create_pg_role.sql` as the PostgreSQL superuser
+(four roles, four hidden password prompts, then the same for `registrar_test`), writes `registrar/secrets/db.env` and `test.env` (mode 600, never printed, never overwritten), runs `registrar migrate` as `registrar_owner`, then `registrar doctor`,
+and creates the DataFeeder token `registrar`. **No systemd unit, no `bin/findaemon start`, nothing scheduled and nothing enabled.** `bin/findaemon status` shows the doctor's verdict.
+
+Its jobs are CLI commands. Which to schedule and when is your decision; the examples below are documentation only (not installed by anything, times are placeholders). The jobs need the token path and the home in their environment:
+`REGISTRAR_HOME=/var/lib/findaemon/registrar` (the Registrar's default token path is `<REGISTRAR_HOME>/secrets/datafeeder.token`, which is where setup puts it: no `DATAFEEDER_TOKEN_FILE` needed).
+`filing ingest` is deliberately a manual or approved command, not a job.
+
+cron (`sudo -u findaemon crontab -e`, example only):
+
+```
+# REGISTRAR_HOME=/var/lib/findaemon/registrar
+# 30 22 * * 1-5  /opt/findaemon/Registrar/.venv/bin/registrar track  && /opt/findaemon/Registrar/.venv/bin/registrar label
+```
+
+systemd timer (example, write the two files yourself; adapt the user, paths and calendar):
+
+```
+# /etc/systemd/system/registrar-track.service
+# [Service]
+# Type=oneshot
+# User=findaemon
+# Environment=REGISTRAR_HOME=/var/lib/findaemon/registrar
+# ExecStart=/opt/findaemon/Registrar/.venv/bin/registrar track
+# ExecStart=/opt/findaemon/Registrar/.venv/bin/registrar label
+# /etc/systemd/system/registrar-track.timer
+# [Timer]
+# OnCalendar=Mon..Fri 22:30
+# Persistent=true
+# [Install]
+# WantedBy=timers.target
+```
+
+Predictor runs (`predictor replay|walkforward|report`) take your own configuration files and are run by hand. A failed job shows in `registrar doctor` (non-ok `job_runs` of the last 7 days).
+
+## 14. Real run, instances, history and the operational check
+
+See the README section "Real run". Server specifics: the units run the programs' own `default` instance, so setup passes no `--instance` there; the history, ticker-group, Registrar-seed and first-run steps run as the service account (`sudo -u findaemon`), `--registrar-home` is not accepted, and the final `bin/findaemon --mode server --instance default check` runs when `--start` or the profile started the units (it reads through `sudo -n -u findaemon`; without passwordless sudo the Registrar rows say "could not run"). `collect backfill` needs the single writer lock: on the server the daemon is not running during setup (systemd starts it afterwards); to backfill later stop the unit first (`sudo systemctl stop findaemon-datafeeder`, then `datafeeder --home ... collect backfill ...`, then start it).

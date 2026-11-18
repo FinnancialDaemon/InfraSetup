@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+# findaemon: start, stop and show the status of the whole FinnancialDaemon infrastructure with one command.
+#
+#   bin/findaemon start  [SERVICE...]     start (default: all), in dependency order: events, data, news, waker
+#   bin/findaemon stop   [SERVICE...]     stop (default: all), in reverse order
+#   bin/findaemon restart [SERVICE...]
+#   bin/findaemon status [SERVICE...]     process state, health, port and INSTANCE of each (default: all); exit 1 if something is down.
+#                                         With no service named it ends with the operational check (below), and warns when a feeder's CLI
+#                                         default instance ("default": a separate store) differs from the instance its daemon serves
+#   bin/findaemon check                   the operational check alone: one table of PASS / WARN / FAIL / SKIP rows; exit 1 only on FAIL
+#
+#   SERVICE: events, data, news (alias feeds), waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
+#   (this system predicts and analyses; real orders are placed by hand). Name `engine` explicitly to start it.
+#
+# Two modes, chosen automatically (override with --mode):
+#   workstation  macOS or any single-user machine: runs each project's own CLI (agentic_trading's `bin/trading start|stop|status`,
+#                `analysts waker start|stop|status`). Nothing needs sudo.
+#   server       Ubuntu with the systemd units of deploy/systemd installed (findaemon-eventhub, -datafeeder, -newsfeeder, -waker):
+#                runs `sudo systemctl ...` (each command is printed first).
+#
+# The Registrar has no daemon (its jobs are cron/timer commands you schedule): start/stop/restart never touch it, and naming it
+# there only prints a note. `status` adds a row with the result of `registrar doctor` (ok, WARN or FAIL; only FAIL makes the exit
+# code 1) when the Registrar is installed, and `bin/findaemon status registrar` shows that row alone. On a server the doctor runs
+# through `sudo -n -u findaemon` (env FINDAEMON_USER, FINDAEMON_CODE_DIR, FINDAEMON_HOME); without passwordless sudo it says "unknown".
+#
+# The waker is started only if you already configured it (a launcher and at least one rule). This script never sets limits, rules,
+# a launcher or tokens: those are your decisions. A waker that is not configured is reported as "not configured", not as a failure.
+#
+# Operational check rows: each service up and healthy (/v1/health), DataFeeder holds the watched symbols (history depth), NewsFeeder
+# has sources and items, the waker ("not configured (needs your decision)" until you set a launcher and a rule: nothing is invented),
+# Registrar doctor, rules and gate recorded (WARN when absent: they are your decisions), the trading engine frozen (SKIP). A component
+# that is not installed is SKIP, never FAIL. Reads only: `symbols`, `watch list`, `status`, `rules show`, `gate show`, `doctor`.
+# One instance per feeder: the one its running daemon serves (found from its pid file), else --instance NAME, else the CLI default.
+#
+# Options: --mode workstation|server   --instance NAME (the feeders' instance, instead of detecting it)   --dry-run   -h|--help
+# Environment (workstation): TRADING_DIR (~/agentic_trading), FEEDERS_DIR (~/FinnancialDaemon), FINDAEMON_HOME (~/.findaemon),
+#   REGISTRAR_HOME (default $FINDAEMON_HOME/registrar), plus the ports EVENTS_PORT 8704, DATA_PORT 8703, NEWS_PORT 8701 (add 100 for an instance named live).
+# Never prints a token or a connection string. Bash 3.2 compatible.
+set -u
+TRADING_DIR="${TRADING_DIR:-$HOME/agentic_trading}"
+FEEDERS_DIR="${FEEDERS_DIR:-$HOME/FinnancialDaemon}"
+FH="${FINDAEMON_HOME:-$HOME/.findaemon}"
+EVENTS_PORT="${EVENTS_PORT:-8704}"; DATA_PORT="${DATA_PORT:-8703}"; NEWS_PORT="${NEWS_PORT:-8701}"
+PY="${PYTHON:-python3}"
+MODE=""; DRY=0; CMD=""; SERVICES=""; NAMED_RG=0; RG_ON=0; ALL_REQ=0; INST_ARG=""; OPF=0; OPW=0; OPP=0; OPS=0
+
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "findaemon: $*" >&2; exit 2; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    start|stop|restart|status|check) [ -z "$CMD" ] && CMD="$1" || SERVICES="$SERVICES $1" ;;
+    --mode) MODE="${2:-}"; shift ;;
+    --instance) INST_ARG="${2:-}"; shift ;;
+    --dry-run) DRY=1 ;;
+    -h|--help) usage; exit 0 ;;
+    events|data|news|waker|engine|all) SERVICES="$SERVICES $1" ;;
+    feeds) SERVICES="$SERVICES news" ;;
+    registrar) NAMED_RG=1 ;;
+    *) die "unknown argument: $1 (try --help)" ;;
+  esac
+  shift
+done
+[ -n "$CMD" ] || { usage; exit 2; }
+case "$MODE" in ""|workstation|server) ;; *) die "--mode is workstation or server" ;; esac
+
+if [ -z "$MODE" ]; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl cat findaemon-eventhub.service >/dev/null 2>&1; then MODE=server; else MODE=workstation; fi
+fi
+
+# the services, in start order; "all" expands to these
+ALL="events data news waker"
+case " $SERVICES " in
+  *" all "*|"  ") if [ -z "${SERVICES// /}" ] && [ "$NAMED_RG" = 1 ]; then SERVICES=""; else SERVICES="$ALL"; RG_ON=1; ALL_REQ=1; fi ;;
+esac
+[ "$CMD" = check ] && { SERVICES="$ALL"; ALL_REQ=1; }
+[ "$NAMED_RG" = 1 ] && RG_ON=1
+ORDERED=""
+for s in engine $ALL; do case " $SERVICES " in *" $s "*) ORDERED="$ORDERED $s" ;; esac; done
+REVERSED=""; for s in $ORDERED; do REVERSED="$s $REVERSED"; done
+
+if [ "$MODE" = server ]; then
+  CODE_DIR="${FINDAEMON_CODE_DIR:-/opt/findaemon}"; DATA_HOME="${FINDAEMON_HOME:-/var/lib/findaemon}"
+  RG_BIN="$CODE_DIR/Registrar/.venv/bin/registrar"; RG_HOME="$DATA_HOME/registrar"
+else
+  CODE_DIR="$FEEDERS_DIR"; DATA_HOME="$FH"
+  RG_BIN="$FEEDERS_DIR/Registrar/.venv/bin/registrar"; RG_HOME="${REGISTRAR_HOME:-$FH/registrar}"
+  # the Registrar's own default home is ~/.registrar: use it when that is where it was set up
+  [ -n "${REGISTRAR_HOME:-}" ] || [ -d "$FH/registrar" ] || [ ! -d "$HOME/.registrar" ] || RG_HOME="$HOME/.registrar"
+fi
+RG_USER="${FINDAEMON_USER:-findaemon}"
+TRADING="$TRADING_DIR/bin/trading"
+ANALYSTS="$FEEDERS_DIR/Analysts/.venv/bin/analysts"
+port_of() { case "$1" in events) echo "$EVENTS_PORT" ;; data) echo "$DATA_PORT" ;; news) echo "$NEWS_PORT" ;; engine) echo 8700 ;; *) echo "" ;; esac; }
+trading_name() { case "$1" in news) echo feeds ;; *) echo "$1" ;; esac; }
+unit_of() { case "$1" in events) echo findaemon-eventhub ;; data) echo findaemon-datafeeder ;; news) echo findaemon-newsfeeder ;; waker) echo findaemon-waker ;; esac; }
+
+run() {  # run COMMAND... : print it, run it unless --dry-run
+  echo "+ $*"
+  [ "$DRY" -eq 1 ] && return 0
+  "$@"
+}
+
+health() {  # health SERVICE -> the "status" word of /v1/health, or "-" (health needs no token)
+  local p; p="$(port_of "$1")"; [ -n "$p" ] || { echo "-"; return; }
+  curl -s -m 4 "http://127.0.0.1:$p/v1/health" 2>/dev/null | "$PY" -c \
+    'import sys,json
+try: print(json.load(sys.stdin).get("status","-"))
+except Exception: print("-")' 2>/dev/null || echo "-"
+}
+
+# the waker is "configured" when a launcher and at least one rule exist (read-only: `analysts waker status` prints JSON)
+waker_json() { [ -x "$ANALYSTS" ] && "$ANALYSTS" --home "$FH/analysts" waker status 2>/dev/null; }
+waker_field() {  # waker_field EXPR   (python expression over d)
+  waker_json | "$PY" -c "import sys,json
+try:
+    d=json.load(sys.stdin); print($1)
+except Exception: print('?')" 2>/dev/null
+}
+waker_configured() { [ "$(waker_field "d['launcher_set'] and d['rules']>0")" = "True" ]; }
+
+FAILED=0
+rg_state() {  # the worst line of `registrar doctor`, read-only: ok | WARN | FAIL | unknown | not installed (never prints its output)
+  [ -x "$RG_BIN" ] || { echo "not installed"; return; }
+  local out
+  if [ "$MODE" = server ]; then out="$(sudo -n -u "$RG_USER" env REGISTRAR_HOME="$RG_HOME" "$RG_BIN" doctor 2>/dev/null)"
+  else out="$(REGISTRAR_HOME="$RG_HOME" "$RG_BIN" doctor 2>/dev/null)"; fi
+  if [ -z "$out" ]; then echo unknown
+  elif printf '%s\n' "$out" | grep -q '^FAIL'; then echo FAIL
+  elif printf '%s\n' "$out" | grep -q '^WARN'; then echo WARN
+  else echo ok; fi
+}
+rg_note() { [ "$NAMED_RG" = 1 ] && echo "registrar: no daemon (its jobs are cron/timer commands): nothing to $1"; return 0; }
+# ---- instances and the operational check --------------------------------------------------------------------------------
+proj_dir()  { case "$1" in events) echo EventHub ;; data) echo DataFeeder ;; news) echo NewsFeeder ;; esac; }
+proj_bin()  { case "$1" in events) echo eventhub ;; data) echo datafeeder ;; news) echo newsfeeder ;; esac; }
+proj_env()  { case "$1" in events) echo EVENTHUB_INSTANCE ;; data) echo DATAFEEDER_INSTANCE ;; news) echo NEWSFEEDER_INSTANCE ;; esac; }
+svc_run()   { if [ "$MODE" = server ]; then sudo -n -u "$RG_USER" "$@"; else "$@"; fi; }
+
+running_instance() {   # the instance whose daemon is alive (pid file <home>/<proj>/instances/NAME/run/<proj>.pid), or nothing
+  local proj pf pid; proj="$(proj_bin "$1")"
+  for pf in "$DATA_HOME/$proj"/instances/*/run/"$proj".pid; do
+    [ -f "$pf" ] || continue
+    pid="$(cat "$pf" 2>/dev/null)"; case "$pid" in ''|*[!0-9]*) continue ;; esac
+    kill -0 "$pid" 2>/dev/null || continue
+    ps -p "$pid" -o command= 2>/dev/null | grep -q "$proj" || continue
+    basename "$(dirname "$(dirname "$pf")")"; return 0
+  done
+  return 0
+}
+cli_default_instance() { local v; v="$(printenv "$(proj_env "$1")" 2>/dev/null)"; echo "${v:-default}"; }
+cli_inst() {   # the instance this script's own CLI calls use: --instance, else the running daemon's, else the CLI default (nothing)
+  if [ -n "$INST_ARG" ]; then echo "$INST_ARG"; else running_instance "$1"; fi
+}
+cli_path() { echo "$CODE_DIR/$(proj_dir "$1")/.venv/bin/$(proj_bin "$1")"; }
+pcli() {   # pcli SERVICE ARGS...: the service's own CLI, read-only calls only, on the instance above; stderr dropped
+  local s="$1" bin inst; shift
+  bin="$(cli_path "$s")"; [ -x "$bin" ] || return 127
+  inst="$(cli_inst "$s")"
+  if [ -n "$inst" ]; then svc_run "$bin" --home "$DATA_HOME/$(proj_bin "$s")" --instance "$inst" "$@" 2>/dev/null
+  else svc_run "$bin" --home "$DATA_HOME/$(proj_bin "$s")" "$@" 2>/dev/null; fi
+}
+rg_q() { if [ -x "$RG_BIN" ]; then svc_run env REGISTRAR_HOME="$RG_HOME" "$RG_BIN" "$@" 2>&1; else return 127; fi; }
+
+row() {   # row RESULT ITEM DETAIL
+  printf '%-5s %-14s %s\n' "$1" "$2" "$3"
+  case "$1" in PASS) OPP=$((OPP + 1)) ;; WARN) OPW=$((OPW + 1)) ;; FAIL) OPF=$((OPF + 1)) ;; SKIP) OPS=$((OPS + 1)) ;; esac
+}
+
+instance_warnings() {   # a feeder's CLI default instance differs from the one its daemon serves: commands would hit another store
+  local s ri cd
+  for s in $ORDERED; do
+    case "$s" in events|data|news) ;; *) continue ;; esac
+    ri="$(running_instance "$s")"; [ -n "$ri" ] || continue
+    cd="$(cli_default_instance "$s")"
+    [ "$ri" = "$cd" ] || echo "WARN $s: the daemon serves instance '$ri' but $(proj_bin "$s") defaults to instance '$cd' (a separate store): pass --instance $ri to every $(proj_bin "$s") command, or export $(proj_env "$s")=$ri"
+  done
+}
+
+op_check() {
+  local s h p ri bin out n sym watched missing earliest short line rc
+  echo; echo "operational check"
+  printf '%-5s %-14s %s\n' result item detail
+  # services
+  for s in events data news; do
+    h="$(health "$s")"; p="$(port_of "$s")"; ri="$(running_instance "$s")"; bin="$(cli_path "$s")"
+    if [ "$h" = ready ]; then row PASS "$s" "ready on port $p, instance ${ri:-?}"
+    elif [ -x "$bin" ] || [ "$MODE" = server ]; then row FAIL "$s" "not healthy on port $p (health: $h); bin/findaemon start $s"
+    else row SKIP "$s" "not installed"; fi
+  done
+  # data: the watched symbols and their history depth
+  if [ -x "$(cli_path data)" ]; then
+    out="$(pcli data symbols)"; watched="$(pcli data watch list | awk 'NF == 1 && $1 ~ /^[A-Za-z0-9^][A-Za-z0-9.^:-]*$/ { print $1 }')"
+    n="$(printf '%s\n' "$out" | awk '$3 == "bars" { n++ } END { print n + 0 }')"
+    if [ -z "$out" ]; then row WARN data-history "cannot read the store (instance ${INST_ARG:-$(running_instance data)}): is it the instance the daemon serves?"
+    elif [ "$n" -eq 0 ]; then
+      if [ -z "$watched" ]; then row WARN data-history "nothing stored and nothing watched (needs your decision: setup.sh --symbols LIST, or datafeeder watch add)"
+      else row WARN data-history "watching $(echo $watched | wc -w | tr -d ' ') symbol(s), nothing stored yet (datafeeder collect once)"; fi
+    else
+      missing=""; for sym in $watched; do printf '%s\n' "$out" | awk -v s="$sym" '$1 == s && $3 == "bars" { f = 1 } END { exit !f }' || missing="$missing $sym"; done
+      earliest="$(printf '%s\n' "$out" | awk '$3 == "bars" && $4 ~ /^[0-9]/ { if (e == "" || $4 < e) e = $4 } END { print e }')"
+      short="$(printf '%s\n' "$out" | awk '$3 == "bars" && $4 ~ /^[0-9]/ { if (m == "" || $4 > m) { m = $4; s = $1; b = $2 } } END { if (s != "") print s " since " m " (" b " bars)" }')"
+      if [ -n "$missing" ]; then row WARN data-history "$n symbols stored, but watched without bars:$missing"
+      else row PASS data-history "$n symbols stored (watched: $(echo $watched | wc -w | tr -d ' ')), history from $earliest; shortest: $short"; fi
+    fi
+  else row SKIP data-history "DataFeeder not installed"; fi
+  # news: sources and items
+  if [ -x "$(cli_path news)" ]; then
+    out="$(pcli news status | head -n 1)"
+    if [ -z "$out" ]; then row WARN news-crawl "cannot read the store"
+    else
+      n="$(printf '%s' "$out" | sed -n 's/.*; \([0-9][0-9]*\) items;.*/\1/p')"; n="${n:-0}"
+      if printf '%s' "$out" | grep -q 'enabled sources: none'; then row WARN news-crawl "not configured (needs your decision: newsfeeder sources ...)"
+      elif [ "$n" -gt 0 ]; then
+        if pcli news status | grep -q 'FAILING'; then row WARN news-crawl "$n items stored, but a source is FAILING (newsfeeder status)"; else row PASS news-crawl "crawling: $n items stored"; fi
+      else row WARN news-crawl "sources enabled, no items yet (wait for the first crawl)"; fi
+    fi
+  else row SKIP news-crawl "NewsFeeder not installed"; fi
+  # waker
+  if [ "$MODE" = server ]; then
+    out="$(systemctl is-active "$(unit_of waker)" 2>/dev/null || true)"
+    if [ "$out" = active ]; then row PASS waker "findaemon-waker is active"; else row WARN waker "not running (not configured (needs your decision) until you set a launcher and a rule)"; fi
+  elif [ ! -x "$ANALYSTS" ]; then row SKIP waker "Analysts not installed"
+  elif [ "$(waker_field "d['running']")" = "True" ]; then row PASS waker "running"
+  elif waker_configured; then row FAIL waker "configured (launcher and rule) but not running: bin/findaemon start waker"
+  else row WARN waker "not configured (needs your decision: a launcher, limits and a rule: analysts waker status)"; fi
+  # registrar
+  if [ ! -x "$RG_BIN" ]; then row SKIP registrar "not installed"
+  else
+    case "$(rg_state)" in
+      ok) row PASS registrar "doctor ok" ;;
+      WARN) row WARN registrar "doctor reports warnings (registrar doctor)" ;;
+      FAIL) row FAIL registrar "doctor FAIL (registrar doctor)" ;;
+      *) row WARN registrar "doctor could not run (no passwordless sudo, or its DSNs are missing)" ;;
+    esac
+    rc=0; out="$(rg_q rules show)" || rc=$?
+    if [ $rc -ne 0 ]; then row WARN rules "cannot read (registrar rules show)"
+    elif printf '%s\n' "$out" | grep -q 'no rules yet'; then row WARN rules "none recorded (needs your decision: registrar rules add --from FILE)"
+    else row PASS rules "version $(printf '%s\n' "$out" | awk '/^version/ { v = $2 } END { print v }') recorded"; fi
+    rc=0; out="$(rg_q gate show)" || rc=$?
+    if [ $rc -ne 0 ]; then row WARN gate "cannot read (registrar gate show)"
+    elif printf '%s\n' "$out" | grep -q 'no gate yet'; then row WARN gate "none recorded (needs your decision: registrar gate set --from FILE --reason TEXT, before any outcome)"
+    else row PASS gate "$(printf '%s\n' "$out" | grep -o '^gate [0-9]*' | tail -n 1) recorded"; fi
+  fi
+  row SKIP engine "trading engine frozen: not started by design"
+  echo "result: $OPP PASS, $OPW WARN, $OPF FAIL, $OPS SKIP"
+  [ "$OPF" -eq 0 ]
+}
+
+do_start() {
+  local s="$1"
+  case "$s" in
+    waker)
+      if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of waker)" || FAILED=1; return; fi
+      if [ ! -x "$ANALYSTS" ]; then echo "waker: not installed ($ANALYSTS)"; return; fi
+      if waker_configured; then run "$ANALYSTS" --home "$FH/analysts" waker start || FAILED=1
+      else echo "waker: not started: not configured (needs a launcher and a rule from you: analysts waker status)"; fi ;;
+    *)
+      if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of "$s")" || FAILED=1
+      else run "$TRADING" start "$(trading_name "$s")" || FAILED=1; fi ;;
+  esac
+}
+do_stop() {
+  local s="$1"
+  case "$s" in
+    waker)
+      if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of waker)" || FAILED=1; return; fi
+      [ -x "$ANALYSTS" ] && { run "$ANALYSTS" --home "$FH/analysts" waker stop || true; } ;;
+    *)
+      if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of "$s")" || FAILED=1
+      else run "$TRADING" stop "$(trading_name "$s")" || FAILED=1; fi ;;
+  esac
+}
+
+do_status() {
+  local s state h
+  printf '%-8s %-14s %-8s %-6s %s\n' service state health port instance
+  for s in $ORDERED; do
+    case "$s" in
+      waker)
+        if [ "$MODE" = server ]; then state="$(systemctl is-active "$(unit_of waker)" 2>/dev/null || true)"; h="-"
+        elif [ ! -x "$ANALYSTS" ]; then state="not installed"; h="-"
+        else
+          if [ "$(waker_field "d['running']")" = "True" ]; then state="running"
+          elif waker_configured; then state="stopped"; FAILED=1
+          else state="not configured"; fi
+          h="-"
+        fi
+        printf '%-8s %-14s %-8s %-6s %s\n' "$s" "${state:-unknown}" "$h" "-" "-"
+        continue ;;
+    esac
+    h="$(health "$s")"
+    if [ "$MODE" = server ]; then state="$(systemctl is-active "$(unit_of "$s")" 2>/dev/null || true)"; state="${state:-unknown}"
+    elif [ "$h" != "-" ]; then state="running"; else state="down"; fi
+    if [ "$h" != "ready" ] && [ "$s" != engine ]; then FAILED=1; fi
+    printf '%-8s %-14s %-8s %-6s %s\n' "$s" "$state" "$h" "$(port_of "$s")" "$(running_instance "$s" | grep . || echo -)"
+  done
+  if [ "$RG_ON" = 1 ]; then   # no daemon: the row is the doctor's verdict; only FAIL counts as down
+    state="$(rg_state)"
+    case "$state" in FAIL) FAILED=1 ;; esac
+    case "$state" in ok|WARN|FAIL) state="doctor $state" ;; esac
+    printf '%-8s %-14s %-8s %-6s %s\n' registrar "$state" "-" "-" "-"
+  fi
+  instance_warnings
+}
+
+if [ "$CMD" = check ]; then
+  op_check; exit $?
+fi
+case "$CMD" in
+  start)   rg_note start; for s in $ORDERED; do do_start "$s"; done ;;
+  stop)    rg_note stop; for s in $REVERSED; do do_stop "$s"; done ;;
+  restart) rg_note restart; for s in $REVERSED; do do_stop "$s"; done; [ "$DRY" -eq 1 ] || sleep 2; for s in $ORDERED; do do_start "$s"; done ;;
+esac
+if [ "$CMD" = status ] || { [ "$CMD" != stop ] && [ "$DRY" -eq 0 ]; }; then
+  [ "$CMD" = status ] || { sleep 4; echo; }
+  FAILED_BEFORE=$FAILED; FAILED=0; do_status
+  if [ "$ALL_REQ" = 1 ]; then op_check || FAILED=1; fi
+  [ "$CMD" = status ] || FAILED=$((FAILED || FAILED_BEFORE))
+fi
+exit "$FAILED"

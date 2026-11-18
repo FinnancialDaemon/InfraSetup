@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # InfraSetup: one guided installer for the whole FinnancialDaemon system.
-#   DataFeeder (prices) + NewsFeeder (news) + EventHub (events, push) + Analysts (theses, waker) + agentic_trading (engine, agents)
-#   (the Registrar is not built yet: see the placeholder in the code)
+#   DataFeeder (prices) + NewsFeeder (news) + EventHub (events, push) + Analysts (theses, waker) + Registrar (permanent record,
+#   Predictor; PostgreSQL only, cron-driven CLI, no daemon) + agentic_trading (engine, agents)
 #
 # It detects the machine, asks what you want (SQLite or PostgreSQL/TimescaleDB, where things go, the Bearer token
 # name), prepares the environment, clones what is missing, runs each project's own install.sh and setup.sh, creates the
@@ -36,16 +36,46 @@ Storage
                         script installs one (Homebrew on macOS, apt on Debian/Ubuntu/WSL2, asks before sudo)
   --pg-host H --pg-port N --pg-user U   server and role (existing: your values; install: findaemon on localhost)
                         the password is read from the environment variable INFRA_PG_PASSWORD or asked (hidden)
-  --pg-db-datafeeder NAME  --pg-db-newsfeeder NAME   database names (default: datafeeder, newsfeeder)
+  --pg-db-datafeeder NAME  --pg-db-newsfeeder NAME  --pg-db-registrar NAME   database names (default: datafeeder, newsfeeder, registrar)
+  --pg-admin-user NAME  PostgreSQL superuser that creates the Registrar's four roles (non-server path only; default: you; the
+                        server path uses `sudo -u postgres`). psql asks for its password itself if it needs one
   --timescaledb         DataFeeder: CREATE EXTENSION timescaledb (the server must already have it)
+History and the Registrar's real run (nothing is chosen for you; every value below is yours)
+  --symbols LIST        your tickers (comma or space separated). Puts them in DataFeeder's watch list and gives them ~9 years of daily
+                        history from the `cboe` adapter: `domains allow cdn-api.cboe.com`, `providers enable cboe --interval 86400
+                        --backfill-days N` BEFORE the first `collect once` (the first run only backfills), then `collect backfill` for any
+                        symbol whose history is shorter than the window (the daemon is stopped around it and restarted). The Yahoo
+                        adapter serves futures only and is never enabled for stocks
+  --suggested-tickers   adopt the starter ticker groups (below). EXAMPLE, NOT A RECOMMENDATION: chosen by size and liquidity, survivorship
+                        bias applies. Each group becomes a DataFeeder list assigned to the `scan` level. The wizard offers them (accept all,
+                        pick groups, edit, or skip: skipping adopts nothing). The Cboe adapter covers US-listed stocks and ETFs only (no
+                        indexes, futures, OTC ADRs or non-US listings): a symbol it refuses is reported and skipped, the install goes on
+  --tickers-file PATH   your own groups instead: one per line, `name: SYM SYM ...` (# comments). Same list/level steps
+  --history-days N      the backfill window in days (default 3300 = about 9 years; Cboe returns from about 2017-11)
+  --benchmark SYM       the benchmark the Registrar's Predictor needs (default SPY): watched and backfilled too, left out of universe.txt
+  --registrar-seed-examples   store the shipped EXAMPLE politics of the Registrar, only where none exists yet (never overwritten):
+                        config/universe.txt (the tickers DataFeeder holds minus the benchmark), config/predictor.json (copy of its
+                        example), rules (config/rules.json, `registrar rules add --from`) and the example gate (`registrar gate set --from
+                        examples/gate_example.json`), recorded before any outcome. They are examples, not recommendations
+  --registrar-home DIR  the Registrar's home (default <findaemon home>/registrar; the machine where it ran by hand uses ~/.registrar).
+                        Not on the server path. Its secrets/db.env, secrets/datafeeder.token and config/ live there
+  --first-run           after the start: `predictor replay` null_random and rule_v0 over 2018-01-01..2024-12-31 (the 2025 holdout stays
+                        sealed), `predictor walkforward`, `predictor report`, written under <registrar home>/out. A research hint, not evidence
 Tokens and extras
   --token-name NAME     name of the Bearer token for the agents, created on both feeders (default: agents)
   --contact EMAIL       e-mail sent in the feeders' User-Agent
-  --start               start the feeder and EventHub daemons at the end
+  --start               start the feeder and EventHub daemons at the end (each project's own setup.sh --start)
+  --operate             leave everything IN OPERATION: like --start, but the daemons are started once, at the end, by
+                        `bin/findaemon start all` (events, data, news, waker; the waker only if you configured it), then the
+                        operational check runs. Needs agentic_trading (findaemon starts through its wrapper); the engine stays off
+  --no-check            skip the final operational check (`bin/findaemon check`; it runs after --start/--operate/systemd)
+  --feeder-instance NAME  the ONE instance of DataFeeder, NewsFeeder and EventHub for every setup call, token and daemon
+                        (default: the --instance value, paper, because `bin/trading start data` serves that instance; on the server
+                        path the units run "default"). The feeders' CLI defaults to a separate store "default": mixing them is a trap
   --register-mcp        register the feeders' and EventHub's MCP servers with Claude Code (EventHub's read-only mcp token is created first) (needs `claude` on PATH)
-  --skip PART           datafeeder, newsfeeder, eventhub, analysts or trading (repeatable)
+  --skip PART           datafeeder, newsfeeder, eventhub, analysts, registrar or trading (repeatable)
 Ubuntu server (22.04/24.04; see docs/deploy_ubuntu.md)
-  --profile server      the bundle: --server, PostgreSQL + TimescaleDB installed here, all five projects, systemd units (started),
+  --profile server      the bundle: --server, PostgreSQL + TimescaleDB installed here, all six projects, systemd units (started),
                         backups and a final verify. Still needs --backup-dir; every sudo step is shown and approved
   --server              the server path alone: service account, data under /var/lib/findaemon, code under /opt/findaemon, roles by
                         the DBA scripts (with --postgres install), no Claude Code step
@@ -67,8 +97,12 @@ Mode
   --dry-run             print every step, change nothing
   -h, --help            this text
 
-Repository URLs can be overridden with DATAFEEDER_URL, NEWSFEEDER_URL, EVENTHUB_URL, ANALYSTS_URL and TRADING_URL.
+Repository URLs can be overridden with DATAFEEDER_URL, NEWSFEEDER_URL, EVENTHUB_URL, ANALYSTS_URL, REGISTRAR_URL and TRADING_URL.
 EventHub is SQLite only (no PostgreSQL step); it listens on 8704 (8804 for an instance named live).
+The Registrar reads its DataFeeder token from <registrar home>/secrets/datafeeder.token by default: nothing to export.
+The Registrar is PostgreSQL only: with --postgres no (the default) it is skipped. It has no daemon and no unit (its jobs are cron/timer
+commands you schedule yourself: docs/deploy_ubuntu.md, Registrar). Its four roles ask for four passwords at psql's hidden prompt, so
+it cannot be set up under --yes.
 USAGE
 }
 
@@ -80,19 +114,22 @@ FD_HOME="${FINDAEMON_HOME:-$HOME/.findaemon}"
 TRADING_HOME_DIR="${TRADING_HOME:-$HOME/.trading}"
 INSTANCE="paper"
 PG_MODE=""            # empty = ask; no | existing | install
-PG_HOST=""; PG_PORT=""; PG_USER=""; PG_DB_DF="datafeeder"; PG_DB_NF="newsfeeder"; TSDB=""
+PG_HOST=""; PG_PORT=""; PG_USER=""; PG_DB_DF="datafeeder"; PG_DB_NF="newsfeeder"; PG_DB_RG="registrar"; PG_ADMIN=""; TSDB=""
 TOKEN_NAME="agents"; CONTACT=""; START=""; REGMCP=""
-SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0
+FEEDER_INSTANCE=""; FI="default"; FI_FLAG=(); OPERATE=0; USE_FD=0; NO_CHECK=0; OP_FAILED=0
+GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BENCH="SPY"; SEED_EX=0; FIRST_RUN=0
+DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
+SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0
 YES=0; DRY=0
 PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="findaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
 OC_ARGS=()
 BACKUP_DIR=""; BACKUP_CAL="*-*-* 03:15:00"; OFFBOX_CMD=""; SCAN_CAL=""; TOKEN_DAYS=""; REGOC=0
 FEEDERS_SET=0; HOME_SET=0; TRHOME_SET=0; VERIFY_END=0; HAVE_SYSTEMD=0; PY_FOUND=1
 VERIFY_ARGS_SKIP=""
-DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/deploy"
+INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEPLOY_DIR="$INFRA_DIR/deploy"
 URL_AN="${ANALYSTS_URL:-https://github.com/FinnancialDaemon/Analysts.git}"
-# Registrar: NOT BUILT. When it exists it becomes a sixth project here (URL_RG, clone, install.sh, setup.sh, a read token).
-# Nothing is cloned or created for it today.
+URL_RG="${REGISTRAR_URL:-https://github.com/FinnancialDaemon/Registrar.git}"
 URL_DF="${DATAFEEDER_URL:-https://github.com/FinnancialDaemon/DataFeeder.git}"
 URL_NF="${NEWSFEEDER_URL:-https://github.com/FinnancialDaemon/NewsFeeder.git}"
 URL_EH="${EVENTHUB_URL:-https://github.com/FinnancialDaemon/EventHub.git}"
@@ -101,6 +138,28 @@ URL_TR="${TRADING_URL:-https://github.com/bsdero/agentic_trading.git}"
 uname_s() { printf '%s' "${INFRA_UNAME_S:-$(uname -s)}"; }   # INFRA_UNAME_S: for the tests only
 die()  { echo "error: $*" >&2; exit 1; }
 need() { [ $# -ge 2 ] || die "$1 needs a value"; }
+GROUPS_TXT=""
+# Starter groups: EXAMPLE, NOT A RECOMMENDATION (by size and liquidity; survivorship bias). US-listed stocks and ETFs only: the Cboe adapter answers
+# 403 for futures, OTC ADRs and non-US data, so IBDRY, USTECH, NDX and GC are not listed (another provider is needed). ANT (Anthropic) is listed
+# before it trades: Cboe answers 403 until the listing, the error is reported and skipped, and the scan level retries on its own interval. The
+# volatility index is `_VIX` at Cboe (the `indices` group); symbols with digits such as _VIX3M are refused by the feeder's rule.
+suggested_groups() { cat <<'GRP'
+energy_power DUK NEE VST
+oil_gas CVX XOM SHEL VLO
+semis NVDA CRDO MU SNDK INTC MRVL AVGO AMD ARM QCOM LRCX TSM ON AMAT SKHY
+tech AAPL MSFT NBIS DELL ORCL HPQ AMZN CRWD GOOGL IBM META CSCO IREN P ANT
+consumer WMT PG COST DIS BJRI DLTR PEP ORLY MNSO MELI SONY
+health UNH HIMS
+pharma JNJ LLY PFE MRNA
+autos TSLA
+industrials HON RKLB
+etfs SPY QQQ SOXX SOXL XSD XLV XLY XLP XLB XLF GLDM SPCX
+indices _VIX
+GRP
+}
+parse_groups() {   # stdin: `name: SYM SYM` or `name SYM SYM`, # comments -> `name SYM SYM`, upper-case symbols
+  sed 's/#.*//; s/:/ /; s/,/ /g' | awk 'NF >= 2 { printf "%s", tolower($1); for (i = 2; i <= NF; i++) printf " %s", toupper($i); printf "\n" }'
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --feeders-dir) need "$@"; FEEDERS_DIR="$2"; FEEDERS_SET=1; shift ;;
@@ -132,14 +191,29 @@ while [ $# -gt 0 ]; do
     --pg-user) need "$@"; PG_USER="$2"; shift ;;
     --pg-db-datafeeder) need "$@"; PG_DB_DF="$2"; shift ;;
     --pg-db-newsfeeder) need "$@"; PG_DB_NF="$2"; shift ;;
+    --pg-db-registrar) need "$@"; PG_DB_RG="$2"; shift ;;
+    --pg-admin-user) need "$@"; PG_ADMIN="$2"; shift ;;
     --timescaledb) TSDB=1 ;;
     --token-name) need "$@"; TOKEN_NAME="$2"; shift ;;
     --contact) need "$@"; CONTACT="$2"; shift ;;
     --start) START=1 ;;
+    --operate) OPERATE=1; START=1 ;;
+    --no-check) NO_CHECK=1 ;;
+    --feeder-instance) need "$@"; FEEDER_INSTANCE="$2"; shift ;;
+    --symbols) need "$@"; DF_SYMBOLS="$DF_SYMBOLS $(printf '%s' "$2" | tr ',' ' ' | tr '[:lower:]' '[:upper:]')"; shift ;;
+    --history-days) need "$@"; HIST_DAYS="$2"; shift ;;
+    --benchmark) need "$@"; BENCH="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"; shift ;;
+    --registrar-seed-examples) SEED_EX=1 ;;
+    --first-run) FIRST_RUN=1 ;;
+    --suggested-tickers) GROUPS_TXT="$GROUPS_TXT
+$(suggested_groups)" ;;
+    --tickers-file) need "$@"; [ -r "$2" ] || die "--tickers-file: cannot read $2"; GROUPS_TXT="$GROUPS_TXT
+$(parse_groups < "$2")"; shift ;;
+    --registrar-home) need "$@"; RG_HOME_OPT="$2"; shift ;;
     --register-mcp) REGMCP=1 ;;
     --skip) need "$@"
-      case "$2" in datafeeder) SKIP_DF=1 ;; newsfeeder) SKIP_NF=1 ;; eventhub) SKIP_EH=1 ;; trading) SKIP_TR=1 ;; analysts) SKIP_AN=1 ;;
-        *) die "--skip takes datafeeder, newsfeeder, eventhub, analysts or trading" ;; esac; shift ;;
+      case "$2" in datafeeder) SKIP_DF=1 ;; newsfeeder) SKIP_NF=1 ;; eventhub) SKIP_EH=1 ;; trading) SKIP_TR=1 ;; analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;;
+        *) die "--skip takes datafeeder, newsfeeder, eventhub, analysts, registrar or trading" ;; esac; shift ;;
     --yes|--non-interactive) YES=1 ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -166,6 +240,11 @@ if [ "$SERVER" = 1 ]; then
   REGMCP=0   # no Claude Code on the server: no `claude mcp add`, no --register-mcp-run (OpenCode: --register-opencode)
 fi
 printf '%s' "$SVC_USER" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$' || die "--service-user: a plain lowercase account name"
+case "$HIST_DAYS" in ''|*[!0-9]*) die "--history-days takes a number of days" ;; esac
+[ "$HIST_DAYS" -ge 30 ] || die "--history-days: at least 30"
+DF_SYMBOLS="$(printf '%s' "$DF_SYMBOLS" | tr -s ' ' | sed 's/^ //; s/ $//')"
+for v in $DF_SYMBOLS "$BENCH"; do printf '%s' "$v" | grep -qE '^[A-Z0-9^_][A-Z0-9.^_-]{0,14}$' || die "--symbols/--benchmark: a ticker (letters, digits, . ^ -); got '$v'"; done
+[ -z "$FEEDER_INSTANCE" ] || printf '%s' "$FEEDER_INSTANCE" | grep -qE '^[a-z][a-z0-9_-]{0,19}$' || die "--feeder-instance: a lowercase letter, then letters, digits, - or _ (at most 20)"
 for v in "$BACKUP_CAL" "$SCAN_CAL"; do
   [ -z "$v" ] || printf '%s' "$v" | grep -qE '^[-A-Za-z0-9 :*,./~]*$' || die "calendar expressions: letters, digits, space and : * , . / ~ - only"
 done
@@ -238,7 +317,7 @@ fi
 if [ "$MODE" = verify ]; then
   va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER")
   [ $SKIP_DF -eq 1 ] && va+=(--skip datafeeder); [ $SKIP_NF -eq 1 ] && va+=(--skip newsfeeder)
-  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts)
+  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar)
   echo "+ $DEPLOY_DIR/verify.sh ${va[*]}"
   [ "$DRY" -eq 1 ] && exit 0
   exec "$DEPLOY_DIR/verify.sh" "${va[@]}"
@@ -307,6 +386,22 @@ detect() {
 
 # ---------------------------------------------------------------------------------------------------------------
 # 2. the wizard
+wizard_groups() {   # offered, not imposed: skipping (the first choice, so Enter) adopts nothing
+  say "" >&2
+  say "Starter ticker groups (EXAMPLE, NOT A RECOMMENDATION: chosen by size and liquidity; survivorship bias). The Cboe adapter covers US-listed stocks and ETFs" >&2
+  say "only; a symbol it refuses is reported and skipped. Each group becomes a DataFeeder list on the 'scan' level, with about 9 years of history." >&2
+  suggested_groups | sed 's/^/   /' >&2
+  menu "What do you want to do with them?" "Skip: adopt nothing" "Accept all" "Pick groups" "Edit: type my own groups"
+  case "$REPLY" in
+    2) GROUPS_TXT="$(suggested_groups)" ;;
+    3) ask "Groups to take (names, space separated):" ""
+       local want=" $(lower "$REPLY") " g rest
+       GROUPS_TXT="$(suggested_groups | while read -r g rest; do case "$want" in *" $g "*) echo "$g $rest" ;; esac; done)" ;;
+    4) ask "Your groups as 'name: SYM SYM; name2: SYM' :" ""
+       GROUPS_TXT="$(printf '%s\n' "$REPLY" | tr ';' '\n' | parse_groups)" ;;
+    *) GROUPS_TXT="" ;;
+  esac
+}
 wizard() {
   step "2. Questions"
   [ "$YES" -eq 1 ] && note "--yes: using the options given and the defaults"
@@ -335,6 +430,13 @@ wizard() {
   case "$PG_MODE" in no|existing|install) ;; *) die "--postgres must be no, existing or install" ;; esac
   [ "$SERVER" = 1 ] && [ "$PG_MODE" = existing ] && die "the server path makes its roles with the DBA scripts on a PostgreSQL it installs: use --postgres install (or no); for an existing server run without --server"
 
+  # the Registrar has no SQLite backend, and its four roles need passwords typed at psql's hidden prompt
+  RG_SKIP_WHY=""
+  if [ $SKIP_RG -eq 0 ]; then
+    if [ "$PG_MODE" = no ]; then SKIP_RG=1; RG_SKIP_WHY="needs PostgreSQL (--postgres existing|install); it has no SQLite backend"
+    elif [ "$SERVER" = 0 ] && [ "$YES" -eq 1 ] && [ "$DRY" -eq 0 ]; then SKIP_RG=1; RG_SKIP_WHY="its four roles ask for passwords at psql's hidden prompt: run without --yes"; fi
+  fi
+
   if [ "$PG_MODE" = install ]; then
     case "$OS" in
       linux|wsl2) [ "$SERVER" = 1 ] || die "internal: installing PostgreSQL on Linux goes through the server path" ;;
@@ -354,6 +456,7 @@ wizard() {
     if [ "$YES" -eq 0 ]; then
       ask "Database name for DataFeeder:" "$PG_DB_DF"; PG_DB_DF="$REPLY"
       ask "Database name for NewsFeeder:" "$PG_DB_NF"; PG_DB_NF="$REPLY"
+      [ $SKIP_RG -eq 0 ] && { ask "Database name for the Registrar:" "$PG_DB_RG"; PG_DB_RG="$REPLY"; }
     fi
   fi
   if [ "$PG_MODE" != no ] && [ -z "$TSDB" ]; then
@@ -373,10 +476,14 @@ wizard() {
     if [ -z "$TOKEN_DAYS" ]; then ask "Warn when a token expires within how many days? (empty = no token check):" ""; TOKEN_DAYS="$REPLY"; fi
     if [ "$REGOC" = 0 ]; then if yesno "Write the OpenCode config (deploy/opencode/gen_opencode_config.sh)?" n; then REGOC=1; fi; fi
   fi
+  if [ $SKIP_RG -eq 0 ] && [ "$SERVER" = 0 ]; then
+    if [ -z "$PG_ADMIN" ] && [ "$YES" -eq 0 ]; then ask "PostgreSQL superuser that creates the Registrar's four roles (psql asks for its password if needed):" "$(id -un)"; PG_ADMIN="$REPLY"; fi
+    [ -n "$PG_ADMIN" ] || PG_ADMIN="$(id -un)"
+  fi
   if [ "$YES" -eq 0 ]; then
     say "" >&2
     say "Locations. Press Enter to accept each default." >&2
-    ask "Folder for DataFeeder, NewsFeeder, EventHub and Analysts:" "$FEEDERS_DIR"; FEEDERS_DIR="$(expand "$REPLY")"
+    ask "Folder for DataFeeder, NewsFeeder, EventHub, Analysts and Registrar:" "$FEEDERS_DIR"; FEEDERS_DIR="$(expand "$REPLY")"
     ask "Folder for agentic_trading:" "$TRADING_DIR"; TRADING_DIR="$(expand "$REPLY")"
     ask "Folder for the data of the feeders and EventHub:" "$FD_HOME"; FD_HOME="$(expand "$REPLY")"
     ask "Trading system home:" "$TRADING_HOME_DIR"; TRADING_HOME_DIR="$(expand "$REPLY")"
@@ -395,6 +502,7 @@ wizard() {
       ask "DataFeeder: domains to reach (host names, space separated):" ""; DF_DOMAINS="$REPLY"
       ask "DataFeeder: providers as NAME:SECONDS[:BACKFILL_DAYS]:" ""; DF_PROVIDERS="$REPLY"
       ask "DataFeeder: symbols to collect:" ""; DF_SYMS="$REPLY"
+      if [ -z "${GROUPS_TXT// /}" ]; then wizard_groups; fi
       ask "NewsFeeder: domains to reach:" ""; NF_DOMAINS="$REPLY"
       ask "NewsFeeder: sources as NAME:SECONDS:" ""; NF_SOURCES="$REPLY"
       ask "NewsFeeder: shipped example sources as LIST:SECONDS, LIST = names, numbers or 'all' (see: newsfeeder sources examples), one interval each:" ""; NF_PICK="$REPLY"
@@ -425,12 +533,42 @@ wizard() {
   case "$TOKEN_NAME" in [a-z]*) ;; *) die "token name must start with a lowercase letter" ;; esac
   if printf '%s' "$TOKEN_NAME" | grep -qE '[^a-z0-9_-]'; then die "token name: lowercase letters, digits, - and _ only"; fi
   case "$INSTANCE" in paper|live) ;; *) die "--instance must be paper or live" ;; esac
+  # ONE instance for every DataFeeder/NewsFeeder/EventHub call, token and daemon. `bin/trading start data` (so bin/findaemon) serves the
+  # trading instance; the systemd units run the programs' own "default". The feeders' CLI default is "default": a separate store.
+  [ -z "$RG_HOME_OPT" ] || [ "$SERVER" = 0 ] || die "--registrar-home is not for the server path (its data is under $FD_HOME/registrar)"
+  RG_HOME="$(expand "${RG_HOME_OPT:-$FD_HOME/registrar}")"
+  FI="${FEEDER_INSTANCE:-$INSTANCE}"; [ -n "$FEEDER_INSTANCE" ] || [ "$SERVER" = 0 ] || FI=default
+  FI_FLAG=(); [ "$FI" = default ] || FI_FLAG=(--instance "$FI")
+  DF_PORT=8703; [ "$FI" = live ] && DF_PORT=8803
+  if [ "$OPERATE" = 1 ]; then
+    [ "$SERVER" = 1 ] || [ $SKIP_TR -eq 0 ] || die "--operate starts through agentic_trading's wrapper (bin/findaemon): do not skip trading, or use --start"
+    [ "$SERVER" = 1 ] || [ "$SYSTEMD" = 1 ] || USE_FD=1
+  fi
+  GROUPS_TXT="$(printf '%s\n' "$GROUPS_TXT" | awk 'NF >= 2')"
+  GROUP_UNIVERSE=""
+  if [ -n "$GROUPS_TXT" ]; then
+    local gl gname gsyms gs
+    while read -r gname gsyms; do
+      printf '%s' "$gname" | grep -qE '^[a-z][a-z0-9_]{0,30}$' || die "ticker group name: lowercase letters, digits and _ only (got '$gname')"
+      for gs in $gsyms; do
+        printf '%s' "$gs" | grep -qE '^[A-Z0-9^_][A-Z0-9.^_-]{0,14}$' || die "ticker group $gname: not a ticker: '$gs'"
+        case " $DF_SYMBOLS " in *" $gs "*) ;; *) DF_SYMBOLS="$DF_SYMBOLS $gs" ;; esac
+        [ "$gname" = etfs ] || [ "$gname" = indices ] || case " $GROUP_UNIVERSE " in *" $gs "*) ;; *) GROUP_UNIVERSE="$GROUP_UNIVERSE $gs" ;; esac
+      done
+    done <<EOG
+$GROUPS_TXT
+EOG
+    DF_SYMBOLS="$(printf '%s' "$DF_SYMBOLS" | sed 's/^ //')"; GROUP_UNIVERSE="$(printf '%s' "$GROUP_UNIVERSE" | sed 's/^ //')"
+  fi
+  if [ -n "$DF_SYMBOLS" ] && [ $SKIP_DF -eq 1 ]; then note "--symbols ignored (and any ticker groups): DataFeeder is skipped"; DF_SYMBOLS=""; GROUPS_TXT=""; GROUP_UNIVERSE=""; fi
+  if [ $SKIP_RG -eq 1 ] && { [ "$SEED_EX" = 1 ] || [ "$FIRST_RUN" = 1 ]; }; then note "--registrar-seed-examples / --first-run ignored: the Registrar is skipped"; SEED_EX=0; FIRST_RUN=0; fi
   if [ "$PG_MODE" != no ]; then
     local v
-    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF"; do
+    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"}; do
       printf '%s' "$v" | grep -qE '^[a-z_][a-z0-9_]{0,62}$' || die "PostgreSQL role and database names: lowercase letters, digits and _ only (got '$v')"
     done
     printf '%s' "$PG_PORT" | grep -qE '^[0-9]+$' || die "PostgreSQL port must be a number"
+    [ $SKIP_RG -eq 1 ] || printf '%s' "$PG_DB_RG" | grep -qE '^[a-z_][a-z0-9_]{0,62}$' || die "PostgreSQL database names: lowercase letters, digits and _ only (got '$PG_DB_RG')"
   fi
 }
 
@@ -441,7 +579,8 @@ summary() {
   note "NewsFeeder    $([ $SKIP_NF -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/NewsFeeder   data: $FD_HOME/newsfeeder")"
   note "EventHub      $([ $SKIP_EH -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/EventHub   data: $FD_HOME/eventhub   port 8704 (SQLite only)")"
   note "Analysts      $([ $SKIP_AN -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/Analysts   data: $FD_HOME/analysts   waker (needs rules, limits and a launcher from you before it wakes anything)")"
-  note "Registrar     not built: nothing is cloned for it"
+  if [ $SKIP_RG -eq 1 ]; then note "Registrar     skipped${RG_SKIP_WHY:+: $RG_SKIP_WHY}"
+  else note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only (database $PG_DB_RG + ${PG_DB_RG}_test, four roles, passwords asked hidden); no daemon, no unit: its jobs are cron/timer commands you schedule (docs/deploy_ubuntu.md)"; fi
   note "agentic_trading  $([ $SKIP_TR -eq 1 ] && echo skipped || echo "$TRADING_DIR   home: $TRADING_HOME_DIR   instance: $INSTANCE")"
   case "$PG_MODE" in
     no) note "storage: SQLite" ;;
@@ -450,9 +589,15 @@ summary() {
   esac
   note "Bearer token '$TOKEN_NAME' on both feeders (files under <data home>/secrets/, mode 600, never shown)"
   [ $SKIP_EH -eq 0 ] && note "EventHub tokens: a publish token per feeder (eventhub-publish.token in the feeder's secrets), read+ack for trading ($FD_HOME/eventhub/secrets/eventhub.token)"
+  [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && note "Registrar token: datafeeder.token (DataFeeder default read scope, made by DataFeeder's own CLI on instance $FI; the Registrar reads that path by default) and db.env (four DSNs) in $RG_HOME/secrets/, mode 600, never shown"
   [ $SKIP_AN -eq 0 ] && note "Analysts tokens (own files in $FD_HOME/analysts/secrets/): datafeeder.token and newsfeeder.token (service defaults: read), eventhub.token (read only), waker.token (read,ack; used only by the waker)"
   note "trading price token 'trading': $TRADING_HOME_DIR/secrets/datafeeder.token"
-  note "start daemons: $([ "$START" = 1 ] && echo yes || echo no)   register MCP: $([ "$REGMCP" = 1 ] && echo yes || echo no)"
+  [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ] || [ $SKIP_EH -eq 0 ] && note "instance of DataFeeder, NewsFeeder and EventHub (setup calls, tokens, daemons): $FI$([ "$FI" = default ] && [ "$SERVER" = 0 ] && echo ' (the programs default)')   DataFeeder port $DF_PORT"
+  [ -n "$GROUPS_TXT" ] && note "ticker groups (EXAMPLE, NOT A RECOMMENDATION; survivorship bias; US-listed stocks and ETFs only): $(printf '%s\n' "$GROUPS_TXT" | awk '{printf "%s(%d) ", $1, NF-1}') -> DataFeeder lists on the scan level"
+  [ -n "$DF_SYMBOLS" ] && note "DataFeeder history: $DF_SYMBOLS$([ $SKIP_RG -eq 0 ] && echo " + benchmark $BENCH") from the $HIST_PROVIDER adapter, $HIST_DAYS days (allow $HIST_DOMAIN; provider enabled with --backfill-days BEFORE the first collect; short histories extended by collect backfill with the daemon stopped around it)"
+  [ "$SEED_EX" = 1 ] && note "Registrar EXAMPLE politics will be stored where none exists (universe.txt, predictor.json, rules.json + rules add, the example gate): examples, not recommendations; existing files and rows are never overwritten"
+  [ "$FIRST_RUN" = 1 ] && note "Registrar first run: predictor replay null_random and rule_v0, walkforward, report over 2018-01-01..2024-12-31 (2025 holdout stays sealed); a research hint, not evidence"
+  note "start daemons: $([ "$START" = 1 ] && echo yes || echo no)$([ "$USE_FD" = 1 ] && echo ' (once, at the end: bin/findaemon start all; the engine stays off)')   register MCP: $([ "$REGMCP" = 1 ] && echo yes || echo no)   operational check at the end: $([ "$START" = 1 ] && [ "$NO_CHECK" = 0 ] && echo yes || echo no)"
   if [ "$SERVER" = 1 ]; then
     note "systemd units: $([ "$SYSTEMD" = 1 ] && echo "yes (enabled; $([ "$START" = 1 ] && echo started || echo 'not started'))" || echo no)"
     note "backups: $([ -n "$BACKUP_DIR" ] && echo "$BACKUP_DIR at $BACKUP_CAL$([ -n "$OFFBOX_CMD" ] && echo ' + an off-box command (not shown)')" || echo 'none (no --backup-dir)')"
@@ -532,6 +677,7 @@ preclone() {  # server path: every checkout first, because the DBA scripts live 
   [ $SKIP_NF -eq 0 ] && clone_if_missing NewsFeeder "$URL_NF" "$FEEDERS_DIR/NewsFeeder"
   [ $SKIP_EH -eq 0 ] && clone_if_missing EventHub "$URL_EH" "$FEEDERS_DIR/EventHub"
   [ $SKIP_AN -eq 0 ] && clone_if_missing Analysts "$URL_AN" "$FEEDERS_DIR/Analysts"
+  [ $SKIP_RG -eq 0 ] && clone_if_missing Registrar "$URL_RG" "$FEEDERS_DIR/Registrar"
   [ $SKIP_TR -eq 0 ] && clone_if_missing agentic_trading "$URL_TR" "$TRADING_DIR"
   return 0
 }
@@ -546,7 +692,7 @@ setup_feeder() {  # setup_feeder NAME DIR HOMEDIR DSNFILE KIND(data|news)
   must_have "$dir/install.sh"
   run "$dir/install.sh" ${inst[@]+"${inst[@]}"}
 
-  local args=(--non-interactive --home "$home" --token-name "$TOKEN_NAME" --token-file "$home/secrets/$TOKEN_NAME.token")
+  local args=(--non-interactive --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"} --token-name "$TOKEN_NAME" --token-file "$home/secrets/$TOKEN_NAME.token")
   if [ "$PG_MODE" != no ]; then
     if [ "$SERVER" = 1 ]; then
       # the role is not CREATEDB and the database already exists (DBA script): no --pg-create-database, no --pg-timescaledb
@@ -572,12 +718,78 @@ setup_feeder() {  # setup_feeder NAME DIR HOMEDIR DSNFILE KIND(data|news)
     [ -n "${NF_PICK:-}" ] && [ "${NF_ALLOW_SRC:-0}" = 1 ] && args+=(--allow-source-domains)
     for d in ${NF_WATCH:-}; do args+=(--watch "$d"); done
   fi
-  [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && args+=(--start)    # with systemd the units start them
+  # no --start with systemd (the units start them), with --operate (bin/findaemon starts everything once, at the end) or when the
+  # history step below starts DataFeeder itself (the provider must be enabled before the first collect)
+  if [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && ! { [ "$kind" = data ] && [ -n "$DF_SYMBOLS" ]; }; then args+=(--start); fi
   [ "$REGMCP" = 1 ] && args+=(--register-mcp-run)
   must_have "$dir/setup.sh"
   asvc "$dir/setup.sh" "${args[@]}"
   # the feeder's own read-only MCP token (OpenCode's `datafeeder mcp` / `newsfeeder mcp` read <home>/secrets/mcp.token)
   if [ "$REGOC" = 1 ]; then mk_token "$dir/.venv/bin/$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" "$home" mcp "$home/secrets/mcp.token" ""; fi
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# DataFeeder history: your tickers, ~9 years of daily bars from the `cboe` adapter (the Yahoo adapter serves futures only).
+# Order matters: the first collect is the only one that backfills, so the domain and the provider (with --backfill-days) come first;
+# a symbol that already had a short history is extended later by `collect backfill`, which needs the single writer lock: the daemon
+# is stopped around it and restarted. Every call uses the same --instance (FI_FLAG) as the token and the daemon.
+exists_any() { [ -e "$1" ] || { [ "$SERVER" = 1 ] && svc_test -e "$1"; }; }
+dfc() { asvc "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" --home "$FD_HOME/datafeeder" ${FI_FLAG[@]+"${FI_FLAG[@]}"} "$@"; }
+dfq() {   # the same, quiet and read-only (its output is parsed): never echoed
+  if [ "$SERVER" = 1 ]; then sudo -u "$SVC_USER" -H "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" --home "$FD_HOME/datafeeder" ${FI_FLAG[@]+"${FI_FLAG[@]}"} "$@" 2>/dev/null
+  else "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" --home "$FD_HOME/datafeeder" ${FI_FLAG[@]+"${FI_FLAG[@]}"} "$@" 2>/dev/null; fi
+}
+short_history() {   # stdin: `datafeeder symbols`; args: DAYS SYMBOLS...  -> the symbols stored with fewer years than the window
+  local days="$1"; shift
+  python3 -c '
+import sys, datetime
+days = int(sys.argv[1]); want = set(sys.argv[2:])
+edge = datetime.date.today() - datetime.timedelta(days=days) + datetime.timedelta(days=14)
+for line in sys.stdin:
+    p = line.split()
+    if len(p) >= 6 and p[2] == "bars" and p[0] in want:
+        try: first = datetime.date.fromisoformat(p[3])
+        except ValueError: continue
+        if first > edge: print(p[0])
+' "$days" "$@"
+}
+setup_history() {
+  local syms="$DF_SYMBOLS" short running=0 want_start=0
+  step "DataFeeder history ($HIST_PROVIDER, $HIST_DAYS days) for: $syms"
+  [ $SKIP_RG -eq 0 ] && case " $syms " in *" $BENCH "*) ;; *) syms="$syms $BENCH"; note "the benchmark $BENCH is added (the Predictor needs its history; --benchmark changes it)" ;; esac
+  must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
+  dfc domains allow "$HIST_DOMAIN"
+  dfc providers enable "$HIST_PROVIDER" --interval "$HIST_INTERVAL" --backfill-days "$HIST_DAYS"
+  if [ -n "$GROUPS_TXT" ]; then   # each group = a list on the scan level (example groups or your own file); the provider window is already set
+    local g rest
+    note "ticker groups (EXAMPLE, NOT A RECOMMENDATION; the Cboe adapter covers US-listed stocks and ETFs only: a refused symbol is reported and skipped)"
+    while read -r g rest; do
+      dfc lists create "$g" || note "list $g was not created (it may exist already): continuing"
+      dfc lists add "$g" $rest || note "list $g: some symbols were refused: continuing"
+      dfc lists set-level "$g" scan || note "list $g: level 'scan' not set (does the level exist? datafeeder levels list): continuing"
+    done <<EOG
+$GROUPS_TXT
+EOG
+  fi
+  dfc watch add $syms
+  dfc collect once || note "collect once reported a problem (is a daemon holding the store? is cdn-api.cboe.com reachable?): read it above; the check at the end shows the depth"
+  if [ "$DRY" -eq 1 ]; then
+    note "(dry run) then, for each symbol whose history is shorter than $HIST_DAYS days: datafeeder stop (if running); collect backfill --days $HIST_DAYS --provider $HIST_PROVIDER SYMBOL...; datafeeder start"
+    return 0
+  fi
+  short="$(dfq symbols | short_history "$HIST_DAYS" $syms | tr '\n' ' ')"
+  dfq status | grep -q '^daemon: running' && running=1
+  if [ -n "${short// /}" ]; then
+    note "history shorter than the window: $short"
+    [ "$running" = 1 ] && { dfc stop || true; running=0; want_start=1; }
+    dfc collect backfill --days "$HIST_DAYS" --provider "$HIST_PROVIDER" $short || note "backfill reported a problem (a split mismatch is refused on purpose): read it above"
+  else
+    note "every symbol already reaches back to the window start"
+  fi
+  [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && want_start=1
+  [ "$running" = 1 ] && want_start=0
+  [ "$want_start" = 1 ] && { dfc start || note "datafeeder did not start: bin/findaemon start data"; }
+  return 0
 }
 
 setup_eventhub() {
@@ -597,11 +809,11 @@ setup_eventhub() {
   must_have "$eh"
   EH_BIN="$eh"
   if [ "$REGMCP" = 1 ] || [ "$REGOC" = 1 ]; then mk_token "$eh" "$home" mcp "$home/secrets/mcp.token" read; fi
-  local args=(--non-interactive --home "$home")
+  local args=(--non-interactive --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"})
   local d
   [ $SKIP_TR -eq 0 ] && args+=(--token-name trading --token-file "$home/secrets/eventhub.token")
   for d in ${EH_WATCH:-}; do args+=(--watch "$d"); done
-  [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && args+=(--start)
+  [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && args+=(--start)
   [ "$REGMCP" = 1 ] && args+=(--register-mcp-run)
   must_have "$dir/setup.sh"
   asvc "$dir/setup.sh" "${args[@]}"
@@ -619,10 +831,11 @@ mk_token() {
   asvc mkdir -p -m 700 "$(dirname "$file")"
   # an empty SCOPES keeps the service's own default: DataFeeder "read", NewsFeeder "read:untrusted" (the only scope its routes accept)
   local sc=(); [ -n "$scopes" ] && sc=(--scopes "$scopes")
+  # the token goes into the auth database of the instance the daemon serves: the same --instance as every other call (FI_FLAG)
   if [ -n "$source" ]; then
-    asvc "$cli" --home "$home" tokens create "$name" ${sc[@]+"${sc[@]}"} --source "$source" --file "$file"
+    asvc "$cli" --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --source "$source" --file "$file"
   else
-    asvc "$cli" --home "$home" tokens create "$name" ${sc[@]+"${sc[@]}"} --file "$file"
+    asvc "$cli" --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --file "$file"
   fi
 }
 
@@ -656,9 +869,102 @@ setup_analysts() {
     mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" analysts "$sec/eventhub.token" read
     mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" waker "$sec/waker.token" read,ack
   else note "Analysts: no EventHub tokens (EventHub skipped): the waker cannot run without them"; fi
-  [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ $SKIP_EH -eq 0 ] && asvc "$dir/.venv/bin/analysts" --home "$home" --instance default waker start --token-file "$sec/waker.token"
+  [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && [ $SKIP_EH -eq 0 ] && asvc "$dir/.venv/bin/analysts" --home "$home" --instance default waker start --token-file "$sec/waker.token"
   note "the waker wakes nothing until YOU set limits, a rule and a launcher: analysts waker status (see docs/deploy_ubuntu.md)"
   return 0
+}
+
+setup_registrar() {
+  # PostgreSQL only. No daemon, no unit, no port: its jobs are CLI commands you schedule (docs/deploy_ubuntu.md, Registrar).
+  # The repository ships no install.sh or setup.sh, so this function does the two things they would: a .venv with the
+  # pinned dependencies of pyproject.toml, and the secrets (db.env with the four DSNs, the DataFeeder token).
+  local dir="$FEEDERS_DIR/Registrar" home="$RG_HOME"
+  local sec="$home/secrets" bin="$FEEDERS_DIR/Registrar/.venv/bin/registrar"
+  step "Registrar (PostgreSQL only; cron-driven CLI, no daemon)"
+  clone_if_missing Registrar "$URL_RG" "$dir"
+  must_have "$dir/pyproject.toml"
+  if [ -x "$dir/.venv/bin/python" ]; then note "Registrar: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
+  local ex=""; [ "$SERVER" = 1 ] && ex="[test]"   # pytest only where verify runs the Postgres test suite
+  run "$dir/.venv/bin/pip" install --quiet -e "$dir$ex"
+  asvc mkdir -p -m 750 "$home"
+  asvc mkdir -p -m 700 "$sec"
+  if [ "$SERVER" = 0 ]; then pg_registrar_local "$sec"; fi    # on the server the roles and db.env came earlier (server_roles)
+  if [ "$DRY" -eq 0 ] && ! { [ -f "$sec/db.env" ] || { [ "$SERVER" = 1 ] && svc_test -f "$sec/db.env"; }; }; then
+    die "$sec/db.env is missing: the Registrar's roles were not created (re-run without --yes so the passwords can be typed)"
+  fi
+  must_have "$bin"
+  # migrations as registrar_owner (REGISTRAR_OWNER_DSN from db.env), then the read-only health check
+  asvc env REGISTRAR_HOME="$home" "$bin" migrate
+  asvc env REGISTRAR_HOME="$home" "$bin" doctor || note "registrar doctor reported problems: read them above"
+  # the DataFeeder token the Predictor's point-in-time reader uses (read scope, made by DataFeeder's own CLI, never printed)
+  if [ $SKIP_DF -eq 0 ]; then
+    must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
+    mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar "$sec/datafeeder.token" ""
+  else note "Registrar: no DataFeeder token (DataFeeder skipped): predictor jobs cannot read prices"; fi
+  [ "$SEED_EX" = 1 ] && registrar_seeds
+  note "nothing is scheduled: copy the cron or timer examples you want from docs/deploy_ubuntu.md (Registrar) and decide the times yourself"
+  return 0
+}
+
+# The Registrar's EXAMPLE politics (only with --registrar-seed-examples; never overwrites a file or a recorded row).
+rg_q() {   # quiet registrar call as the owning user, REGISTRAR_HOME set; the output is only parsed, never echoed
+  local home="$RG_HOME" bin="$FEEDERS_DIR/Registrar/.venv/bin/registrar"
+  if [ "$SERVER" = 1 ]; then sudo -u "$SVC_USER" -H env REGISTRAR_HOME="$home" "$bin" "$@" 2>&1
+  else env REGISTRAR_HOME="$home" "$bin" "$@" 2>&1; fi
+}
+registrar_seeds() {
+  local dir="$FEEDERS_DIR/Registrar" home="$RG_HOME" bin="$FEEDERS_DIR/Registrar/.venv/bin/registrar"
+  local cfg="$home/config" dfbin="$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" out rc
+  local rules_json='{"slippage_bps":5,"commission_per_order":0,"notional":1000,"track_sessions":[1,5,20,60],"adjustment":"as_traded","min_sample":30,"provenance_required":{"analyst":[],"user":[]}}'
+  step "Registrar example politics (EXAMPLE values from the user's 2026-11-17 run, not recommendations; only where none exists)"
+  asvc mkdir -p -m 750 "$cfg"
+  if exists_any "$cfg/universe.txt"; then note "universe.txt already exists (kept)"
+  elif [ $SKIP_DF -eq 1 ]; then note "universe.txt: DataFeeder is skipped, so there is nothing to list; write $cfg/universe.txt yourself"
+  else
+    # the tickers DataFeeder holds minus the benchmark; written only when there is at least one
+    asvc sh -c 'tmp="$5.tmp.$$"
+{ echo "# generated by InfraSetup from the symbols DataFeeder holds, minus the benchmark $4: EXAMPLE selection, edit freely"
+  "$1" --home "$2" ${3:+--instance "$3"} symbols | awk -v b="$4" -v w="$7" "$6"
+} > "$tmp"
+if [ "$(grep -vc "^#" "$tmp")" -gt 0 ]; then mv "$tmp" "$5"; else rm -f "$tmp"; echo "universe.txt not written: DataFeeder holds no symbols yet (collect first, then re-run)"; fi' _ \
+      "$dfbin" "$FD_HOME/datafeeder" "$([ "$FI" = default ] || echo "$FI")" "$BENCH" "$cfg/universe.txt" '$3 == "bars" && $1 != b && $1 !~ /:/ && (w == "" || index(" " w " ", " " $1 " ")) { print $1 }' "$GROUP_UNIVERSE"
+  fi
+  if exists_any "$cfg/predictor.json"; then note "predictor.json already exists (kept)"
+  else asvc cp "$dir/examples/predictor_inputs_example.json" "$cfg/predictor.json"; note "predictor.json is a copy of the Registrar's EXAMPLE inputs: change every value to your own"; fi
+  exists_any "$cfg/rules.json" || asvc sh -c 'printf "%s\n" "$1" > "$2"' _ "$rules_json" "$cfg/rules.json"
+  # rules: only when the table is empty; the gate: only when none is recorded, and before any outcome exists
+  if [ "$DRY" -eq 1 ]; then
+    asvc env REGISTRAR_HOME="$home" "$bin" rules add --from "$cfg/rules.json" --note "EXAMPLE seed from InfraSetup, not a recommendation"
+    asvc env REGISTRAR_HOME="$home" "$bin" gate set --from "$dir/examples/gate_example.json" --reason "EXAMPLE gate from the Registrar's examples/gate_example.json, recorded before any outcome; not a recommendation"
+    return 0
+  fi
+  rc=0; out="$(rg_q rules show)" || rc=$?
+  if [ $rc -ne 0 ]; then note "rules: could not read the table (registrar rules show failed): not stored"
+  elif printf '%s\n' "$out" | grep -q 'no rules yet'; then asvc env REGISTRAR_HOME="$home" "$bin" rules add --from "$cfg/rules.json" --note "EXAMPLE seed from InfraSetup, not a recommendation"
+  else note "rules: a version already exists (kept)"; fi
+  rc=0; out="$(rg_q gate show)" || rc=$?
+  if [ $rc -ne 0 ]; then note "gate: could not read the table (registrar gate show failed): not stored"
+  elif printf '%s\n' "$out" | grep -q 'no gate yet'; then
+    asvc env REGISTRAR_HOME="$home" "$bin" gate set --from "$dir/examples/gate_example.json" --reason "EXAMPLE gate from the Registrar's examples/gate_example.json, recorded before any outcome; not a recommendation"
+  else note "gate: one is already recorded (kept)"; fi
+}
+
+# Optional first real run of the Predictor over the example inputs; the 2025 holdout stays sealed (the replay ends 2024-12-31).
+registrar_first_run() {
+  local dir="$FEEDERS_DIR/Registrar" home="$RG_HOME" cfg="$RG_HOME/config" o="$RG_HOME/out" pr="$FEEDERS_DIR/Registrar/.venv/bin/predictor"
+  step "Registrar first run (research over 2018-01-01..2024-12-31; the 2025 holdout stays sealed)"
+  if exists_any "$o/report.txt"; then note "$o/report.txt exists: the first run was done (kept; delete it to repeat)"; return 0; fi
+  if [ "$DRY" -eq 0 ]; then
+    exists_any "$cfg/universe.txt" && exists_any "$cfg/predictor.json" || { note "first run skipped: $cfg/universe.txt and predictor.json are needed (--registrar-seed-examples, or your own files)"; return 0; }
+    curl -fsS --max-time 5 "http://127.0.0.1:$DF_PORT/v1/health" >/dev/null 2>&1 || { note "first run skipped: DataFeeder does not answer on port $DF_PORT (bin/findaemon start data), then re-run with --first-run"; return 0; }
+  fi
+  asvc mkdir -p -m 750 "$o"
+  local env=(env REGISTRAR_HOME="$home" DATAFEEDER_URL="http://127.0.0.1:$DF_PORT/v1") common=(--config "$cfg/predictor.json" --universe "$cfg/universe.txt" --from 2018-01-01 --to 2024-12-31)
+  asvc "${env[@]}" "$pr" replay --predictor null_random "${common[@]}" --step 1 --out "$o/null_replay.json" || { note "null_random replay failed: read it above; nothing further was run"; return 0; }
+  asvc "${env[@]}" "$pr" replay --predictor rule_v0 "${common[@]}" --step 1 --out "$o/rule_replay.json" || { note "rule_v0 replay failed: read it above; nothing further was run"; return 0; }
+  asvc "${env[@]}" "$pr" walkforward --predictor rule_v0 "${common[@]}" --out "$o/walkforward.json" || { note "walkforward failed: read it above"; return 0; }
+  asvc "${env[@]}" "$pr" report --config "$cfg/predictor.json" --out "$o/report.txt" || note "report failed: read it above"
+  note "outputs in $o. This is a research hint on example inputs, not evidence: the gate decides nothing until you read it"
 }
 
 setup_trading() {
@@ -724,9 +1030,22 @@ verify_end() {
   step "Verify"
   local va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER") x
   [ $SKIP_DF -eq 1 ] && va+=(--skip datafeeder); [ $SKIP_NF -eq 1 ] && va+=(--skip newsfeeder)
-  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts)
+  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar)
   [ "$DRY" -eq 0 ] && [ "$START" = 1 ] && sleep 5
   run "$LIBDIR/verify.sh" "${va[@]}" || { say "   verify reported failures: read them above; docs/deploy_ubuntu.md, Troubleshooting"; VERIFY_FAILED=1; }
+}
+
+start_all() {   # --operate on a workstation: one canonical start, in order events, data, news, waker (the waker only if configured)
+  step "Start everything (bin/findaemon start all: events, data, news, waker; the trading engine stays off)"
+  run env FEEDERS_DIR="$FEEDERS_DIR" TRADING_DIR="$TRADING_DIR" FINDAEMON_HOME="$FD_HOME" REGISTRAR_HOME="$RG_HOME" TRADING_HOME="$TRADING_HOME_DIR" \
+    "$INFRA_DIR/bin/findaemon" --mode workstation start all || note "findaemon reported something not ready yet: the operational check below says what"
+}
+op_check() {   # the final table: PASS / WARN / FAIL; setup exits 1 only on a FAIL
+  step "Operational check (bin/findaemon check)"
+  local mode=workstation; [ "$SERVER" = 1 ] && mode=server
+  run env FEEDERS_DIR="$FEEDERS_DIR" TRADING_DIR="$TRADING_DIR" FINDAEMON_HOME="$FD_HOME" REGISTRAR_HOME="$RG_HOME" FINDAEMON_CODE_DIR="$FEEDERS_DIR" FINDAEMON_USER="$SVC_USER" \
+    "$INFRA_DIR/bin/findaemon" --mode "$mode" --instance "$FI" check || OP_FAILED=1
+  [ "$OP_FAILED" = 0 ] || say "   operational check: at least one FAIL: read the table above; nothing was rolled back"
 }
 
 finish() {
@@ -738,6 +1057,8 @@ finish() {
   [ $SKIP_EH -eq 0 ] && [ $SKIP_NF -eq 0 ] && say "     EventHub publish (NewsFeeder)  $FD_HOME/newsfeeder/secrets/eventhub-publish.token"
   [ $SKIP_EH -eq 0 ] && [ $SKIP_TR -eq 0 ] && say "     EventHub trading (read, ack)   $FD_HOME/eventhub/secrets/eventhub.token"
   [ $SKIP_AN -eq 0 ] && say "     Analysts    $FD_HOME/analysts/secrets/{datafeeder,newsfeeder,eventhub,waker}.token   (waker: read,ack; the others read only)"
+  [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && say "     Registrar   $RG_HOME/secrets/datafeeder.token   (reads prices; the Registrar uses that path by default)"
+  [ $SKIP_RG -eq 0 ] && say "     Registrar   $RG_HOME/secrets/db.env   (four connection strings, mode 600)"
   [ $SKIP_TR -eq 0 ] && say "     trading     trading   $TRADING_HOME_DIR/secrets/datafeeder.token   (reads prices)"
   say "   Tokens expire (30 days by default, 90 at most): rotation is in docs/deploy_ubuntu.md (Token rotation)."
   say "   Use one as:  curl -H \"Authorization: Bearer \$(cat FILE)\" http://127.0.0.1:8703/v1/health   (8701 for news, 8704 for events)"
@@ -758,7 +1079,9 @@ finish() {
     say "     - the waker: set its five limits, a rule and a launcher (opencode run ...): $FEEDERS_DIR/Analysts/.venv/bin/analysts --home $FD_HOME/analysts waker status"
     say "     - checks:  ./setup.sh --verify    stop everything:  ./setup.sh uninstall    runbook: docs/deploy_ubuntu.md   smoke list: docs/linux_smoke.md"
   else
-    say "     - start everything:  $TRADING_DIR/bin/trading start data ; $TRADING_DIR/bin/trading start feeds"
+    say "     - start everything:  $INFRA_DIR/bin/findaemon start all    state and operational check:  $INFRA_DIR/bin/findaemon status   (or: check)"
+    [ $SKIP_RG -eq 0 ] && say "     - the Registrar commands need its home: export REGISTRAR_HOME=\"$RG_HOME\"   (its DataFeeder token and DSNs are read from there by default)"
+  say "     - every datafeeder command needs the same instance as the daemon: datafeeder --instance $FI ... (its default instance is a separate store)"
     say "     - the engine and the IBKR paper link are not part of this installer: see $TRADING_DIR/README.md"
   fi
   say "     - re-run ./setup.sh any time: it keeps what exists"
@@ -780,12 +1103,18 @@ else
   pg_prepare
 fi
 [ $SKIP_DF -eq 0 ] && setup_feeder DataFeeder "$FEEDERS_DIR/DataFeeder" "$FD_HOME/datafeeder" "$WORK/df.dsn" data
+[ $SKIP_DF -eq 0 ] && [ -n "$DF_SYMBOLS" ] && setup_history
 [ $SKIP_NF -eq 0 ] && setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news
 [ $SKIP_EH -eq 0 ] && setup_eventhub
 [ $SKIP_AN -eq 0 ] && setup_analysts
+[ $SKIP_RG -eq 0 ] && setup_registrar
 [ $SKIP_TR -eq 0 ] && setup_trading
 [ "$SERVER" = 1 ] && [ "$REGOC" = 1 ] && opencode_register
 [ "$SYSTEMD" = 1 ] && server_systemd
+[ "$USE_FD" = 1 ] && start_all
+[ $SKIP_RG -eq 0 ] && [ "$FIRST_RUN" = 1 ] && registrar_first_run
 [ "$VERIFY_END" = 1 ] && verify_end
 finish
-[ "$VERIFY_FAILED" -eq 0 ]
+if [ "$START" = 1 ] && [ "$NO_CHECK" = 0 ]; then op_check
+else note "no operational check (daemons not started here): bin/findaemon start all, then bin/findaemon check"; fi
+[ "$VERIFY_FAILED" -eq 0 ] && [ "$OP_FAILED" -eq 0 ]

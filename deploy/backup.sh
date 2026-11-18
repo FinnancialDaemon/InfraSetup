@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # FinnancialDaemon backup: every SQLite database (online, with the sqlite3 backup API) and a pg_dump of each feeder's
 # PostgreSQL database, into a new time-stamped folder under a directory YOU choose, with a SHA-256 manifest.
+# The Registrar (if installed) goes FIRST, because its `registrar` schema is the permanent, append-only record and cannot be
+# rebuilt: one pg_dump of its whole database (schemas registrar and predictor) as registrar_owner, from secrets/db.env, plus a copy
+# of its filings archive (<home>/registrar/filings/*.json, the bundles the evidence references point to). If that dump fails the
+# backup stops at once and keeps the .partial snapshot.
 #
 #   deploy/backup.sh --backup-dir DIR [--home DIR] [--offbox-cmd CMD | env FINDAEMON_OFFBOX_CMD_FILE=FILE] [--dry-run]
 #
@@ -47,11 +51,17 @@ DSNS=""
 for p in datafeeder newsfeeder; do
   [ -f "$HOME_DIR/$p/secrets/pg.dsn" ] && DSNS="$DSNS $HOME_DIR/$p/secrets/pg.dsn"
 done
-[ -n "$DBS$DSNS" ] || die "no database found under $HOME_DIR"
+RGENV="$HOME_DIR/registrar/secrets/db.env"; RGVAR=REGISTRAR_OWNER_DSN
+if [ -f "$RGENV" ] && ! grep -q "^$RGVAR=" "$RGENV"; then die "$RGENV has no $RGVAR (the Registrar dump runs as registrar_owner)"; fi
+[ -f "$RGENV" ] || RGENV=""
+RGFILES="$HOME_DIR/registrar/filings"
+[ -n "$DBS$DSNS$RGENV" ] || die "no database found under $HOME_DIR"
 
 echo "backup: snapshot $SNAP"
 if [ "$DRY" -eq 1 ]; then
   echo "backup: dry run, nothing is written. It would copy:"
+  [ -n "$RGENV" ] && echo "  pg_dump $("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$RGENV")   (Registrar, FIRST; whole database, registrar_owner; connection from $RGENV, not shown)"
+  [ -n "$RGENV" ] && [ -d "$RGFILES" ] && echo "  files   $RGFILES   (Registrar filings archive)"
   for f in $DBS; do echo "  sqlite  $f"; done
   for d in $DSNS; do echo "  pg_dump $("$PY" "$HERE/pgrun.py" --print-dbname "$d")   (connection from $d, not shown)"; done
   [ -n "$OFFBOX_CMD" ] && echo "  then the off-box command (not shown)"
@@ -64,6 +74,26 @@ chmod 700 "$BACKUP_DIR" 2>/dev/null || true   # only tightens our own directory;
 chmod 700 "$PART"
 mkdir -m 700 "$PART/sqlite"
 
+m=0
+if [ -n "$RGENV" ]; then
+  command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found but the Registrar is installed (apt install postgresql-client-16)"
+  mkdir -m 700 "$PART/postgres"
+  name="$("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$RGENV")"
+  "$PY" "$HERE/pgrun.py" --pg-env --var "$RGVAR" "$RGENV" -- pg_dump --format=custom --no-password --file "$PART/postgres/$name.dump" \
+    || die "pg_dump failed for the Registrar database $name (the partial snapshot $PART was kept)"
+  chmod 600 "$PART/postgres/$name.dump"
+  echo "backup: postgres ok  $name  (Registrar, priority)"
+  m=$((m + 1))
+  if [ -d "$RGFILES" ]; then
+    mkdir -m 700 "$PART/files" "$PART/files/registrar-filings"
+    for f in "$RGFILES"/*; do
+      [ -f "$f" ] || continue
+      cp "$f" "$PART/files/registrar-filings/$(basename "$f")" || die "copying the Registrar filings archive failed (the partial snapshot $PART was kept)"
+      chmod 600 "$PART/files/registrar-filings/$(basename "$f")"
+    done
+    echo "backup: files ok  registrar filings archive"
+  fi
+fi
 n=0
 for f in $DBS; do
   rel="${f#"$HOME_DIR"/}"
@@ -73,10 +103,9 @@ for f in $DBS; do
   echo "backup: sqlite ok  $rel"
   n=$((n + 1))
 done
-m=0
 if [ -n "$DSNS" ]; then
   command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found but a PostgreSQL backend is configured (apt install postgresql-client-16)"
-  mkdir -m 700 "$PART/postgres"
+  [ -d "$PART/postgres" ] || mkdir -m 700 "$PART/postgres"
   for d in $DSNS; do
     name="$("$PY" "$HERE/pgrun.py" --print-dbname "$d")"
     "$PY" "$HERE/pgrun.py" --pg-env "$d" -- pg_dump --format=custom --no-password --file "$PART/postgres/$name.dump" \

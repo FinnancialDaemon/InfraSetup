@@ -44,7 +44,7 @@ Nothing in this runbook adds a broker or engine path.
 ## Stage 0: access and the plan
 
 **Do** (read-only): confirm you are on the server and who you are: `hostnamectl; id; lsb_release -ds; df -h /opt /var/lib; free -h; systemctl is-system-running`.
-Read this runbook to the end and the project `CLAUDE.md` files you will touch (DataFeeder, NewsFeeder, EventHub, Analysts, agentic_trading; the Registrar is design only and is not deployed).
+Read this runbook to the end and the project `CLAUDE.md` files you will touch (DataFeeder, NewsFeeder, EventHub, Analysts, Registrar, agentic_trading; the Registrar is design only and is not deployed).
 
 **Verify:** Ubuntu 22.04/24.04, a sudo-capable non-root login, at least the free disk the person expects for prices, news and backups.
 
@@ -85,11 +85,13 @@ Re-running `./bootstrap.sh --dry-run` must now say everything is present.
 
 **Verify:**
 ```
-for p in DataFeeder NewsFeeder EventHub Analysts agentic_trading; do test -d /opt/findaemon/$p && echo "$p ok"; done
+for p in DataFeeder NewsFeeder EventHub Analysts Registrar agentic_trading; do test -d /opt/findaemon/$p && echo "$p ok"; done
 sudo -u findaemon /opt/findaemon/DataFeeder/.venv/bin/datafeeder --help | head -3
 sudo -u findaemon /opt/findaemon/Analysts/.venv/bin/python -c 'import mcp' && echo "analysts mcp extra ok"
 ```
 (a missing `mcp` extra means the project was installed with `--no-mcp`; the OpenCode config needs it for DataFeeder, NewsFeeder, EventHub and Analysts).
+
+The Registrar is PostgreSQL only and has no daemon: `sudo -u findaemon env REGISTRAR_HOME=/var/lib/findaemon/registrar /opt/findaemon/Registrar/.venv/bin/registrar doctor` must show no FAIL. It asks four role passwords (the person types them; you never see or store them). Do not schedule its jobs: cron/timer examples are in `docs/deploy_ubuntu.md` section 13 and the times are the person's decision.
 
 **GATE 3, ask the person:** nothing new, unless the clone failed (credentials are theirs). Confirm they want `agentic_trading` here, and that `--skip` is not needed for any part.
 
@@ -108,6 +110,8 @@ Tokens (`df_...`, `nf_...`, `eh_...`) are created only by each service's own CLI
 | `analysts/secrets/eventhub.token` | `analysts mcp` | `read` | `eventhub ... tokens create analysts --scopes read --file DATA/analysts/secrets/eventhub.token` |
 | `analysts/secrets/waker.token` | the **waker only** (never in an OpenCode config, never in a skill or agent) | `read,ack` | `eventhub ... tokens create waker --scopes read,ack --file DATA/analysts/secrets/waker.token` |
 | a publish token for the smoke test | Stage 9, `manual` source | `publish` | `eventhub ... tokens create smoke --scopes publish --source manual --file DATA/eventhub/secrets/eventhub-manual.token` |
+
+`setup.sh` also makes `registrar/secrets/datafeeder.token` (`datafeeder tokens create registrar --file DATA/registrar/secrets/datafeeder.token`, default read scope) and writes `registrar/secrets/db.env`/`test.env` (four DSNs each; passwords typed by the person); never print them.
 
 Prefix each with `sudo -u findaemon -H /opt/findaemon/<Project>/.venv/bin/` and add `--instance` where the person uses one. The files must be the service user's, mode 600; the CLIs refuse to overwrite an existing file (remove it first, only with the person's yes, to renew).
 
@@ -163,7 +167,7 @@ The `analyst` and `counsel` slots stay empty until the Analysts repo ships their
 
 ## Stage 7: backups
 
-**Do:** done by `setup.sh` with `--backup-dir` (timer `findaemon-backup`, script `deploy/backup.sh`: PostgreSQL dumps, SQLite online backups, secrets excluded or handled as that script documents; then the off-box command if set). Read `docs/deploy_ubuntu.md` for what is and is not in a backup.
+**Do:** done by `setup.sh` with `--backup-dir` (timer `findaemon-backup`, script `deploy/backup.sh`: PostgreSQL dumps (the Registrar database first, plus its filings archive), SQLite online backups, secrets excluded or handled as that script documents; then the off-box command if set). Read `docs/deploy_ubuntu.md` for what is and is not in a backup.
 
 **Verify:** run it once by hand and read its output: `sudo systemctl start findaemon-backup.service; journalctl -u findaemon-backup -n 30 --no-pager; ls -l <backup dir>`; a restore rehearsal into a scratch database is `deploy/restore.sh` (read its `--help`, run only with the person's yes, never over live data).
 
@@ -173,7 +177,7 @@ The `analyst` and `counsel` slots stay empty until the Analysts repo ships their
 
 ## Stage 8: verify
 
-**Do:** `./setup.sh --verify` (services, health endpoints, DB roles, the PostgreSQL and Timescale test suites on `<db>_test`) and `sudo -u findaemon .../agentic_trading/bin/trading doctor` as the project documents. Run each project's own tests only against temporary homes.
+**Do:** `./setup.sh --verify` (services, health endpoints, DB roles, the PostgreSQL and Timescale test suites on `<db>_test`, and the Registrar: role, `registrar doctor`, its suite on `registrar_test`) and `sudo -u findaemon .../agentic_trading/bin/trading doctor` as the project documents. Run each project's own tests only against temporary homes.
 
 **Verify:** exit 0 and a line per check; read it to the person. Anything red is triaged below, not skipped.
 

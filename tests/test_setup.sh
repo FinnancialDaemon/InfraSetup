@@ -29,17 +29,23 @@ E
   printf '#!/bin/sh\necho "datafeeder $*" >> "$LOG"\n' > "$d/.venv/bin/datafeeder"
   printf '#!/bin/sh\necho "newsfeeder $*" >> "$LOG"\n' > "$d/.venv/bin/newsfeeder"
   printf '#!/bin/sh\necho "analysts $*" >> "$LOG"\n' > "$d/.venv/bin/analysts"
+  # the Registrar has no install.sh/setup.sh: setup.sh builds its venv itself (python, pip) and runs its CLI (migrate, doctor)
+  printf '#!/bin/sh\necho "registrar $* home=$REGISTRAR_HOME" >> "$LOG"\n' > "$d/.venv/bin/registrar"
+  printf '#!/bin/sh\necho "pip $*" >> "$LOG"\n' > "$d/.venv/bin/pip"
+  printf '#!/bin/sh\nexit 0\n' > "$d/.venv/bin/python"
+  printf '[project]\nname = "stub"\n' > "$d/pyproject.toml"
+  mkdir -p "$d/scripts"; echo "-- stub DBA script" > "$d/scripts/create_pg_role.sql"
   chmod +x "$d/install.sh" "$d/setup.sh" "$d/bin/trading" "$d/.venv/bin/"*
   git -C "$d" add -A; git -C "$d" -c user.email=t@t -c user.name=t commit -qm init
 }
-mk DataFeeder; mk NewsFeeder; mk EventHub; mk Analysts; mk agentic_trading
+mk DataFeeder; mk NewsFeeder; mk EventHub; mk Analysts; mk Registrar; mk agentic_trading
 
 run() {  # run ARGS... : fresh HOME unless HOME_KEEP=1; stdin closed
   [ "${HOME_KEEP:-0}" = 1 ] || { rm -rf "$T/home"; mkdir -p "$T/home"; }
   : > "$LOG"
   env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" \
-    DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
+    DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+    bash "$SETUP" "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/out" 2>&1
 }
 
 # 1. dry run changes nothing
@@ -124,7 +130,7 @@ check "Analysts read tokens come from the feeders' own CLIs, with each service's
   'grep -q "^datafeeder --home $FDH/datafeeder tokens create analysts --file $ANH/secrets/datafeeder.token$" "$LOG" && grep -q "^newsfeeder --home $FDH/newsfeeder tokens create analysts --file $ANH/secrets/newsfeeder.token$" "$LOG"'
 check "EventHub: a READ-ONLY token for the MCP tools and a separate read,ack token for the waker (agents never hold ack)" \
   'grep -q "^eventhub --home $FDH/eventhub tokens create analysts --scopes read --file $ANH/secrets/eventhub.token$" "$LOG" && grep -q "^eventhub --home $FDH/eventhub tokens create waker --scopes read,ack --file $ANH/secrets/waker.token$" "$LOG" && ! grep -q "scopes read,ack --file $ANH/secrets/eventhub.token" "$LOG"'
-check "no Registrar clone or step" '! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ]'
+check "SQLite storage: the Registrar (PostgreSQL only) is skipped with the reason, nothing cloned or run" '! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ] && grep -q "Registrar *skipped: needs PostgreSQL" "$T/out"'
 check "no token value in the output (Analysts run)" '! grep -q "eh_[0-9a-f]\{8\}\|df_[0-9a-f]\{8\}\|nf_[0-9a-f]\{8\}" "$T/out"'
 run --yes --skip analysts --skip trading; rc=$?
 check "--skip analysts: no clone, no setup, no Analysts tokens" '[ $rc -eq 0 ] && [ ! -e "$T/home/FinnancialDaemon/Analysts" ] && ! grep -q "analysts" "$LOG"'
@@ -164,7 +170,7 @@ check "bad --postgres value refused" '[ $rc -ne 0 ]'
 printf 'n\n\n\n\n\nmytoken\n\nn\nn\nn\ny\n' > "$T/answers"
 rm -rf "$T/home"; mkdir -p "$T/home"; : > "$LOG"
 env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" \
-  TRADING_URL="$T/src/agentic_trading" bash "$SETUP" < "$T/answers" > "$T/out" 2>&1; rc=$?
+  TRADING_URL="$T/src/agentic_trading" bash "$SETUP" --no-check < "$T/answers" > "$T/out" 2>&1; rc=$?
 check "wizard (SQLite, custom token name) succeeds" '[ $rc -eq 0 ]'
 check "wizard used the typed token name" 'grep -q -- "--token-name mytoken" "$LOG"'
 
@@ -179,6 +185,250 @@ NF_PICK="all:900" run --yes --contact me@example.com; rc=$?
 check "example sources without the allow flag allow no host" '! grep "^setup.sh .*newsfeeder" "$LOG" | grep -q -- "--allow-source-domains"'
 run --yes --contact me@example.com; rc=$?
 check "no NF_PICK: no source flag at all (nothing is chosen for you)" '! grep "^setup.sh" "$LOG" | grep -q -- "--enable-sources\|--enable-source "'
+
+# 8. Registrar, the sixth project: PostgreSQL only; four roles by its DBA script with hidden password prompts; db.env (four DSNs, mode 600);
+#    migrate as owner, then doctor; a DataFeeder token made by DataFeeder's own CLI; no daemon
+RGH="$T/home/.findaemon/registrar"
+INFRA_PG_PASSWORD='p@ss:w/rd#1' run --yes --dry-run --postgres existing --pg-host db.example --pg-user fin --pg-db-registrar regdb --pg-admin-user dba --skip trading; rc=$?
+check "dry run with PostgreSQL shows every Registrar step and runs nothing" \
+  '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && [ ! -e "$T/home/FinnancialDaemon" ] && grep -q "^== Registrar" "$T/out" && grep -q "git clone .*Registrar" "$T/out" && grep -q -- "-m venv .*Registrar/.venv" "$T/out" && grep -q "pip install --quiet -e .*Registrar" "$T/out" && grep -q "psql .* -U dba .*-v dbname=regdb -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "psql .*-v dbname=regdb_test -f " "$T/out" && grep -q "registrar migrate" "$T/out" && grep -q "registrar doctor" "$T/out" && grep -q "tokens create registrar --file $RGH/secrets/datafeeder.token" "$T/out"'
+check "dry run: migrate comes before doctor, and the token after both; no unit, start or waker is planned for the Registrar" \
+  '[ "$(grep -n "registrar migrate" "$T/out" | head -n1 | cut -d: -f1)" -lt "$(grep -n "registrar doctor" "$T/out" | head -n1 | cut -d: -f1)" ] && [ "$(grep -n "registrar doctor" "$T/out" | head -n1 | cut -d: -f1)" -lt "$(grep -n "tokens create registrar" "$T/out" | head -n1 | cut -d: -f1)" ] && ! grep -i "^+ .*registrar" "$T/out" | grep -qi "systemctl\|--start\|waker"'
+check "dry run: the plan names the database and says no daemon, and no password or DSN is printed" \
+  'grep -q "Registrar .*regdb + regdb_test" "$T/out" && grep -q "no daemon" "$T/out" && ! grep -q "p@ss\|p%40ss\|w/rd" "$T/out" && ! grep -q "postgresql://" "$T/out"'
+INFRA_PG_PASSWORD=x run --yes --dry-run --postgres existing --pg-host db.example --pg-user fin --skip registrar --skip trading; rc=$?
+check "--skip registrar: no Registrar step in the plan" '[ $rc -eq 0 ] && ! grep -q "git clone .*Registrar" "$T/out" && grep -q "Registrar *skipped" "$T/out"'
+INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --skip trading; rc=$?
+check "a real --yes run cannot type the four passwords: the Registrar is skipped with that reason, the rest runs" \
+  '[ $rc -eq 0 ] && grep -q "Registrar *skipped: its four roles ask for passwords" "$T/out" && ! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ]'
+INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --pg-admin-user 'x;y' --dry-run; rc=$?
+check "an unsafe --pg-admin-user is refused" '[ $rc -ne 0 ] && grep -q "lowercase letters" "$T/out"'
+INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --pg-db-registrar 'a;b' --dry-run; rc=$?
+check "an unsafe --pg-db-registrar is refused" '[ $rc -ne 0 ] && grep -q "lowercase letters" "$T/out"'
+run --yes --skip bogus; rc=$?
+check "--skip lists registrar among the valid parts" '[ $rc -ne 0 ] && grep -q "registrar" "$T/out"'
+
+# a real run through the wizard path (stdin answers): a stub psql stands in for the server; four hidden passwords come from stdin
+mkdir -p "$T/stubs"
+cat > "$T/stubs/psql" <<'E'
+#!/bin/sh
+echo "psql $* [PGUSER=$PGUSER PGDATABASE=$PGDATABASE PGPASSWORD=${PGPASSWORD:+set}]" >> "$LOG"
+exit 0
+E
+chmod +x "$T/stubs/psql"
+printf '\n\n\n\n\n\n\n\n\nn\ny\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\n' > "$T/answers2"
+rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
+env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
+  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+  bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --start --register-mcp --skip trading < "$T/answers2" > "$T/out" 2>&1; rc=$?
+check "wizard run with PostgreSQL succeeds and clones the Registrar" '[ $rc -eq 0 ] && [ -d "$T/home/FinnancialDaemon/Registrar/.git" ]'
+check "Registrar: the stub venv is kept, editable install, DBA script run twice (database and _test) as the superuser, passwords asked only for the first" \
+  'grep -q "^pip install --quiet -e $T/home/FinnancialDaemon/Registrar$" "$LOG" && [ "$(grep -c "^psql .*-d postgres .*create_pg_role.sql" "$LOG")" -eq 2 ] && grep -q "^psql .*-v dbname=registrar -v set_password=1 -f " "$LOG" && grep -q "^psql .*-v dbname=registrar_test -f " "$LOG" && ! grep "dbname=registrar_test" "$LOG" | grep -q set_password'
+check "Registrar: db.env holds the four DSN names, mode 600, database registrar, each role's own user" \
+  '[ "$(stat -c %a "$RGH/secrets/db.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/db.env")" = 600 ] && grep -q "^REGISTRAR_OWNER_DSN=postgresql://registrar_owner:.*@localhost:5432/registrar$" "$RGH/secrets/db.env" && grep -q "^REGISTRAR_DSN=postgresql://registrar_app:" "$RGH/secrets/db.env" && grep -q "^REGISTRAR_RO_DSN=postgresql://registrar_ro:" "$RGH/secrets/db.env" && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://predictor_app:" "$RGH/secrets/db.env" && [ "$(wc -l < "$RGH/secrets/db.env" | tr -d " ")" -eq 4 ]'
+check "Registrar: test.env has REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR}_DSN on registrar_test, mode 600" \
+  '[ "$(stat -c %a "$RGH/secrets/test.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/test.env")" = 600 ] && for k in OWNER APP RO PREDICTOR; do grep -q "^REGISTRAR_TEST_${k}_DSN=postgresql://.*/registrar_test$" "$RGH/secrets/test.env" || exit 1; done'
+check "Registrar: each password is the one typed for that role" 'grep -q "registrar_owner:PW-owner-Zq1@" "$RGH/secrets/db.env" && grep -q "registrar_app:PW-app-Zq2@" "$RGH/secrets/db.env" && grep -q "registrar_ro:PW-ro-Zq3@" "$RGH/secrets/db.env" && grep -q "predictor_app:PW-pred-Zq4@" "$RGH/secrets/db.env"'
+check "Registrar: migrate then doctor run with REGISTRAR_HOME set, then DataFeeder's own CLI makes the token (default read scope); all after the roles" \
+  'grep -q "^registrar migrate home=$RGH$" "$LOG" && grep -q "^registrar doctor home=$RGH$" "$LOG" && grep -q "^datafeeder --home $T/home/.findaemon/datafeeder --instance paper tokens create registrar --file $RGH/secrets/datafeeder.token$" "$LOG" && [ "$(grep -n "^psql .*create_pg_role" "$LOG" | tail -n1 | cut -d: -f1)" -lt "$(grep -n "^registrar migrate" "$LOG" | cut -d: -f1)" ] && [ "$(grep -n "^registrar doctor" "$LOG" | cut -d: -f1)" -lt "$(grep -n "tokens create registrar" "$LOG" | cut -d: -f1)" ]'
+check "Registrar: no start, no daemon, no MCP flag; the feeders keep their --start" '! grep "^registrar \|^pip " "$LOG" | grep -q -- "--start\|register-mcp\|waker" && grep -q "setup.sh .*datafeeder .*--start" "$LOG"'
+check "Registrar: no password, DSN or token value in the output or the log (the typed passwords reached only the mode-600 files)" \
+  '! grep -q "PW-owner\|PW-app\|PW-ro\|PW-pred\|Zq[1-4]\|p@ss\|w/rd" "$T/out" "$LOG" && ! grep -q "postgresql://" "$T/out" "$LOG"'
+check "Registrar: the psql stub got the password only through the environment (PGPASSWORD set, never in argv)" 'grep "^psql .*select 1" "$LOG" | grep -q "PGPASSWORD=set" && ! grep "^psql" "$LOG" | grep -q "Zq"'
+check "Registrar: the final summary names the token and db.env paths and says the Registrar reads that token path by default (no DATAFEEDER_TOKEN_FILE export), never a value" \
+  'grep -q "$RGH/secrets/datafeeder.token" "$T/out" && grep -q "$RGH/secrets/db.env" "$T/out" && ! grep -q "DATAFEEDER_TOKEN_FILE" "$T/out" && grep -q "uses that path by default" "$T/out"'
+# second run: db.env exists, nothing is asked or rewritten
+: > "$LOG"
+env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
+  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+  bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp --skip trading < <(printf '\n\n\n\n\n\n\n\n\nn\ny\n') > "$T/out" 2>&1; rc=$?
+check "re-run: an existing db.env is kept (no roles touched, no password asked), migrate still runs (idempotent)" \
+  '[ $rc -eq 0 ] && grep -q "db.env already exists (kept" "$T/out" && ! grep -q "^psql .*create_pg_role" "$LOG" && grep -q "^registrar migrate" "$LOG" && [ "$(wc -l < "$RGH/secrets/db.env" | tr -d " ")" -eq 4 ]'
+
+
+# 9. one instance for every feeder call; your tickers with ~9 years of history (cboe), the Registrar's EXAMPLE politics, the first run,
+#    --operate (bin/findaemon start all) and the final operational check. The stubs below keep state in files, like the real CLIs.
+export DF_STATE="$T/dfstate" RG_STATE="$T/rgstate"; mkdir -p "$DF_STATE" "$RG_STATE"
+cat > "$T/src/DataFeeder/.venv/bin/datafeeder" <<'E'
+#!/bin/sh
+echo "datafeeder $*" >> "$LOG"
+while [ $# -gt 0 ]; do case "$1" in --home|--instance|--port) shift 2 ;; *) break ;; esac; done
+case "$1" in
+  symbols) cat "$DF_STATE/symbols" 2>/dev/null ;;
+  status) if [ -e "$DF_STATE/running" ]; then echo "daemon: running (pid 1, port 8703)"; else echo "daemon: not running (datafeeder start)"; fi ;;
+  stop) rm -f "$DF_STATE/running" ;;
+  start) touch "$DF_STATE/running" ;;
+  watch) [ "$2" = list ] && cat "$DF_STATE/watch" 2>/dev/null ;;
+esac
+exit 0
+E
+cat > "$T/src/Registrar/.venv/bin/registrar" <<'E'
+#!/bin/sh
+echo "registrar $* home=$REGISTRAR_HOME" >> "$LOG"
+case "$1 $2" in
+  "rules show") if [ -e "$RG_STATE/rules" ]; then echo "version 1 (2026-11-18 10:00Z) EXAMPLE"; else echo "no rules yet: x"; fi ;;
+  "rules add") touch "$RG_STATE/rules"; echo "rules version 1 added" ;;
+  "gate show") if [ -e "$RG_STATE/gate" ]; then echo "gate 1 (2026-11-18 10:00Z) hash abc ok: reason"; else echo "no gate yet: x"; fi ;;
+  "gate set") touch "$RG_STATE/gate"; echo "gate 1 recorded" ;;
+esac
+exit 0
+E
+printf '#!/bin/sh\necho "predictor $* home=$REGISTRAR_HOME url=$DATAFEEDER_URL" >> "$LOG"\n' > "$T/src/Registrar/.venv/bin/predictor"
+mkdir -p "$T/src/Registrar/examples"; echo '{"_note": "EXAMPLE"}' > "$T/src/Registrar/examples/predictor_inputs_example.json"; echo '{"criteria": []}' > "$T/src/Registrar/examples/gate_example.json"
+chmod +x "$T/src/Registrar/.venv/bin/"* "$T/src/DataFeeder/.venv/bin/datafeeder"
+for r in Registrar DataFeeder; do git -C "$T/src/$r" add -A; git -C "$T/src/$r" -c user.email=t@t -c user.name=t commit -qm stubs; done
+LONG="$(python3 -c 'import datetime; print(datetime.date.today() - datetime.timedelta(days=3290))')"
+SHORT="$(python3 -c 'import datetime; print(datetime.date.today() - datetime.timedelta(days=400))')"
+sym_line() { printf '%-8s %6s bars  %s .. %s  quote -\n' "$1" 2000 "$2" 2026-11-17; }
+{ sym_line AAPL "$SHORT"; sym_line MSFT "$LONG"; sym_line SPY "$LONG"; sym_line ES:FUT:2026-12 "$LONG"; } > "$DF_STATE/symbols"
+mkdir -p "$T/curlstub"; cat > "$T/curlstub/curl" <<'E'
+#!/bin/sh
+for a in "$@"; do case "$a" in http://127.0.0.1:*) url="$a" ;; esac; done
+p="${url#http://127.0.0.1:}"; p="${p%%/*}"
+case " $UP " in *" $p "*) echo '{"status": "ready"}' ;; *) exit 7 ;; esac
+E
+chmod +x "$T/curlstub/curl"; ORIG_PATH="$PATH"
+dfl() { grep "^datafeeder " "$LOG"; }
+lineno() { grep -n -- "$1" "$LOG" | head -n1 | cut -d: -f1; }
+
+# 9a. instance: the trading instance (paper) is the default for every feeder call, token and daemon; --feeder-instance default restores the programs' own
+RUN_EXTRA="--no-check" run --yes --skip trading; rc=$?
+check "feeders: setup.sh, every token CLI call and EventHub get --instance paper (the instance bin/trading start serves)" \
+  '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $T/home/.findaemon/datafeeder --instance paper " "$LOG" && grep -q "^setup.sh --non-interactive --home $T/home/.findaemon/newsfeeder --instance paper " "$LOG" && grep -q "^setup.sh --non-interactive --home $T/home/.findaemon/eventhub --instance paper" "$LOG" && [ -n "$(dfl)" ] && ! dfl | grep -v -- "--instance paper" | grep -q . && ! grep "^eventhub \|^newsfeeder " "$LOG" | grep -v -- "--instance paper" | grep -q .'
+RUN_EXTRA="--no-check --feeder-instance default" run --yes --skip trading; rc=$?
+check "--feeder-instance default: no --instance anywhere (the programs' own default)" '[ $rc -eq 0 ] && ! grep -q -- "--instance" "$LOG"'
+RUN_EXTRA="--no-check --feeder-instance live" run --yes --skip trading; rc=$?
+check "--feeder-instance NAME is used everywhere, and a bad name is refused" '[ $rc -eq 0 ] && ! dfl | grep -v -- "--instance live" | grep -q . && ! RUN_EXTRA="--feeder-instance Bad_Name" run --yes --dry-run'
+
+# 9b. history: domain, provider with backfill, THEN collect once, then stop / backfill / start; only the short symbol is backfilled
+touch "$DF_STATE/running"
+RUN_EXTRA="--no-check" run --yes --skip trading --symbols "aapl, msft"; rc=$?
+check "history: allow domain < enable provider (86400, 3300 days) < watch < collect once < stop < collect backfill < start" \
+  '[ $rc -eq 0 ] && a=$(lineno "domains allow cdn-api.cboe.com") && b=$(lineno "providers enable cboe --interval 86400 --backfill-days 3300") && c=$(lineno "watch add AAPL MSFT") && d=$(lineno "collect once") && e=$(lineno " stop") && f=$(lineno "collect backfill") && g=$(lineno " start") && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && [ "$d" -lt "$e" ] && [ "$e" -lt "$f" ] && [ "$f" -lt "$g" ]'
+check "history: backfill names the cboe provider, the window, and only the symbol whose history is short (never MSFT, whose history is long enough)" \
+  'grep -q "collect backfill --days 3300 --provider cboe AAPL$" "$LOG" && ! grep "collect backfill" "$LOG" | grep -q MSFT'
+check "history: every datafeeder call carries the same --instance paper; the daemon is running again at the end; the Yahoo adapter is never enabled" \
+  '! dfl | grep -v -- "--instance paper" | grep -q . && [ -e "$DF_STATE/running" ] && ! grep -qi yahoo "$LOG"'
+check "history: DataFeeder setup.sh did not start the daemon itself (the provider must exist before the first collect)" '! grep "^setup.sh .*/datafeeder " "$LOG" | grep -q -- "--start"'
+check "history: no benchmark without the Registrar, no secret in the output" '! grep -q "watch add .*SPY" "$LOG" && ! grep -q "df_[0-9a-f]\{8\}" "$T/out"'
+# nothing short and a stopped daemon: no stop, no backfill, no start
+{ sym_line AAPL "$LONG"; sym_line MSFT "$LONG"; } > "$DF_STATE/symbols"; rm -f "$DF_STATE/running"
+RUN_EXTRA="--no-check" run --yes --skip trading --symbols aapl,msft; rc=$?
+check "history: every symbol long enough: no backfill, no stop, no start (a stopped daemon stays stopped without --start)" \
+  '[ $rc -eq 0 ] && ! grep -q "collect backfill\| stop$\| start$" "$LOG" && grep -q "collect once" "$LOG" && [ ! -e "$DF_STATE/running" ]'
+{ sym_line AAPL "$SHORT"; sym_line MSFT "$LONG"; sym_line SPY "$LONG"; sym_line ES:FUT:2026-12 "$LONG"; } > "$DF_STATE/symbols"
+RUN_EXTRA="--no-check" run --yes --dry-run --symbols aapl --history-days 2000; rc=$?
+check "history dry run: the plan and the commands are shown (window from --history-days), nothing runs" \
+  '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && grep -q "providers enable cboe --interval 86400 --backfill-days 2000" "$T/out" && grep -q "domains allow cdn-api.cboe.com" "$T/out" && grep -q "DataFeeder history: AAPL" "$T/out"'
+RUN_EXTRA="--no-check" run --yes --symbols aapl --skip datafeeder --skip trading; rc=$?
+check "--symbols with DataFeeder skipped is ignored with a note" '[ $rc -eq 0 ] && grep -q "symbols ignored" "$T/out" && ! grep -q "cboe" "$LOG"'
+check "bad ticker / window refused" '! RUN_EXTRA="" run --yes --dry-run --symbols "a;b" && ! RUN_EXTRA="" run --yes --dry-run --symbols aapl --history-days ten'
+
+# 9c. the Registrar's real run: PostgreSQL, hidden passwords from stdin as in section 8
+runpg() {  # runpg ARGS...  (RUNPG_KEEP=1 keeps the home; UP lists the ports the curl stub reports ready)
+  [ "${RUNPG_KEEP:-0}" = 1 ] || { rm -rf "${T:?}/home"; mkdir -p "$T/home"; }; : > "$LOG"
+  local starts='n\n'; case " $* " in *" --start "*|*" --operate "*) starts="" ;; esac   # the "start the daemons?" question is asked unless given
+  PATH="$T/curlstub:$T/stubs:$ORIG_PATH" env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" UP="${UP:-}" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
+    DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+    bash "$SETUP" --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp "$@" < <(printf '\n\n\n\n\n\n\n\n\nn\n%by\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\n' "$starts") > "$T/out" 2>&1
+}
+CFG="$RGH/config"; rm -rf "${RG_STATE:?}"/*
+runpg --no-check --skip trading --feeder-instance paper --symbols aapl,msft; rc=$?
+check "without --registrar-seed-examples nothing of the Registrar's politics is stored: no config dir, no rules add, no gate set" \
+  '[ $rc -eq 0 ] && [ ! -e "$CFG" ] && ! grep -q "rules add\|gate set" "$LOG" && [ ! -e "$RG_STATE/rules" ] && [ ! -e "$RG_STATE/gate" ]'
+check "the benchmark SPY is watched with the tickers when the Registrar is installed" 'grep -q "watch add AAPL MSFT SPY" "$LOG"'
+runpg --no-check --skip trading --feeder-instance paper --symbols aapl,msft --registrar-seed-examples; rc=$?
+check "seeds: universe.txt = what DataFeeder holds minus the benchmark (no SPY, no futures contract), generated from datafeeder symbols" \
+  '[ $rc -eq 0 ] && grep -qx "AAPL" "$CFG/universe.txt" && grep -qx "MSFT" "$CFG/universe.txt" && ! grep -v "^#" "$CFG/universe.txt" | grep -q "SPY\|FUT" && head -n1 "$CFG/universe.txt" | grep -q "EXAMPLE"'
+check "seeds: predictor.json is a copy of the Registrar's example, rules.json holds the user's example values" \
+  'cmp -s "$CFG/predictor.json" "$T/home/FinnancialDaemon/Registrar/examples/predictor_inputs_example.json" && python3 -c "
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d=={\"slippage_bps\":5,\"commission_per_order\":0,\"notional\":1000,\"track_sessions\":[1,5,20,60],\"adjustment\":\"as_traded\",\"min_sample\":30,\"provenance_required\":{\"analyst\":[],\"user\":[]}}, d" "$CFG/rules.json"'
+check "seeds: rules stored with registrar rules add --from, the gate with gate set --from examples/gate_example.json --reason, both AFTER migrate and labelled EXAMPLE" \
+  'grep -q "^registrar rules add --from $CFG/rules.json --note EXAMPLE" "$LOG" && grep -q "^registrar gate set --from $T/home/FinnancialDaemon/Registrar/examples/gate_example.json --reason EXAMPLE" "$LOG" && [ "$(lineno "^registrar migrate")" -lt "$(lineno "^registrar rules add")" ] && [ "$(lineno "^registrar rules add")" -lt "$(lineno "^registrar gate set")" ]'
+check "seeds: the plan says they are examples, not recommendations; no password or DSN printed" \
+  'grep -q "EXAMPLE politics" "$T/out" && ! grep -q "PW-\|Zq[1-4]\|postgresql://" "$T/out" "$LOG"'
+echo "my own universe" > "$CFG/universe.txt"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper --symbols aapl,msft --registrar-seed-examples; rc=$?
+check "seeds are idempotent: an existing file or a recorded rules/gate row is never overwritten or added again" \
+  '[ $rc -eq 0 ] && [ "$(cat "$CFG/universe.txt")" = "my own universe" ] && ! grep -q "rules add\|gate set" "$LOG" && grep -q "rules: a version already exists" "$T/out" && grep -q "gate: one is already recorded" "$T/out"'
+rm -rf "${RG_STATE:?}"/*; rm -f "$CFG/rules.json"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper --registrar-seed-examples; rc=$?
+check "seeds: an existing predictor.json is kept; with the rows absent they are added from the (re)written rules.json" \
+  '[ $rc -eq 0 ] && grep -q "predictor.json already exists" "$T/out" && grep -q "^registrar rules add" "$LOG" && grep -q "^registrar gate set" "$LOG"'
+runpg --no-check --skip trading --yes --registrar-seed-examples --dry-run; rc=$?
+check "dry run of the seeds: planned, nothing created" '[ $rc -eq 0 ] && [ ! -e "$T/home/.findaemon" ] && [ ! -s "$LOG" ]' || true
+
+# first run: opt-in, after the start; the 2025 holdout stays sealed; needs the seeds and a DataFeeder that answers
+rm -rf "${RG_STATE:?}"/*
+UP="8703" runpg --no-check --skip trading --feeder-instance paper --symbols aapl --registrar-seed-examples --first-run; rc=$?
+check "first run: replay null_random, replay rule_v0, walkforward, report, in that order, 2018-01-01..2024-12-31 (never 2025), outputs under <registrar home>/out" \
+  '[ $rc -eq 0 ] && a=$(lineno "^predictor replay --predictor null_random") && b=$(lineno "^predictor replay --predictor rule_v0") && c=$(lineno "^predictor walkforward --predictor rule_v0") && d=$(lineno "^predictor report") && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && grep "^predictor" "$LOG" | grep -q -- "--from 2018-01-01 --to 2024-12-31" && ! grep "^predictor" "$LOG" | grep -q "2025" && grep "^predictor" "$LOG" | grep -q -- "--out $RGH/out/" && grep "^predictor" "$LOG" | grep -q "home=$RGH url=http://127.0.0.1:8703/v1"'
+check "first run: after the seeds, and the output says it is a research hint, not evidence" '[ "$(lineno "^registrar gate set")" -lt "$(lineno "^predictor replay")" ] && grep -q "research hint on example inputs, not evidence" "$T/out"'
+UP="" runpg --no-check --skip trading --feeder-instance paper --symbols aapl --registrar-seed-examples --first-run; rc=$?
+check "first run is skipped, not failed, when DataFeeder does not answer" '[ $rc -eq 0 ] && ! grep -q "^predictor" "$LOG" && grep -q "first run skipped: DataFeeder does not answer" "$T/out"'
+UP="8703" runpg --no-check --skip trading --feeder-instance paper --first-run; rc=$?
+check "first run without seeds or your own files is skipped with the reason" '[ $rc -eq 0 ] && ! grep -q "^predictor" "$LOG" && grep -q "first run skipped: .*universe.txt" "$T/out"'
+# --registrar-home: the Registrar's own home elsewhere (the machine where it ran by hand uses ~/.registrar)
+UP="8703" runpg --no-check --skip trading --feeder-instance paper --registrar-home "$T/home/.registrar"; rc=$?
+check "--registrar-home: db.env, the DataFeeder token and migrate/doctor all use that home" \
+  '[ $rc -eq 0 ] && [ -f "$T/home/.registrar/secrets/db.env" ] && grep -q "^registrar migrate home=$T/home/.registrar$" "$LOG" && grep -q "tokens create registrar --file $T/home/.registrar/secrets/datafeeder.token" "$LOG"'
+
+# 9c2. starter ticker groups: offered, never imposed; each group = a DataFeeder list on the scan level; same instance and the same order
+{ sym_line AAPL "$SHORT"; sym_line XOM "$LONG"; sym_line QQQ "$LONG"; sym_line _VIX "$LONG"; sym_line SPY "$LONG"; } > "$DF_STATE/symbols"; touch "$DF_STATE/running"
+RUN_EXTRA="--no-check" run --yes --skip trading --suggested-tickers; rc=$?
+check "suggested groups: eleven lists created, filled and assigned to the scan level, all on --instance paper" \
+  '[ $rc -eq 0 ] && [ "$(grep -c "lists create " "$LOG")" -eq 11 ] && [ "$(grep -c "lists set-level .* scan$" "$LOG")" -eq 11 ] && grep -q "lists add indices _VIX$" "$LOG" && grep -q "lists add energy_power DUK NEE VST$" "$LOG" && grep -q "lists add oil_gas CVX XOM SHEL VLO$" "$LOG" && grep -q "lists add etfs SPY QQQ SOXX SOXL XSD XLV XLY XLP XLB XLF GLDM SPCX$" "$LOG" && grep -q "lists add autos TSLA$" "$LOG" && ! dfl | grep -v -- "--instance paper" | grep -q .'
+check "suggested groups: provider with the backfill window BEFORE the lists, lists before collect once, then stop / collect backfill / start" \
+  'b=$(lineno "providers enable cboe --interval 86400 --backfill-days 3300") && l=$(lineno "lists create energy_power") && d=$(lineno "collect once") && e=$(lineno " stop") && f=$(lineno "collect backfill") && g=$(lineno " start") && [ "$b" -lt "$l" ] && [ "$l" -lt "$d" ] && [ "$d" -lt "$e" ] && [ "$e" -lt "$f" ] && [ "$f" -lt "$g" ]'
+check "suggested groups: tech now has P and ANT, oil_gas has VLO; IBDRY GC USTECH NDX VIX VLK are in no command" \
+  'grep -q "lists add tech AAPL MSFT NBIS DELL ORCL HPQ AMZN CRWD GOOGL IBM META CSCO IREN P ANT$" "$LOG" && ! grep -E "(^| )(IBDRY|GC|USTECH|NDX|VIX|VLK)( |$)" "$LOG" | grep -q "lists \|watch add"'
+check "suggested groups: labelled example, not a recommendation, with the Cboe US-listed-only note, in the plan" \
+  'grep -q "EXAMPLE, NOT A RECOMMENDATION" "$T/out" && grep -q "US-listed stocks and ETFs only" "$T/out"'
+RUN_EXTRA="--no-check" run --yes --skip trading --symbols aapl; rc=$?
+check "no groups without --suggested-tickers (or the wizard): skipping adopts nothing" '[ $rc -eq 0 ] && ! grep -q "lists " "$LOG"'
+printf 'mygroup: aapl, msft  # mine\n# a comment\nother nvda\n' > "$T/mine.txt"
+RUN_EXTRA="--no-check" run --yes --skip trading --tickers-file "$T/mine.txt"; rc=$?
+check "--tickers-file: the user's own groups become lists on the scan level (comments ignored, symbols upper-cased), nothing suggested" \
+  '[ $rc -eq 0 ] && grep -q "lists add mygroup AAPL MSFT$" "$LOG" && grep -q "lists add other NVDA$" "$LOG" && [ "$(grep -c "lists create " "$LOG")" -eq 2 ] && ! grep -q "energy_power" "$LOG"'
+check "--tickers-file: a missing file and a bad group name are refused" '! RUN_EXTRA="" run --yes --dry-run --tickers-file "$T/nope.txt" && printf "9bad AAPL\n" > "$T/bad.txt" && ! RUN_EXTRA="" run --yes --dry-run --tickers-file "$T/bad.txt"'
+wiz() {  # wiz MENU_CHOICE [GROUP_NAMES]: the SQLite wizard, answers on stdin
+  rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
+  env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" TRADING_URL="$T/src/agentic_trading" \
+    bash "$SETUP" --no-check --skip trading --contact me@example.com --register-mcp --start --feeder-instance default < <(printf 'n\n\n\n\n\nmytoken\ny\n\n\n\n%s\n%s\n\n\n\n\n\ny\n' "$1" "${2:-}") > "$T/out" 2>&1
+}
+wiz 1; rc=$?
+check "wizard: the groups are shown as an example; the first choice (Enter) skips: nothing is adopted" '[ $rc -eq 0 ] && grep -q "Starter ticker groups (EXAMPLE, NOT A RECOMMENDATION" "$T/out" && grep -q "energy_power DUK NEE VST" "$T/out" && ! grep -q "lists \|cboe" "$LOG"'
+wiz 2; rc=$?
+check "wizard: accept all adopts the eleven groups" '[ $rc -eq 0 ] && [ "$(grep -c "lists create " "$LOG")" -eq 11 ]'
+wiz 3 "pharma autos"; rc=$?
+check "wizard: pick groups adopts only the named ones" '[ $rc -eq 0 ] && [ "$(grep -c "lists create " "$LOG")" -eq 2 ] && grep -q "lists add pharma JNJ LLY PFE MRNA$" "$LOG" && grep -q "lists add autos TSLA$" "$LOG"'
+wiz 4 "mine: aapl msft; two: nvda"; rc=$?
+check "wizard: edit takes your own groups" '[ $rc -eq 0 ] && grep -q "lists add mine AAPL MSFT$" "$LOG" && grep -q "lists add two NVDA$" "$LOG" && [ "$(grep -c "lists create " "$LOG")" -eq 2 ]'
+# the Registrar universe from the stock groups: everything except etfs, benchmark excluded
+RG_RUN=1; rm -rf "${RG_STATE:?}"/*
+runpg --no-check --skip trading --feeder-instance paper --suggested-tickers --registrar-seed-examples; rc=$?
+check "universe.txt from the stock groups: XOM yes; the etfs group (QQQ), the indices group (_VIX) and the benchmark SPY no" \
+  '[ $rc -eq 0 ] && grep -qx "XOM" "$CFG/universe.txt" && ! grep -v "^#" "$CFG/universe.txt" | grep -qx "QQQ\|SPY\|_VIX"'
+
+# 9d. --operate: no per-project --start, one `bin/findaemon start all` at the end (through trading's wrapper), engine never started
+PATH="$T/curlstub:$ORIG_PATH" UP="" RUN_EXTRA="--no-check --feeder-instance default" run --yes --operate --contact me@example.com; rc=$?
+check "--operate: no project setup gets --start, the daemons are started once at the end in order events, data, feeds, after trading doctor, the engine never" \
+  '[ $rc -eq 0 ] && ! grep "^setup.sh" "$LOG" | grep -q -- "--start" && a=$(lineno "^trading start events") && b=$(lineno "^trading start data") && c=$(lineno "^trading start feeds") && d=$(lineno "^trading doctor") && [ "$d" -lt "$a" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && ! grep -q "start engine" "$LOG" && ! grep -q "waker start" "$LOG"'
+RUN_EXTRA="--no-check" run --yes --operate --skip trading; rc=$?
+check "--operate without trading is refused (findaemon starts through it)" '[ $rc -ne 0 ] && grep -q "do not skip trading" "$T/out"'
+RUN_EXTRA="--feeder-instance default" run --yes --dry-run --operate; rc=$?
+check "--operate dry run: shows the start and the check, runs nothing" '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && grep -q "findaemon.* start all" "$T/out" && grep -q "Operational check" "$T/out"'
+
+# 9e. the final operational check (bin/findaemon check) after --start: exit 1 only on FAIL
+PATH="$T/curlstub:$ORIG_PATH" UP="8701 8703 8704" RUN_EXTRA="" run --yes --start --skip trading --feeder-instance paper; rc=$?
+check "operational check: everything healthy -> a PASS table, setup exits 0 (WARNs for what needs your decision)" \
+  '[ $rc -eq 0 ] && grep -q "^== Operational check" "$T/out" && grep -q "^PASS  events" "$T/out" && grep -q "^PASS  data " "$T/out" && grep -q "^PASS  news " "$T/out" && grep -q "^WARN  waker .*not configured" "$T/out" && grep -q "^result: .* 0 FAIL" "$T/out"'
+PATH="$T/curlstub:$ORIG_PATH" UP="8703 8704" RUN_EXTRA="" run --yes --start --skip trading --feeder-instance paper; rc=$?
+check "operational check: a service that is down is a FAIL and setup exits 1" '[ $rc -eq 1 ] && grep -q "^FAIL  news " "$T/out" && grep -q "at least one FAIL" "$T/out"'
+RUN_EXTRA="" run --yes --skip trading --feeder-instance paper; rc=$?
+check "without --start there is no operational check, and the way to run it is named" '[ $rc -eq 0 ] && ! grep -q "^== Operational check" "$T/out" && grep -q "bin/findaemon check" "$T/out"'
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
