@@ -8,6 +8,8 @@
 #                                         With no service named it ends with the operational check (below), and warns when a feeder's CLI
 #                                         default instance ("default": a separate store) differs from the instance its daemon serves
 #   bin/findaemon check                   the operational check alone: one table of PASS / WARN / FAIL / SKIP rows; exit 1 only on FAIL
+#   bin/findaemon pg start|stop|status|wait|init|detect   PostgreSQL ON DEMAND (deploy/pgdemand.sh; never at boot, never started by a job);
+#                                         start/stop use sudo where the backend needs it and say so first (`bin/findaemon pg --help`)
 #
 #   SERVICE: events, data, news (alias feeds), waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
 #   (this system predicts and analyses; real orders are placed by hand). Name `engine` explicitly to start it.
@@ -32,9 +34,14 @@
 # that is not installed is SKIP, never FAIL. Reads only: `symbols`, `watch list`, `status`, `rules show`, `gate show`, `doctor`.
 # One instance per feeder: the one its running daemon serves (found from its pid file), else --instance NAME, else the CLI default.
 #
+# Workstation rows added to the check (all WARN-level, none changes anything): postgres (on demand), claude and agy (presence, version), the
+# ~/.local/bin links, cron (running, tagged daily entry), token file modes, the politics keys of launchers.env (unset or set, value never shown),
+# the Analysts MCP restart hint, .gitattributes of the checkouts, and on WSL the checks of deploy/wslcheck.sh (systemd, /mnt paths, cron, CRLF).
+#
 # Options: --mode workstation|server   --instance NAME (the feeders' instance, instead of detecting it)   --dry-run   -h|--help
 # Environment (workstation): TRADING_DIR (~/agentic_trading), FEEDERS_DIR (~/FinnancialDaemon), FINDAEMON_HOME (~/.findaemon),
-#   REGISTRAR_HOME (default $FINDAEMON_HOME/registrar), plus the ports EVENTS_PORT 8704, DATA_PORT 8703, NEWS_PORT 8701 (add 100 for an instance named live).
+#   ANALYSTS_HOME (default ~/.analysts; the old $FINDAEMON_HOME/analysts when that is where it is), REGISTRAR_HOME (default ~/.registrar; the old
+#   $FINDAEMON_HOME/registrar likewise), plus the ports EVENTS_PORT 8704, DATA_PORT 8703, NEWS_PORT 8701 (add 100 for an instance named live).
 # Never prints a token or a connection string. Bash 3.2 compatible.
 set -u
 TRADING_DIR="${TRADING_DIR:-$HOME/agentic_trading}"
@@ -42,9 +49,27 @@ FEEDERS_DIR="${FEEDERS_DIR:-$HOME/FinnancialDaemon}"
 FH="${FINDAEMON_HOME:-$HOME/.findaemon}"
 EVENTS_PORT="${EVENTS_PORT:-8704}"; DATA_PORT="${DATA_PORT:-8703}"; NEWS_PORT="${NEWS_PORT:-8701}"
 PY="${PYTHON:-python3}"
+# where this script really lives, through any chain of symlinks (a readlink loop: `readlink -f` is GNU only)
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+INFRA_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
+# PostgreSQL on demand: its own helper, before any other parsing; `pg` may follow the global flags (--dry-run, --mode X, --instance X)
+PGARGS=("$@"); PGN=$#; PGI=0; PGDRY=""
+while [ "$PGI" -lt "$PGN" ]; do
+  case "${PGARGS[$PGI]}" in
+    --dry-run) PGDRY="--dry-run" ;;
+    --mode|--instance) PGI=$((PGI + 1)) ;;
+    pg) shift $((PGI + 1)); exec "$INFRA_DIR/deploy/pgdemand.sh" ${PGDRY:+"$PGDRY"} "$@" ;;
+    *) break ;;
+  esac
+  PGI=$((PGI + 1))
+done
 MODE=""; DRY=0; CMD=""; SERVICES=""; NAMED_RG=0; RG_ON=0; ALL_REQ=0; INST_ARG=""; OPF=0; OPW=0; OPP=0; OPS=0
 
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "findaemon: $*" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
@@ -81,12 +106,15 @@ REVERSED=""; for s in $ORDERED; do REVERSED="$s $REVERSED"; done
 
 if [ "$MODE" = server ]; then
   CODE_DIR="${FINDAEMON_CODE_DIR:-/opt/findaemon}"; DATA_HOME="${FINDAEMON_HOME:-/var/lib/findaemon}"
-  RG_BIN="$CODE_DIR/Registrar/.venv/bin/registrar"; RG_HOME="$DATA_HOME/registrar"
+  RG_BIN="$CODE_DIR/Registrar/.venv/bin/registrar"; RG_HOME="$DATA_HOME/registrar"; AN_HOME="$DATA_HOME/analysts"
 else
   CODE_DIR="$FEEDERS_DIR"; DATA_HOME="$FH"
-  RG_BIN="$FEEDERS_DIR/Registrar/.venv/bin/registrar"; RG_HOME="${REGISTRAR_HOME:-$FH/registrar}"
-  # the Registrar's own default home is ~/.registrar: use it when that is where it was set up
-  [ -n "${REGISTRAR_HOME:-}" ] || [ -d "$FH/registrar" ] || [ ! -d "$HOME/.registrar" ] || RG_HOME="$HOME/.registrar"
+  RG_BIN="$FEEDERS_DIR/Registrar/.venv/bin/registrar"
+  # the real instances live in ~/.registrar and ~/.analysts; the older layout <findaemon home>/NAME is used only when it is where one was set up
+  RG_HOME="${REGISTRAR_HOME:-}"
+  if [ -z "$RG_HOME" ]; then RG_HOME="$HOME/.registrar"; [ -d "$RG_HOME" ] || [ ! -d "$FH/registrar" ] || RG_HOME="$FH/registrar"; fi
+  AN_HOME="${ANALYSTS_HOME:-}"
+  if [ -z "$AN_HOME" ]; then AN_HOME="$HOME/.analysts"; [ -d "$AN_HOME" ] || [ ! -d "$FH/analysts" ] || AN_HOME="$FH/analysts"; fi
 fi
 RG_USER="${FINDAEMON_USER:-findaemon}"
 TRADING="$TRADING_DIR/bin/trading"
@@ -110,7 +138,7 @@ except Exception: print("-")' 2>/dev/null || echo "-"
 }
 
 # the waker is "configured" when a launcher and at least one rule exist (read-only: `analysts waker status` prints JSON)
-waker_json() { [ -x "$ANALYSTS" ] && "$ANALYSTS" --home "$FH/analysts" waker status 2>/dev/null; }
+waker_json() { [ -x "$ANALYSTS" ] && "$ANALYSTS" --home "$AN_HOME" waker status 2>/dev/null; }
 waker_field() {  # waker_field EXPR   (python expression over d)
   waker_json | "$PY" -c "import sys,json
 try:
@@ -175,6 +203,101 @@ instance_warnings() {   # a feeder's CLI default instance differs from the one i
     cd="$(cli_default_instance "$s")"
     [ "$ri" = "$cd" ] || echo "WARN $s: the daemon serves instance '$ri' but $(proj_bin "$s") defaults to instance '$cd' (a separate store): pass --instance $ri to every $(proj_bin "$s") command, or export $(proj_env "$s")=$ri"
   done
+}
+
+# ---- on-demand PostgreSQL, claude/agy, links, cron, tokens, politics, WSL (workstation rows; WARN-level, read-only) ---------------------
+ver1() { "$@" 2>/dev/null | head -n 1; }
+pg_in_use() { [ -x "$RG_BIN" ] || ls "$DATA_HOME"/*/secrets/pg.dsn "$RG_HOME/secrets/db.env" 2>/dev/null | grep -q .; }
+pg_target() {   # sets PGH and PGP: PGHOST/PGPORT of the environment, else of launchers.env (a user cluster writes them there), else localhost:5432
+  local f="$AN_HOME/config/launchers.env"
+  PGH="${PGHOST:-}"; PGP="${PGPORT:-}"
+  if [ -f "$f" ]; then
+    [ -n "$PGH" ] || PGH="$(sed -n 's/^PGHOST=//p' "$f" | tail -n 1 | tr -d "\"' ")"
+    [ -n "$PGP" ] || PGP="$(sed -n 's/^PGPORT=//p' "$f" | tail -n 1 | tr -d "\"' ")"
+  fi
+  PGH="${PGH:-localhost}"; PGP="${PGP:-5432}"
+}
+row_postgres() {
+  pg_target
+  if ! pg_in_use; then row SKIP postgres "not in use here (SQLite storage, no Registrar)"
+  elif ! command -v pg_isready >/dev/null 2>&1; then row WARN postgres "pg_isready not found: cannot tell (install the PostgreSQL client)"
+  elif pg_isready -q -h "$PGH" -p "$PGP" 2>/dev/null; then row PASS postgres "answering on $PGH:$PGP (on demand: nothing starts it for you)"
+  else row WARN postgres "not running (on demand by design; jobs never start it): bin/findaemon pg start   (DataFeeder, the radar and the Registrar need it)"; fi
+}
+row_tool() {   # row_tool NAME
+  local v
+  if command -v "$1" >/dev/null 2>&1; then v="$(ver1 "$1" --version)"; row PASS "$1" "${v:-found} ($(command -v "$1"))"
+  else row WARN "$1" "not installed: getting it is your own step (the S7 launchers need it)"; fi
+}
+row_links() {
+  local miss="" fix="" n t
+  if [ ! -x "$ANALYSTS" ]; then row SKIP path-links "Analysts not installed"; return; fi
+  for n in analysts registrar; do
+    case "$n" in analysts) t="$ANALYSTS" ;; registrar) t="$RG_BIN" ;; esac
+    [ -x "$t" ] || continue
+    [ -e "$HOME/.local/bin/$n" ] || { miss="$miss $n"; fix="$fix; ln -s $t ~/.local/bin/$n"; }
+  done
+  if [ -n "$miss" ]; then row WARN path-links "missing in ~/.local/bin:$miss. Fix${fix#;} (setup.sh makes them)"
+  else row PASS path-links "~/.local/bin/analysts$([ -x "$RG_BIN" ] && echo ' and registrar') present"; fi
+}
+row_cron() {
+  local run=1 entry=0 tab
+  [ "${INFRA_UNAME_S:-$(uname -s)}" = Darwin ] || pgrep -x cron >/dev/null 2>&1 || run=0
+  tab="$(crontab -l 2>/dev/null)"; printf '%s\n' "$tab" | grep -q 'findaemon:daily_after_close' && entry=1
+  if [ "$run" = 1 ] && [ "$entry" = 1 ]; then row PASS cron "running, daily_after_close entry present"
+  elif [ "$entry" = 0 ]; then row WARN cron "no daily_after_close entry (nothing is scheduled for you: setup.sh --daily-cron 'MIN HOUR DOM MON DOW', your time)$([ "$run" = 0 ] && echo '; cron is not running: sudo service cron start')"
+  else row WARN cron "entry present but cron is not running: sudo service cron start (WSL: or sudo systemctl start cron)"; fi
+}
+row_tokens() {
+  local bad n dirs d
+  dirs=("$AN_HOME/secrets" "$RG_HOME/secrets"); for d in "$DATA_HOME"/*/secrets; do dirs[${#dirs[@]}]="$d"; done
+  n="$(find "${dirs[@]}" -type f \( -name '*.token' -o -name '*.env' -o -name '*.dsn' \) 2>/dev/null | wc -l | tr -d ' ')"
+  bad="$(find "${dirs[@]}" -type f \( -name '*.token' -o -name '*.env' -o -name '*.dsn' \) ! -perm 600 2>/dev/null | head -n 5 | tr '\n' ' ')"
+  if [ "${n:-0}" -eq 0 ]; then row SKIP token-modes "no token files found"
+  elif [ -n "$bad" ]; then row WARN token-modes "not mode 600: ${bad}(fix: chmod 600 FILE; on WSL a folder under /mnt/ cannot hold 600)"
+  else row PASS token-modes "$n secret files, all mode 600"; fi
+}
+row_politics() {
+  local f="$AN_HOME/config/launchers.env" k v
+  if [ ! -f "$f" ]; then row SKIP politics "no $f (setup.sh installs the launchers)"; return; fi
+  for k in S7_ANALYST_MODEL S7_COUNSEL_MODEL S7_ANALYST_BUDGET_USD S7_TIMEOUT_S; do
+    v="$(sed -n "s/^$k=//p" "$f" | tail -n 1 | tr -d "\"' ")"
+    if [ -n "$v" ]; then row PASS "$k" "set (value not shown)"; else row WARN "$k" "unset (needs your decision: edit $f; the launcher refuses to run until set)"; fi
+  done
+}
+row_gitattributes() {
+  local p miss="" any=0
+  for p in Analysts DataFeeder NewsFeeder EventHub Registrar; do
+    [ -d "$CODE_DIR/$p" ] || continue; any=1
+    grep -qs 'eol=lf' "$CODE_DIR/$p/.gitattributes" || miss="$miss $p"
+  done
+  if [ "$any" = 0 ]; then row SKIP gitattributes "no checkouts found"
+  elif [ -n "$miss" ]; then row WARN gitattributes "no .gitattributes with eol=lf in:$miss (copy InfraSetup/.gitattributes: CRLF checkouts break scripts on WSL)"
+  else row PASS gitattributes "eol=lf present in every checkout"; fi
+}
+row_wsl() {
+  local w="$INFRA_DIR/deploy/wslcheck.sh" args res item rest f tmp
+  [ -x "$w" ] || return 0
+  args=(--path "$FEEDERS_DIR" --path "$FH" --path "$AN_HOME" --path "$RG_HOME" --path "$TRADING_DIR")
+  for f in "$AN_HOME"/bin/*.sh; do if [ -f "$f" ]; then args[${#args[@]}]=--script; args[${#args[@]}]="$f"; fi; done
+  if crontab -l 2>/dev/null | grep -q 'findaemon:daily_after_close'; then args[${#args[@]}]=--cron-entry; fi
+  tmp="${TMPDIR:-/tmp}/findaemon-wsl.$$"
+  "$w" "${args[@]}" > "$tmp" 2>/dev/null
+  while read -r res item rest; do
+    [ -n "$res" ] || continue
+    [ "$item" = wsl ] || item="wsl-$item"
+    [ "$res" = FAIL ] && res=WARN   # these rows are WARN-level here: setup.sh is what refuses a /mnt home
+    row "$res" "$item" "$rest"
+  done < "$tmp"
+  rm -f "$tmp"
+}
+row_workstation() {
+  row_postgres
+  row_tool claude; row_tool agy
+  row_links; row_cron; row_tokens; row_politics; row_gitattributes
+  [ -x "$ANALYSTS" ] && row SKIP analysts-mcp "hint: the Analysts MCP server loads when a Claude Code session starts; after updating Analysts restart the session (claude) to get the new tools"
+  row_wsl
+  return 0
 }
 
 op_check() {
@@ -242,6 +365,7 @@ op_check() {
     elif printf '%s\n' "$out" | grep -q 'no gate yet'; then row WARN gate "none recorded (needs your decision: registrar gate set --from FILE --reason TEXT, before any outcome)"
     else row PASS gate "$(printf '%s\n' "$out" | grep -o '^gate [0-9]*' | tail -n 1) recorded"; fi
   fi
+  if [ "$MODE" = workstation ]; then row_workstation; else row_postgres; fi
   row SKIP engine "trading engine frozen: not started by design"
   echo "result: $OPP PASS, $OPW WARN, $OPF FAIL, $OPS SKIP"
   [ "$OPF" -eq 0 ]
@@ -253,7 +377,7 @@ do_start() {
     waker)
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of waker)" || FAILED=1; return; fi
       if [ ! -x "$ANALYSTS" ]; then echo "waker: not installed ($ANALYSTS)"; return; fi
-      if waker_configured; then run "$ANALYSTS" --home "$FH/analysts" waker start || FAILED=1
+      if waker_configured; then run "$ANALYSTS" --home "$AN_HOME" waker start || FAILED=1
       else echo "waker: not started: not configured (needs a launcher and a rule from you: analysts waker status)"; fi ;;
     *)
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of "$s")" || FAILED=1
@@ -265,7 +389,7 @@ do_stop() {
   case "$s" in
     waker)
       if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of waker)" || FAILED=1; return; fi
-      [ -x "$ANALYSTS" ] && { run "$ANALYSTS" --home "$FH/analysts" waker stop || true; } ;;
+      [ -x "$ANALYSTS" ] && { run "$ANALYSTS" --home "$AN_HOME" waker stop || true; } ;;
     *)
       if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of "$s")" || FAILED=1
       else run "$TRADING" stop "$(trading_name "$s")" || FAILED=1; fi ;;

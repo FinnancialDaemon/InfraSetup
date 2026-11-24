@@ -20,7 +20,7 @@ real run is the test. `docs/linux_smoke.md` is the list of commands that close t
 | helper scripts the units call (root-owned) | `/usr/local/lib/findaemon/` |
 | units | `/etc/systemd/system/findaemon-{eventhub,datafeeder,newsfeeder,waker}.service`, `findaemon.target`, `findaemon-backup.{service,timer}`, optional `findaemon-scan.*`, `findaemon-tokencheck.*` |
 | off-box command (if set) | `/etc/findaemon/offbox.cmd` (root:findaemon, 640) |
-| PostgreSQL 16 (PGDG), TimescaleDB, one least-privilege role per feeder, four for the Registrar | roles `datafeeder`, `newsfeeder`, `registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`; databases `datafeeder`, `newsfeeder`, `registrar` plus a `_test` sibling of each |
+| PostgreSQL 16 (PGDG), TimescaleDB, one least-privilege role per feeder, five for the Registrar | roles `datafeeder`, `newsfeeder`, `registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`, `registrar_release`; databases `datafeeder`, `newsfeeder`, `registrar` plus a `_test` sibling of each |
 
 Ports (all loopback): NewsFeeder 8701, DataFeeder 8703, EventHub 8704, PostgreSQL 5432.
 Registrar: no port and no unit (a cron-driven CLI, PostgreSQL only; section 13). agentic_trading is installed by the profile but has no unit and the
@@ -62,7 +62,7 @@ the list you already read, but the role passwords still need a terminal):
 5. **Roles**: each project's `scripts/create_pg_role.sql`, run by the PostgreSQL superuser through `sudo -u postgres psql`: LOGIN only, no CREATEDB/CREATEROLE,
    CONNECT+CREATE on its own database; `with_timescaledb=1` for DataFeeder; then the same script for `<db>_test`. psql asks for the password (hidden); the installer asks once
    more to write the DSN files (it verifies the password by connecting). Files: `<home>/secrets/pg.dsn` and `pg-test.dsn`, mode 600, never printed, never overwritten.
-   The Registrar's script makes **four** roles (`registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`) and asks four passwords; the files are `registrar/secrets/db.env` and `test.env` (section 13).
+   The Registrar's script makes **five** roles (`registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`, `registrar_release`) and asks five passwords; the files are `registrar/secrets/db.env` (four DSNs), `release.env` (`REGISTRAR_RELEASE_DSN` alone, never in `db.env`) and `test.env` (five test DSNs) (section 13). An install made before the fifth role is completed on a re-run: only the release password is asked.
 6. **Projects**: each `install.sh` (feeders with `--with-postgres --with-tests`), then each `setup.sh` **as the service account**. Nothing is enabled: providers,
    sources and symbols stay empty until you add them. To choose NewsFeeder sources at install time from its shipped list, set `NF_PICK` (`LIST:SECONDS`, for example `sec_press,fed_monetary:900`) and optionally `NF_ALLOW_SRC=1` before running `setup.sh`; the choice and the interval are yours.
 7. **Tokens** (section 5), **OpenCode config** if asked (section 9), **units** (section 6), **verify** (section 8).
@@ -166,7 +166,7 @@ of DataFeeder and NewsFeeder against `<db>_test`** (and the Registrar's, below) 
 `<home>/secrets/pg-test.dsn` and handed over through the environment (`DATAFEEDER_TEST_PG_DSN` / `NEWSFEEDER_TEST_PG_DSN`). It prints pass/fail/skip counts, says when the Timescale tests were skipped
 (extension missing in the test database), scrubs any `postgresql://` string from pytest's output, and exits non-zero on any failure. This is the "run the Postgres tests on the Linux server" item.
 
-The Registrar has no service or health endpoint, so verify checks: `REGISTRAR_DSN` connects, `registrar doctor` has no FAIL (warnings are listed), and the Registrar's pytest suite passes on `registrar_test`, with the four `REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR}_DSN` read from `registrar/secrets/test.env` and exported through `pgrun.py --export-all` (refused unless every database name ends in `_test`; the production DSNs are not in that environment). `--skip registrar` skips it.
+The Registrar has no service or health endpoint, so verify checks: `REGISTRAR_DSN` connects, `registrar doctor` has no FAIL (warnings are listed), and the Registrar's pytest suite passes on `registrar_test`, with the five `REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR,RELEASE}_DSN` read from `registrar/secrets/test.env` and exported through `pgrun.py --export-all` (refused unless every database name ends in `_test`; the production DSNs are not in that environment). `--skip registrar` skips it.
 
 ## 9. OpenCode (no Claude Code on the server)
 
@@ -231,14 +231,14 @@ sudo systemctl restart findaemon-<project>             # or findaemon.target
 | the waker does nothing | normal until limits, a rule and a launcher are set: `analysts waker status`; `analysts waker audit` |
 | waker/MCP/sink stopped after weeks | an expired token: `tokens list`; rotate (section 5); install the token-check timer |
 | `verify` reports the Timescale tests skipped | the extension is not in `<db>_test`: re-run the roles step (`with_timescaledb`), `shared_preload_libraries` and a PostgreSQL restart |
-| role password forgotten | remove `<home>/secrets/pg.dsn`, re-run `setup.sh`: it asks psql for a new one (Registrar: remove `registrar/secrets/db.env` and `test.env`; the four roles get new passwords) |
+| role password forgotten | remove `<home>/secrets/pg.dsn`, re-run `setup.sh`: it asks psql for a new one (Registrar: remove `registrar/secrets/db.env`, `release.env` and `test.env`; the five roles get new passwords) |
 | backup failed | `journalctl -u findaemon-backup`; a `.partial` folder is kept for inspection; nothing was deleted |
 | `setup.sh` stops at `--yes does not approve` | read the list, then `--approve-sudo` or run without `--yes` |
 
 ## 13. Registrar (PostgreSQL only, no daemon)
 
 `setup.sh` (profile server or `--postgres existing|install`) clones the Registrar, builds `.venv` (`pip install -e .[test]`, dependencies pinned in its `pyproject.toml`), runs its `scripts/create_pg_role.sql` as the PostgreSQL superuser
-(four roles, four hidden password prompts, then the same for `registrar_test`), writes `registrar/secrets/db.env` and `test.env` (mode 600, never printed, never overwritten), runs `registrar migrate` as `registrar_owner`, then `registrar doctor`,
+(five roles, five hidden password prompts, then the same for `registrar_test`), writes `registrar/secrets/db.env`, `release.env` and `test.env` (mode 600, never printed, never overwritten), runs `registrar migrate` as `registrar_owner`, then `registrar doctor`,
 and creates the DataFeeder token `registrar`. **No systemd unit, no `bin/findaemon start`, nothing scheduled and nothing enabled.** `bin/findaemon status` shows the doctor's verdict.
 
 Its jobs are CLI commands. Which to schedule and when is your decision; the examples below are documentation only (not installed by anything, times are placeholders). The jobs need the token path and the home in their environment:
@@ -275,3 +275,8 @@ Predictor runs (`predictor replay|walkforward|report`) take your own configurati
 ## 14. Real run, instances, history and the operational check
 
 See the README section "Real run". Server specifics: the units run the programs' own `default` instance, so setup passes no `--instance` there; the history, ticker-group, Registrar-seed and first-run steps run as the service account (`sudo -u findaemon`), `--registrar-home` is not accepted, and the final `bin/findaemon --mode server --instance default check` runs when `--start` or the profile started the units (it reads through `sudo -n -u findaemon`; without passwordless sudo the Registrar rows say "could not run"). `collect backfill` needs the single writer lock: on the server the daemon is not running during setup (systemd starts it afterwards); to backfill later stop the unit first (`sudo systemctl stop findaemon-datafeeder`, then `datafeeder --home ... collect backfill ...`, then start it).
+
+## PostgreSQL on demand (2026-11-24 change)
+
+The server profile no longer runs `systemctl enable postgresql`: it restarts PostgreSQL to apply its settings and the roles, then (only when this run installed PostgreSQL; an installation that was already there keeps its boot behaviour, and the installer says so) **disables** it at boot, so after a reboot the units that need it (`After=postgresql.service`) fail until you run `bin/findaemon pg start` (sudo, printed first).
+For a server that must come back by itself pass `--postgres-boot` (the old behaviour: `systemctl enable postgresql`). See README, *PostgreSQL on demand*. Not yet run on a real Ubuntu server.

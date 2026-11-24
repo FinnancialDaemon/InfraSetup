@@ -120,12 +120,12 @@ check "dry run with --register-mcp shows the mcp token step and the flag, runs n
   '[ $rc -eq 0 ] && grep -q "tokens create mcp --scopes read --file $EHH/secrets/mcp.token" "$T/out" && grep -q -- "--register-mcp-run" "$T/out" && [ ! -s "$LOG" ]'
 
 # 3e. Analysts, the fifth project: tokens made at the owning services' CLIs with the least scopes
-ANH="$T/home/.findaemon/analysts"; FDH="$T/home/.findaemon"
+ANH="$T/home/.analysts"; FDH="$T/home/.findaemon"
 run --yes --skip trading; rc=$?
 check "Analysts is cloned and installed, then set up with its own home (non-interactive)" \
   '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $ANH$" "$LOG"'
 check "Analysts set up AFTER EventHub and the feeders (its tokens need their services)" \
-  '[ "$(grep -n "^setup.sh .*/analysts$" "$LOG" | cut -d: -f1)" -gt "$(grep -n "^setup.sh .*/eventhub\( \|$\)" "$LOG" | cut -d: -f1)" ]'
+  '[ "$(grep -n "^setup.sh .*/\.analysts$" "$LOG" | cut -d: -f1)" -gt "$(grep -n "^setup.sh .*/eventhub\( \|$\)" "$LOG" | cut -d: -f1)" ]'
 check "Analysts read tokens come from the feeders' own CLIs, with each service's default read scope (NewsFeeder's is read:untrusted, the only one its routes accept), under the names the Analysts docs use" \
   'grep -q "^datafeeder --home $FDH/datafeeder tokens create analysts --file $ANH/secrets/datafeeder.token$" "$LOG" && grep -q "^newsfeeder --home $FDH/newsfeeder tokens create analysts --file $ANH/secrets/newsfeeder.token$" "$LOG"'
 check "EventHub: a READ-ONLY token for the MCP tools and a separate read,ack token for the waker (agents never hold ack)" \
@@ -142,7 +142,7 @@ check "an existing waker.token is kept, the others still made" '[ $rc -eq 0 ] &&
 run --yes --dry-run --skip trading; rc=$?
 check "dry run shows the Analysts steps and runs nothing" '[ $rc -eq 0 ] && grep -q "Analysts" "$T/out" && grep -q "tokens create waker --scopes read,ack" "$T/out" && [ ! -s "$LOG" ]'
 run --yes --register-mcp --skip trading; rc=$?
-check "register-mcp: Analysts gets --register-mcp-run on the non-server path" 'grep "^setup.sh .*/analysts " "$LOG" | grep -q -- "--register-mcp-run"'
+check "register-mcp: Analysts gets --register-mcp-run on the non-server path" 'grep "^setup.sh .*/\.analysts " "$LOG" | grep -q -- "--register-mcp-run"'
 
 # 4. PostgreSQL on an existing server
 INFRA_PG_PASSWORD='p@ss:w/rd#1' run --yes --postgres existing --pg-host db.example --pg-port 5433 --pg-user fin --timescaledb --skip trading; rc=$?
@@ -186,9 +186,9 @@ check "example sources without the allow flag allow no host" '! grep "^setup.sh 
 run --yes --contact me@example.com; rc=$?
 check "no NF_PICK: no source flag at all (nothing is chosen for you)" '! grep "^setup.sh" "$LOG" | grep -q -- "--enable-sources\|--enable-source "'
 
-# 8. Registrar, the sixth project: PostgreSQL only; four roles by its DBA script with hidden password prompts; db.env (four DSNs, mode 600);
+# 8. Registrar, the sixth project: PostgreSQL only; five roles by its DBA script with hidden password prompts; db.env (four DSNs), release.env (one), test.env (five), mode 600;
 #    migrate as owner, then doctor; a DataFeeder token made by DataFeeder's own CLI; no daemon
-RGH="$T/home/.findaemon/registrar"
+RGH="$T/home/.registrar"
 INFRA_PG_PASSWORD='p@ss:w/rd#1' run --yes --dry-run --postgres existing --pg-host db.example --pg-user fin --pg-db-registrar regdb --pg-admin-user dba --skip trading; rc=$?
 check "dry run with PostgreSQL shows every Registrar step and runs nothing" \
   '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && [ ! -e "$T/home/FinnancialDaemon" ] && grep -q "^== Registrar" "$T/out" && grep -q "git clone .*Registrar" "$T/out" && grep -q -- "-m venv .*Registrar/.venv" "$T/out" && grep -q "pip install --quiet -e .*Registrar" "$T/out" && grep -q "psql .* -U dba .*-v dbname=regdb -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "psql .*-v dbname=regdb_test -f " "$T/out" && grep -q "registrar migrate" "$T/out" && grep -q "registrar doctor" "$T/out" && grep -q "tokens create registrar --file $RGH/secrets/datafeeder.token" "$T/out"'
@@ -199,8 +199,8 @@ check "dry run: the plan names the database and says no daemon, and no password 
 INFRA_PG_PASSWORD=x run --yes --dry-run --postgres existing --pg-host db.example --pg-user fin --skip registrar --skip trading; rc=$?
 check "--skip registrar: no Registrar step in the plan" '[ $rc -eq 0 ] && ! grep -q "git clone .*Registrar" "$T/out" && grep -q "Registrar *skipped" "$T/out"'
 INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --skip trading; rc=$?
-check "a real --yes run cannot type the four passwords: the Registrar is skipped with that reason, the rest runs" \
-  '[ $rc -eq 0 ] && grep -q "Registrar *skipped: its four roles ask for passwords" "$T/out" && ! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ]'
+check "a real --yes run cannot type the five passwords: the Registrar is skipped with that reason, the rest runs" \
+  '[ $rc -eq 0 ] && grep -q "Registrar *skipped: its five roles ask for passwords" "$T/out" && ! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ]'
 INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --pg-admin-user 'x;y' --dry-run; rc=$?
 check "an unsafe --pg-admin-user is refused" '[ $rc -ne 0 ] && grep -q "lowercase letters" "$T/out"'
 INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --pg-db-registrar 'a;b' --dry-run; rc=$?
@@ -208,7 +208,7 @@ check "an unsafe --pg-db-registrar is refused" '[ $rc -ne 0 ] && grep -q "lowerc
 run --yes --skip bogus; rc=$?
 check "--skip lists registrar among the valid parts" '[ $rc -ne 0 ] && grep -q "registrar" "$T/out"'
 
-# a real run through the wizard path (stdin answers): a stub psql stands in for the server; four hidden passwords come from stdin
+# a real run through the wizard path (stdin answers): a stub psql stands in for the server; five hidden passwords come from stdin
 mkdir -p "$T/stubs"
 cat > "$T/stubs/psql" <<'E'
 #!/bin/sh
@@ -216,7 +216,7 @@ echo "psql $* [PGUSER=$PGUSER PGDATABASE=$PGDATABASE PGPASSWORD=${PGPASSWORD:+se
 exit 0
 E
 chmod +x "$T/stubs/psql"
-printf '\n\n\n\n\n\n\n\n\nn\ny\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\n' > "$T/answers2"
+printf '\n\n\n\n\n\n\n\n\nn\ny\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\nPW-rel-Zq5\n' > "$T/answers2"
 rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
 env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
@@ -226,14 +226,16 @@ check "Registrar: the stub venv is kept, editable install, DBA script run twice 
   'grep -q "^pip install --quiet -e $T/home/FinnancialDaemon/Registrar$" "$LOG" && [ "$(grep -c "^psql .*-d postgres .*create_pg_role.sql" "$LOG")" -eq 2 ] && grep -q "^psql .*-v dbname=registrar -v set_password=1 -f " "$LOG" && grep -q "^psql .*-v dbname=registrar_test -f " "$LOG" && ! grep "dbname=registrar_test" "$LOG" | grep -q set_password'
 check "Registrar: db.env holds the four DSN names, mode 600, database registrar, each role's own user" \
   '[ "$(stat -c %a "$RGH/secrets/db.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/db.env")" = 600 ] && grep -q "^REGISTRAR_OWNER_DSN=postgresql://registrar_owner:.*@localhost:5432/registrar$" "$RGH/secrets/db.env" && grep -q "^REGISTRAR_DSN=postgresql://registrar_app:" "$RGH/secrets/db.env" && grep -q "^REGISTRAR_RO_DSN=postgresql://registrar_ro:" "$RGH/secrets/db.env" && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://predictor_app:" "$RGH/secrets/db.env" && [ "$(wc -l < "$RGH/secrets/db.env" | tr -d " ")" -eq 4 ]'
-check "Registrar: test.env has REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR}_DSN on registrar_test, mode 600" \
-  '[ "$(stat -c %a "$RGH/secrets/test.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/test.env")" = 600 ] && for k in OWNER APP RO PREDICTOR; do grep -q "^REGISTRAR_TEST_${k}_DSN=postgresql://.*/registrar_test$" "$RGH/secrets/test.env" || exit 1; done'
+check "Registrar: test.env has REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR,RELEASE}_DSN on registrar_test, mode 600" \
+  '[ "$(stat -c %a "$RGH/secrets/test.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/test.env")" = 600 ] && for k in OWNER APP RO PREDICTOR RELEASE; do grep -q "^REGISTRAR_TEST_${k}_DSN=postgresql://.*/registrar_test$" "$RGH/secrets/test.env" || exit 1; done'
+check "Registrar: release.env holds REGISTRAR_RELEASE_DSN alone (registrar_release, its own password), mode 600; db.env has no release DSN" \
+  '[ "$(stat -c %a "$RGH/secrets/release.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/release.env")" = 600 ] && [ "$(wc -l < "$RGH/secrets/release.env" | tr -d " ")" -eq 1 ] && grep -q "^REGISTRAR_RELEASE_DSN=postgresql://registrar_release:PW-rel-Zq5@localhost:5432/registrar$" "$RGH/secrets/release.env" && ! grep -qi release "$RGH/secrets/db.env"'
 check "Registrar: each password is the one typed for that role" 'grep -q "registrar_owner:PW-owner-Zq1@" "$RGH/secrets/db.env" && grep -q "registrar_app:PW-app-Zq2@" "$RGH/secrets/db.env" && grep -q "registrar_ro:PW-ro-Zq3@" "$RGH/secrets/db.env" && grep -q "predictor_app:PW-pred-Zq4@" "$RGH/secrets/db.env"'
 check "Registrar: migrate then doctor run with REGISTRAR_HOME set, then DataFeeder's own CLI makes the token (default read scope); all after the roles" \
   'grep -q "^registrar migrate home=$RGH$" "$LOG" && grep -q "^registrar doctor home=$RGH$" "$LOG" && grep -q "^datafeeder --home $T/home/.findaemon/datafeeder --instance paper tokens create registrar --file $RGH/secrets/datafeeder.token$" "$LOG" && [ "$(grep -n "^psql .*create_pg_role" "$LOG" | tail -n1 | cut -d: -f1)" -lt "$(grep -n "^registrar migrate" "$LOG" | cut -d: -f1)" ] && [ "$(grep -n "^registrar doctor" "$LOG" | cut -d: -f1)" -lt "$(grep -n "tokens create registrar" "$LOG" | cut -d: -f1)" ]'
 check "Registrar: no start, no daemon, no MCP flag; the feeders keep their --start" '! grep "^registrar \|^pip " "$LOG" | grep -q -- "--start\|register-mcp\|waker" && grep -q "setup.sh .*datafeeder .*--start" "$LOG"'
 check "Registrar: no password, DSN or token value in the output or the log (the typed passwords reached only the mode-600 files)" \
-  '! grep -q "PW-owner\|PW-app\|PW-ro\|PW-pred\|Zq[1-4]\|p@ss\|w/rd" "$T/out" "$LOG" && ! grep -q "postgresql://" "$T/out" "$LOG"'
+  '! grep -q "PW-owner\|PW-app\|PW-ro\|PW-pred\|PW-rel\|Zq[1-5]\|p@ss\|w/rd" "$T/out" "$LOG" && ! grep -q "postgresql://" "$T/out" "$LOG"'
 check "Registrar: the psql stub got the password only through the environment (PGPASSWORD set, never in argv)" 'grep "^psql .*select 1" "$LOG" | grep -q "PGPASSWORD=set" && ! grep "^psql" "$LOG" | grep -q "Zq"'
 check "Registrar: the final summary names the token and db.env paths and says the Registrar reads that token path by default (no DATAFEEDER_TOKEN_FILE export), never a value" \
   'grep -q "$RGH/secrets/datafeeder.token" "$T/out" && grep -q "$RGH/secrets/db.env" "$T/out" && ! grep -q "DATAFEEDER_TOKEN_FILE" "$T/out" && grep -q "uses that path by default" "$T/out"'
@@ -242,8 +244,8 @@ check "Registrar: the final summary names the token and db.env paths and says th
 env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
   bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp --skip trading < <(printf '\n\n\n\n\n\n\n\n\nn\ny\n') > "$T/out" 2>&1; rc=$?
-check "re-run: an existing db.env is kept (no roles touched, no password asked), migrate still runs (idempotent)" \
-  '[ $rc -eq 0 ] && grep -q "db.env already exists (kept" "$T/out" && ! grep -q "^psql .*create_pg_role" "$LOG" && grep -q "^registrar migrate" "$LOG" && [ "$(wc -l < "$RGH/secrets/db.env" | tr -d " ")" -eq 4 ]'
+check "re-run: existing db.env and release.env are kept (no roles touched, no password asked), migrate still runs (idempotent)" \
+  '[ $rc -eq 0 ] && grep -q "db.env and release.env already exist (kept" "$T/out" && ! grep -q "^psql .*create_pg_role" "$LOG" && grep -q "^registrar migrate" "$LOG" && [ "$(wc -l < "$RGH/secrets/db.env" | tr -d " ")" -eq 4 ]'
 
 
 # 9. one instance for every feeder call; your tickers with ~9 years of history (cboe), the Registrar's EXAMPLE politics, the first run,
@@ -330,7 +332,7 @@ runpg() {  # runpg ARGS...  (RUNPG_KEEP=1 keeps the home; UP lists the ports the
   local starts='n\n'; case " $* " in *" --start "*|*" --operate "*) starts="" ;; esac   # the "start the daemons?" question is asked unless given
   PATH="$T/curlstub:$T/stubs:$ORIG_PATH" env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" UP="${UP:-}" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp "$@" < <(printf '\n\n\n\n\n\n\n\n\nn\n%by\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\n' "$starts") > "$T/out" 2>&1
+    bash "$SETUP" --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp "$@" < <(printf '\n\n\n\n\n\n\n\n\nn\n%by\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\nPW-rel-Zq5\n' "$starts") > "$T/out" 2>&1
 }
 CFG="$RGH/config"; rm -rf "${RG_STATE:?}"/*
 runpg --no-check --skip trading --feeder-instance paper --symbols aapl,msft; rc=$?

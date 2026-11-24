@@ -42,9 +42,9 @@ ls -l /srv/findaemon-backup/*/                    # folders drwx------, files -r
 sudo systemctl start findaemon-tokencheck && journalctl -u findaemon-tokencheck -n 5 --no-pager   # only if installed
 
 # 6b. Registrar (PostgreSQL only; no unit)
-sudo -u postgres psql -Atc "select rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls from pg_roles where rolname in ('registrar_owner','registrar_app','registrar_ro','predictor_app')"   # four rows, all f
+sudo -u postgres psql -Atc "select rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls from pg_roles where rolname in ('registrar_owner','registrar_app','registrar_ro','predictor_app','registrar_release')"   # five rows, all f
 sudo -u findaemon env REGISTRAR_HOME=/var/lib/findaemon/registrar /opt/findaemon/Registrar/.venv/bin/registrar doctor   # no FAIL
-sudo stat -c '%a %U %n' /var/lib/findaemon/registrar/secrets/*                                     # 600 findaemon for db.env, test.env, datafeeder.token
+sudo stat -c '%a %U %n' /var/lib/findaemon/registrar/secrets/*                                     # 600 findaemon for db.env, release.env, test.env, datafeeder.token
 sudo -u findaemon /opt/findaemon/Registrar/.venv/bin/pip list 2>/dev/null | grep -i psycopg          # psycopg 3.3.8 (pinned)
 ls /srv/findaemon-backup/$(ls /srv/findaemon-backup | tail -n1)/postgres/ | grep registrar.dump     # present, and first in the backup output
 bin/findaemon status registrar                                                                       # doctor ok (or WARN)

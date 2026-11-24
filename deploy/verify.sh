@@ -13,7 +13,7 @@
 #   dbname <db>_test) and handed to pytest through the environment (DATAFEEDER_TEST_PG_DSN / NEWSFEEDER_TEST_PG_DSN) by
 #   pgrun.py. Nothing prints a DSN or a password; pytest output is scrubbed of postgresql:// strings.
 #   The Registrar (PostgreSQL only, no daemon, so no service or health check): its role connects (REGISTRAR_DSN from
-#   <home>/registrar/secrets/db.env), `registrar doctor` has no FAIL, and its test suite runs on <db>_test with the four
+#   <home>/registrar/secrets/db.env), `registrar doctor` has no FAIL, and its test suite runs on <db>_test with the five
 #   REGISTRAR_TEST_*_DSN variables from <home>/registrar/secrets/test.env (every one must name a database ending in _test).
 # Exit 0 only when nothing failed. Bash 3.2 compatible.
 set -u

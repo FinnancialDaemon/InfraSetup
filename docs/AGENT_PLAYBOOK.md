@@ -91,7 +91,7 @@ sudo -u findaemon /opt/findaemon/Analysts/.venv/bin/python -c 'import mcp' && ec
 ```
 (a missing `mcp` extra means the project was installed with `--no-mcp`; the OpenCode config needs it for DataFeeder, NewsFeeder, EventHub and Analysts).
 
-The Registrar is PostgreSQL only and has no daemon: `sudo -u findaemon env REGISTRAR_HOME=/var/lib/findaemon/registrar /opt/findaemon/Registrar/.venv/bin/registrar doctor` must show no FAIL. It asks four role passwords (the person types them; you never see or store them). Do not schedule its jobs: cron/timer examples are in `docs/deploy_ubuntu.md` section 13 and the times are the person's decision.
+The Registrar is PostgreSQL only and has no daemon: `sudo -u findaemon env REGISTRAR_HOME=/var/lib/findaemon/registrar /opt/findaemon/Registrar/.venv/bin/registrar doctor` must show no FAIL. It asks five role passwords (the person types them; you never see or store them). Do not schedule its jobs: cron/timer examples are in `docs/deploy_ubuntu.md` section 13 and the times are the person's decision.
 
 **GATE 3, ask the person:** nothing new, unless the clone failed (credentials are theirs). Confirm they want `agentic_trading` here, and that `--skip` is not needed for any part.
 
@@ -111,7 +111,7 @@ Tokens (`df_...`, `nf_...`, `eh_...`) are created only by each service's own CLI
 | `analysts/secrets/waker.token` | the **waker only** (never in an OpenCode config, never in a skill or agent) | `read,ack` | `eventhub ... tokens create waker --scopes read,ack --file DATA/analysts/secrets/waker.token` |
 | a publish token for the smoke test | Stage 9, `manual` source | `publish` | `eventhub ... tokens create smoke --scopes publish --source manual --file DATA/eventhub/secrets/eventhub-manual.token` |
 
-`setup.sh` also makes `registrar/secrets/datafeeder.token` (`datafeeder tokens create registrar --file DATA/registrar/secrets/datafeeder.token`, default read scope) and writes `registrar/secrets/db.env`/`test.env` (four DSNs each; passwords typed by the person); never print them.
+`setup.sh` also makes `registrar/secrets/datafeeder.token` (`datafeeder tokens create registrar --file DATA/registrar/secrets/datafeeder.token`, default read scope) and writes `registrar/secrets/db.env` (four DSNs), `release.env` (one) and `test.env` (five); passwords typed by the person; never print them.
 
 Prefix each with `sudo -u findaemon -H /opt/findaemon/<Project>/.venv/bin/` and add `--instance` where the person uses one. The files must be the service user's, mode 600; the CLIs refuse to overwrite an existing file (remove it first, only with the person's yes, to renew).
 

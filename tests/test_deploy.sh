@@ -271,8 +271,39 @@ echo "# deploy/ubuntu.sh: rg_write_dsns asks each role once and writes db.env an
   pg_read_pw() { PG_PASS="pw-$1-Zq"; return 0; }
   mkdir -p "$T/rgsec"
   rg_write_dsns "$T/rgsec" regdb; rg_write_dsns "$T/rgsec" regdb ) > "$out" 2>&1 ; rc=$?
-check "rg_write_dsns: four variables in db.env, four in test.env, mode 600, each role's own password, none printed, a second call changes nothing" \
-  '[ $rc -eq 0 ] && [ "$(wc -l < "$T/rgsec/db.env" | tr -d " ")" -eq 4 ] && [ "$(wc -l < "$T/rgsec/test.env" | tr -d " ")" -eq 4 ] && [ "$(mode "$T/rgsec/db.env")" = 600 ] && [ "$(mode "$T/rgsec/test.env")" = 600 ] && grep -q "^REGISTRAR_OWNER_DSN=postgresql://registrar_owner:pw-registrar_owner-Zq@" "$T/rgsec/db.env" && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://predictor_app:pw-predictor_app-Zq@localhost:5432/regdb$" "$T/rgsec/db.env" && grep -q "^REGISTRAR_RO_DSN=.*registrar_ro:" "$T/rgsec/db.env" && grep -q "^REGISTRAR_TEST_PREDICTOR_DSN=.*/regdb_test$" "$T/rgsec/test.env" && ! grep -q "pw-" "$out" && ! grep -q "postgresql://" "$out"'
+check "rg_write_dsns: four variables in db.env, one in release.env (never in db.env), five in test.env, mode 600, each role's own password, none printed, a second call changes nothing" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$T/rgsec/db.env" | tr -d " ")" -eq 4 ] && [ "$(wc -l < "$T/rgsec/test.env" | tr -d " ")" -eq 5 ] && [ "$(wc -l < "$T/rgsec/release.env" | tr -d " ")" -eq 1 ] && [ "$(mode "$T/rgsec/release.env")" = 600 ] && grep -q "^REGISTRAR_RELEASE_DSN=postgresql://registrar_release:pw-registrar_release-Zq@localhost:5432/regdb$" "$T/rgsec/release.env" && ! grep -q RELEASE "$T/rgsec/db.env" && grep -q "^REGISTRAR_TEST_RELEASE_DSN=.*registrar_release:.*/regdb_test$" "$T/rgsec/test.env" && [ "$(mode "$T/rgsec/db.env")" = 600 ] && [ "$(mode "$T/rgsec/test.env")" = 600 ] && grep -q "^REGISTRAR_OWNER_DSN=postgresql://registrar_owner:pw-registrar_owner-Zq@" "$T/rgsec/db.env" && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://predictor_app:pw-predictor_app-Zq@localhost:5432/regdb$" "$T/rgsec/db.env" && grep -q "^REGISTRAR_RO_DSN=.*registrar_ro:" "$T/rgsec/db.env" && grep -q "^REGISTRAR_TEST_PREDICTOR_DSN=.*/regdb_test$" "$T/rgsec/test.env" && ! grep -q "pw-" "$out" && ! grep -q "postgresql://" "$out"'
+
+echo "# deploy/ubuntu.sh: an install from before the fifth role gets only registrar_release (non-server path, stubbed run and password prompt)"
+( DRY=0; SERVER=0; YES=0; PG_HOST=localhost; PG_PORT=5432; PY="$PY"; PG_DB_RG=regdb; PG_ADMIN=me; FEEDERS_DIR="$T/fd"
+  note() { echo "NOTE $*"; }; die() { echo "$*" >&2; exit 1; }; must_have() { :; }; run() { echo "+ $*"; }
+  . "$D/ubuntu.sh"
+  pg_read_pw() { PG_PASS="pw-$1-Zq"; return 0; }
+  mkdir -p "$T/old/secrets" "$T/fd/Registrar/scripts"; : > "$T/fd/Registrar/scripts/create_pg_role.sql"
+  ( umask 077; printf 'REGISTRAR_OWNER_DSN=x\nREGISTRAR_DSN=y\n' > "$T/old/secrets/db.env"; printf 'REGISTRAR_TEST_OWNER_DSN=x\n' > "$T/old/secrets/test.env" )
+  pg_registrar_local "$T/old/secrets" ) > "$out" 2>&1; rc=$?
+check "an old install (db.env, no release.env): the script re-runs WITHOUT set_password, psql asks the release password only, release.env and the test DSN are written (mode 600), db.env untouched, nothing printed" \
+  '[ $rc -eq 0 ] && ! grep -q "set_password" "$out" && grep -q "password registrar_release" "$out" && [ "$(mode "$T/old/secrets/release.env")" = 600 ] && grep -q "^REGISTRAR_RELEASE_DSN=.*registrar_release:pw-registrar_release-Zq@" "$T/old/secrets/release.env" && grep -q "^REGISTRAR_TEST_RELEASE_DSN=" "$T/old/secrets/test.env" && [ "$(wc -l < "$T/old/secrets/db.env" | tr -d " ")" -eq 2 ] && ! grep -q "pw-" "$out" && ! grep -q "postgresql://" "$out"'
+( DRY=1; SERVER=0; PG_HOST=localhost; PG_PORT=5432; PY="$PY"; PG_DB_RG=regdb; PG_ADMIN=me; FEEDERS_DIR="$T/fd"
+  note() { echo "NOTE $*"; }; die() { echo "$*" >&2; exit 1; }; must_have() { :; }; run() { echo "+ $*"; }
+  . "$D/ubuntu.sh"
+  mkdir -p "$T/old2/secrets"; : > "$T/old2/secrets/db.env"
+  pg_registrar_local "$T/old2/secrets" ) > "$out" 2>&1; rc=$?
+check "the same in a dry run: the steps are shown and nothing is written" '[ $rc -eq 0 ] && grep -q "password registrar_release" "$out" && [ ! -e "$T/old2/secrets/release.env" ]'
+( DRY=0; SERVER=0; PG_HOST=localhost; PG_PORT=5432; PY="$PY"; PG_DB_RG=regdb; PG_ADMIN=me; FEEDERS_DIR="$T/fd"
+  note() { echo "NOTE $*"; }; die() { echo "$*" >&2; exit 1; }; must_have() { :; }; run() { echo "+ $*"; }
+  . "$D/ubuntu.sh"
+  mkdir -p "$T/new/secrets"; : > "$T/new/secrets/db.env"; : > "$T/new/secrets/release.env"
+  pg_registrar_local "$T/new/secrets" ) > "$out" 2>&1; rc=$?
+check "db.env and release.env both present: nothing is touched, nothing asked" '[ $rc -eq 0 ] && grep -q "already exist" "$out" && ! grep -q "^+ psql" "$out"'
+( DRY=0; SERVER=0; PG_HOST=localhost; PG_PORT=5432; PY="$PY"; PG_DB_RG=regdb; PG_ADMIN=me; FEEDERS_DIR="$T/fd"
+  note() { echo "NOTE $*"; }; die() { echo "$*" >&2; exit 1; }; must_have() { :; }; run() { echo "+ $*"; }
+  . "$D/ubuntu.sh"
+  pg_read_pw() { PG_PASS="pw-$1-Zq"; return 0; }
+  mkdir -p "$T/fresh/secrets"
+  pg_registrar_local "$T/fresh/secrets" ) > "$out" 2>&1; rc=$?
+check "a fresh non-server install announces FIVE passwords, runs the script with set_password, writes db.env (4), release.env (1), test.env (5)" \
+  '[ $rc -eq 0 ] && grep -q "asks for FIVE passwords" "$out" && grep -q "set_password=1" "$out" && [ "$(wc -l < "$T/fresh/secrets/db.env" | tr -d " ")" -eq 4 ] && [ "$(wc -l < "$T/fresh/secrets/release.env" | tr -d " ")" -eq 1 ] && [ "$(wc -l < "$T/fresh/secrets/test.env" | tr -d " ")" -eq 5 ]'
 
 # ---------------------------------------------------------------------------------------------------------------
 echo "# tokencheck.sh"
@@ -442,6 +473,8 @@ check "dry run succeeds and executes NOTHING (no sudo/apt/systemctl call, no pro
 check "dry run shows every apt step" 'grep -q "sudo apt-get update" "$S/out" && grep -q "sudo apt-get install -y .*git" "$S/out" && grep -q "sudo apt-get install -y postgresql-16 postgresql-client-16" "$S/out" && grep -q "apt-get install -y timescaledb-2-postgresql-16" "$S/out"'
 check "dry run shows the PGDG and Timescale repositories with signed-by keys, and the localhost-only setting" \
   'grep -q "apt.postgresql.org.asc" "$S/out" && grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out" && grep -q "timescaledb.list" "$S/out" && grep -q "listen_addresses = .localhost." "$S/out" && grep -q "shared_preload_libraries" "$S/out"'
+check "server profile: PostgreSQL is ON DEMAND by default: restarted for the roles, then disabled at boot (no 'systemctl enable postgresql'), with the start-first note" \
+  'grep -q "systemctl restart postgresql" "$S/out" && grep -q "systemctl disable postgresql" "$S/out" && ! grep -q "systemctl enable postgresql" "$S/out" && grep -q "findaemon pg start" "$S/out"'
 check "dry run shows the roles via the DBA scripts (set_password, with_timescaledb on DataFeeder only) and the _test databases" \
   'grep -q "role=datafeeder -v dbname=datafeeder -v set_password=1 -v with_timescaledb=1 -f DataFeeder/scripts/create_pg_role.sql" "$S/out" && grep -q "role=newsfeeder -v dbname=newsfeeder -v set_password=1 -f NewsFeeder" "$S/out" && grep -q "datafeeder_test" "$S/out" && grep -q "newsfeeder_test" "$S/out"'
 check "dry run shows the service account, the folders with modes 700 for secrets, and the systemd steps" \
@@ -449,8 +482,8 @@ check "dry run shows the service account, the folders with modes 700 for secrets
 check "the profile starts the target (profile choice) and runs verify at the end" 'grep -q "sudo systemctl start findaemon.target" "$S/out" && grep -q "verify.sh --home" "$S/out"'
 check "the profile covers all six projects, Registrar included, and no Claude Code step appears" \
   'for p in DataFeeder NewsFeeder EventHub Analysts Registrar agentic_trading; do grep -q "git clone .*/$p" "$S/out" || exit 1; done; ! grep -q "claude mcp\|register-mcp-run" "$S/out" && grep -q "Claude Code: never used" "$S/out"'
-check "Registrar roles: its own DBA script with four hidden password prompts (no role/timescale flags), then the _test database; secrets dir mode 700" \
-  'grep -q "dbname=registrar -v set_password=1 -f Registrar/scripts/create_pg_role.sql" "$S/out" && grep -q "four roles registrar_owner, registrar_app, registrar_ro, predictor_app" "$S/out" && grep -q "registrar_test" "$S/out" && ! grep "Registrar/scripts" "$S/out" | grep -q "role=\|with_timescaledb" && grep -q "install -d -m 700 -o findaemon -g findaemon .*/registrar/secrets" "$S/out"'
+check "Registrar roles: its own DBA script with five hidden password prompts (no role/timescale flags), then the _test database; secrets dir mode 700" \
+  'grep -q "dbname=registrar -v set_password=1 -f Registrar/scripts/create_pg_role.sql" "$S/out" && grep -q "five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts" "$S/out" && grep -q "registrar_test" "$S/out" && ! grep "Registrar/scripts" "$S/out" | grep -q "role=\|with_timescaledb" && grep -q "install -d -m 700 -o findaemon -g findaemon .*/registrar/secrets" "$S/out"'
 check "Registrar install: venv, editable pip install WITH the test extra on the server, migrate and doctor as the service user, DataFeeder token by DataFeeder's CLI" \
   'grep -q -- "-m venv .*/Registrar/.venv" "$S/out" && grep -q "pip install --quiet -e .*/Registrar\[test\]" "$S/out" && grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar .*/Registrar/.venv/bin/registrar migrate" "$S/out" && grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar .*/Registrar/.venv/bin/registrar doctor" "$S/out" && grep -q "datafeeder --home .*/datafeeder tokens create registrar --file .*/registrar/secrets/datafeeder.token" "$S/out"'
 check "Registrar has no unit and nothing is scheduled: no registrar unit, timer or cron line in the plan, and the cron/timer pointer is printed" \
@@ -469,6 +502,12 @@ OSREL="$S/os-release-2204" PATH="/usr/bin:/bin" sr --profile server --yes --dry-
 OSREL="$S/os-release-2204" INFRA_NOPY=1 sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 mv "$S/bin/python3.12.off" "$S/bin/python3.12"
 check "(22.04 path) the dry run still works" '[ $rc -eq 0 ]'
+mkdir -p "$S/dp"; printf '#!/bin/sh\ncase "$1" in -l) echo "ii  postgresql-16 16.4 amd64 x" ;; esac\nexit 0\n' > "$S/dp/dpkg"; chmod +x "$S/dp/dpkg"
+PATH="$S/dp:$PATH" sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
+check "server path with PostgreSQL ALREADY installed: no 'systemctl disable postgresql' (boot behaviour untouched, said so), no apt install of it" \
+  '[ $rc -eq 0 ] && ! grep -q "systemctl disable postgresql" "$S/out" && ! grep -q "systemctl enable postgresql" "$S/out" && ! grep -q "apt-get install -y postgresql-16" "$S/out" && grep -q "already installed: whether it starts at boot is left untouched" "$S/out"'
+sr --profile server --yes --dry-run $SF --backup-dir /srv/b --postgres-boot; rc=$?
+check "--postgres-boot keeps the old behaviour on the server profile (systemctl enable postgresql shown, no disable)" '[ $rc -eq 0 ] && grep -q "systemctl enable postgresql" "$S/out" && ! grep -q "systemctl disable postgresql" "$S/out"'
 OSREL="$S/os-release-deb" sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 check "a non-Ubuntu system is refused with a clear message" '[ $rc -ne 0 ] && grep -q "supports Ubuntu" "$S/out"'
 sr --profile server --yes --dry-run $SF; rc=$?

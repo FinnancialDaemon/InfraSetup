@@ -19,7 +19,8 @@ p="${url#http://127.0.0.1:}"; p="${p%%/*}"
 case " $UP " in *" $p "*) echo '{"status": "ready"}' ;; *) exit 7 ;; esac
 EOS
 chmod +x "$T/stubs/curl"
-run() { PATH="$T/stubs:$PATH" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINDAEMON_HOME="$T/home" UP="${UP:-}" "$F" --mode workstation "$@"; }
+mkdir -p "$T/hm"
+run() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINDAEMON_HOME="$T/home" UP="${UP:-}" "$F" --mode workstation "$@"; }
 
 check "bash syntax" 'bash -n "$F"'
 out="$(run --dry-run start)"
@@ -166,6 +167,41 @@ UP="8701 8703 8704" run check > "$T/c14" 2>&1; rc=$?
 check "components that are not installed are SKIP, never FAIL" '[ $rc -eq 0 ] && grep -q "^SKIP  data-history" "$T/c14" && grep -q "^SKIP  news-crawl" "$T/c14" && grep -q "^SKIP  waker" "$T/c14"'
 out="$(REGISTRAR_HOME="$T/elsewhere" run --dry-run check 2>&1)"
 check "check also works under --dry-run (it only reads) and prints no secret" '! echo "$out" | grep -q "SECRETPW\|postgresql://"'
+
+echo "# pg after the global flags, symlinked install, postgres target, no leaked variable"
+mkdir -p "$T/pgs"
+printf '#!/bin/sh\necho "pgdemand $*"\n' > "$T/pgs/pgdemand.sh"; chmod +x "$T/pgs/pgdemand.sh"
+# a copy of the tool whose deploy/pgdemand.sh is a recorder, reached through a symlink chain (relative, then absolute)
+mkdir -p "$T/inst/bin" "$T/inst/deploy" "$T/links"
+cp "$F" "$T/inst/bin/findaemon"; cp "$T/pgs/pgdemand.sh" "$T/inst/deploy/pgdemand.sh"
+ln -s ../inst/bin/findaemon "$T/links/hop1"; ln -s "$T/links/hop1" "$T/links/hop2"
+out="$("$T/links/hop2" --dry-run pg start 2>&1)"
+check "--dry-run before pg reaches the pg branch and is passed on; INFRA_DIR is resolved through two symlinks" '[ "$out" = "pgdemand --dry-run start" ]'
+out="$("$T/links/hop2" --mode workstation --dry-run pg status 2>&1)"
+check "pg after --mode X --dry-run is found too" '[ "$out" = "pgdemand --dry-run status" ]'
+out="$("$T/links/hop1" pg --dry-run start 2>&1)"
+check "pg first, flag after (the old form) still works" '[ "$out" = "pgdemand --dry-run start" ]'
+out="$("$T/links/hop2" pg 2>&1)"
+check "pg alone reaches the helper" '[ "${out% }" = "pgdemand" ]'
+check "no global 'd' left by row_tokens (declared local)" 'sed -n "/^row_tokens()/,/^}/p" "$F" | grep -q "local .*\bd\b"'
+# postgres row: the target comes from PGHOST/PGPORT, else launchers.env, else localhost:5432
+mkdir -p "$T/pgh/.analysts/config" "$T/pgh/.registrar/secrets"; echo "REGISTRAR_DSN=x" > "$T/pgh/.registrar/secrets/db.env"; chmod 600 "$T/pgh/.registrar/secrets/db.env"
+mkdir -p "$T/pgh/FinnancialDaemon/Registrar/.venv/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/pgh/FinnancialDaemon/Registrar/.venv/bin/registrar"; chmod +x "$T/pgh/FinnancialDaemon/Registrar/.venv/bin/registrar"
+cat > "$T/stubs/pg_isready" <<'EOS'
+#!/bin/sh
+echo "pg_isready $*" >> "$PGCALLS"
+exit 1
+EOS
+chmod +x "$T/stubs/pg_isready"; export PGCALLS="$T/pgcalls"
+pgrun() { : > "$PGCALLS"; env -u PGHOST -u PGPORT PATH="$T/stubs:$PATH" HOME="$T/pgh" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/pgh/FinnancialDaemon" FINDAEMON_HOME="$T/pgh/fh" ANALYSTS_HOME="$T/pgh/.analysts" REGISTRAR_HOME="$T/pgh/.registrar" UP="" "$@" "$F" --mode workstation check > "$T/pgout" 2>&1; }
+pgrun env
+check "no PGHOST/PGPORT anywhere: pg_isready -h localhost -p 5432" 'grep -q "^pg_isready -q -h localhost -p 5432" "$PGCALLS"'
+printf 'PGHOST=/tmp/pg-me\nPGPORT=5433\n' > "$T/pgh/.analysts/config/launchers.env"
+pgrun env
+check "PGHOST/PGPORT of launchers.env (a user cluster) are the target" 'grep -q "^pg_isready -q -h /tmp/pg-me -p 5433" "$PGCALLS"'
+pgrun env PGHOST=/run/x PGPORT=5440
+check "the environment wins over launchers.env" 'grep -q "^pg_isready -q -h /run/x -p 5440" "$PGCALLS"'
+rm -f "$T/pgh/.analysts/config/launchers.env"
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

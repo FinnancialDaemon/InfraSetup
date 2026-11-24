@@ -46,7 +46,7 @@ detect_ubuntu() {
     UB_ID="$(. "$rel" 2>/dev/null; echo "${ID:-}")"; UB_VERSION="$(. "$rel" 2>/dev/null; echo "${VERSION_ID:-}")"
     UB_CODENAME="$(. "$rel" 2>/dev/null; echo "${VERSION_CODENAME:-}")"
   fi
-  [ "$UB_ID" = ubuntu ] || die "the server path supports Ubuntu 22.04 or 24.04 (this is '${UB_ID:-unknown}'); use --postgres existing and your own service setup"
+  [ "$UB_ID" = ubuntu ] || die "the server path (and the wsl profile) supports Ubuntu 22.04 or 24.04 (this is '${UB_ID:-unknown}'); use --postgres existing and your own service setup"
   case "$UB_VERSION" in 22.04|24.04) ;; *) die "Ubuntu $UB_VERSION is not supported; use an LTS: 22.04 or 24.04" ;; esac
   note "Ubuntu $UB_VERSION ($UB_CODENAME)"
   if [ "$UB_VERSION" = 22.04 ]; then
@@ -54,20 +54,22 @@ detect_ubuntu() {
   else
     note "24.04 ships Python 3.12 in its own archive"
   fi
-  if [ -d /run/systemd/system ] || [ "${INFRA_FORCE_SYSTEMD:-}" = 1 ]; then HAVE_SYSTEMD=1; else HAVE_SYSTEMD=0; fi   # INFRA_FORCE_SYSTEMD: tests only
-  [ "$OS" = wsl2 ] && HAVE_SYSTEMD=0
+  # systemd is probed, not assumed absent on WSL: WSL with systemd=true in /etc/wsl.conf has the runtime folder like any systemd machine
+  if [ -d "${INFRA_SYSTEMD_RUNTIME:-/run/systemd/system}" ] || [ "${INFRA_FORCE_SYSTEMD:-}" = 1 ]; then HAVE_SYSTEMD=1; else HAVE_SYSTEMD=0; fi   # INFRA_*: tests only
   note "systemd: $([ "$HAVE_SYSTEMD" = 1 ] && echo running || echo 'not running (fine for --dry-run; --systemd needs it)')"
-  PGV="${INFRA_PG_VERSION:-16}"
+  case "$UB_VERSION" in 22.04) PG_ARCHIVE_V=14 ;; *) PG_ARCHIVE_V=16 ;; esac   # what the Ubuntu archive itself ships
+  PGV="${PG_VERSION_OPT:-${INFRA_PG_VERSION:-$PG_ARCHIVE_V}}"
   local d; d="$(dpkg -l 2>/dev/null | awk '/^ii +postgresql-[0-9]+ /{print $2}' | sed 's/postgresql-//' | sort -n | tail -n 1)" || true
-  if [ -n "$d" ]; then PGV="$d"; note "PostgreSQL $PGV is already installed: its version is used for the TimescaleDB package"; fi
+  if [ -n "$d" ] && [ -z "$PG_VERSION_OPT" ]; then PGV="$d"; note "PostgreSQL $PGV is already installed: its version is used for the TimescaleDB package"; fi
 }
 
 # step A: apt prerequisites (+ the deadsnakes PPA on 22.04, only if you agree)
 server_prereqs() {
-  step "A. Server prerequisites (apt)"
+  step "A. Prerequisites (apt)"
   plan_reset
   local pkgs="" p
-  for p in ca-certificates curl gnupg git python3 python3.12 python3.12-venv; do
+  # PREREQ_EXTRA: the wsl profile adds cron and, when it installs PostgreSQL, the postgresql packages (nothing extra on the server path)
+  for p in ca-certificates curl gnupg git python3 python3.12 python3.12-venv ${PREREQ_EXTRA:-}; do
     if [ "$p" = python3.12 ] || [ "$p" = python3.12-venv ]; then
       [ "$PY_FOUND" = 1 ] && continue
     fi
@@ -84,6 +86,11 @@ server_prereqs() {
     [ "$ok" -eq 1 ] || die "Python 3.12 is required. Install it yourself, then run this again."
     have_pkg software-properties-common || plan_add apt-get install -y software-properties-common
     plan_add add-apt-repository -y ppa:deadsnakes/ppa
+  fi
+  # the wsl profile installing PostgreSQL: a version other than the archive's comes from PGDG (shown and approved like every sudo step)
+  if [ "$PROFILE" = wsl ] && [ "$PG_MODE" = install ]; then
+    have_pkg "postgresql-$PGV" || PG_FRESH=1
+    [ "$PGV" = "$PG_ARCHIVE_V" ] || { say "   PostgreSQL $PGV is not in the Ubuntu $UB_VERSION archive (it ships $PG_ARCHIVE_V): it comes from apt.postgresql.org (PGDG), key pinned with signed-by."; have_pkg "postgresql-$PGV" || plan_pgdg_repo; }
   fi
   if [ -n "$pkgs" ] || [ "${#PLAN_DESC[@]}" -gt 0 ]; then
     # sudo is prepended below
@@ -114,22 +121,26 @@ pg_set_preload() {
 }
 pg_wait() { local i=0; while [ $i -lt 30 ]; do pg_isready -q -h localhost -p 5432 2>/dev/null && return 0; sleep 1; i=$((i + 1)); done; die "PostgreSQL did not answer on localhost:5432 within 30 s (journalctl -u postgresql)"; }
 
+plan_pgdg_repo() {   # queue the PGDG apt repository (key pinned with signed-by) unless it is configured already
+  if [ ! -f /etc/apt/sources.list.d/pgdg.list ]; then
+    printf 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "$UB_CODENAME" > "$WORK/pgdg.list"
+    plan_add curl -fsSL -o "$WORK/pgdg.asc" https://www.postgresql.org/media/keys/ACCC4CF8.asc
+    plan_add install -d -m 755 /usr/share/postgresql-common/pgdg
+    plan_add install -m 644 "$WORK/pgdg.asc" /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+    plan_add install -m 644 "$WORK/pgdg.list" /etc/apt/sources.list.d/pgdg.list
+  fi
+}
+
 server_postgres() {
   step "B. PostgreSQL $PGV$([ "$TSDB" = 1 ] && echo ' + TimescaleDB') (PGDG apt repository)"
   plan_reset
   say "   Sources: apt.postgresql.org (PostgreSQL Global Development Group)$([ "$TSDB" = 1 ] && echo ' and packagecloud.io/timescale (Timescale, Inc.)'). Keys are pinned per repository with signed-by."
-  local fresh=0
+  local fresh=0 pgfresh=0
   if ! have_pkg "postgresql-$PGV"; then
-    if [ ! -f /etc/apt/sources.list.d/pgdg.list ]; then
-      printf 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "$UB_CODENAME" > "$WORK/pgdg.list"
-      plan_add curl -fsSL -o "$WORK/pgdg.asc" https://www.postgresql.org/media/keys/ACCC4CF8.asc
-      plan_add install -d -m 755 /usr/share/postgresql-common/pgdg
-      plan_add install -m 644 "$WORK/pgdg.asc" /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
-      plan_add install -m 644 "$WORK/pgdg.list" /etc/apt/sources.list.d/pgdg.list
-    fi
+    plan_pgdg_repo
     plan_add apt-get update
     plan_add apt-get install -y "postgresql-$PGV" "postgresql-client-$PGV"
-    fresh=1
+    fresh=1; pgfresh=1
   fi
   if [ "$TSDB" = 1 ] && ! have_pkg "timescaledb-2-postgresql-$PGV"; then
     if [ ! -f /etc/apt/sources.list.d/timescaledb.list ]; then
@@ -144,8 +155,19 @@ server_postgres() {
   fi
   plan_fn "sudo -u postgres psql -c \"ALTER SYSTEM SET listen_addresses = 'localhost'\"   (the database listens on this machine only)" pg_set_listen
   [ "$TSDB" = 1 ] && plan_fn "sudo -u postgres psql -c \"ALTER SYSTEM SET shared_preload_libraries = 'timescaledb'\"   (appended to any value already there)" pg_set_preload
-  if [ "$OS" = wsl2 ]; then plan_add service postgresql restart; else plan_add systemctl enable postgresql; plan_add systemctl restart postgresql; fi
+  # ON DEMAND is the default: PostgreSQL is started now (the roles need it) but not enabled at boot; --postgres-boot keeps the old behaviour.
+  # Without systemd (WSL) `service` is used. Start it later with: bin/findaemon pg start
+  if [ "$HAVE_SYSTEMD" = 0 ]; then plan_add service postgresql restart
+  elif [ "$PG_BOOT" = 1 ]; then plan_add systemctl enable postgresql; plan_add systemctl restart postgresql
+  else
+    plan_add systemctl restart postgresql
+    [ "$pgfresh" = 1 ] && plan_add systemctl disable postgresql   # only the installation this run made: an existing one keeps its boot behaviour
+  fi
   plan_fn "wait until pg_isready answers on localhost:5432" pg_wait
+  if [ "$PG_BOOT" = 0 ] && [ "$HAVE_SYSTEMD" = 1 ]; then
+    if [ "$pgfresh" = 1 ]; then note "PostgreSQL stays on demand: it is NOT enabled at boot, so after a reboot start it first (bin/findaemon pg start) or the findaemon units that need it fail; --postgres-boot changes that"
+    else note "PostgreSQL $PGV was already installed: whether it starts at boot is left untouched (not disabled here). If it does not start at boot, the findaemon units that need it fail after a reboot until you start it (bin/findaemon pg start)"; fi
+  fi
   [ "$fresh" = 0 ] && note "PostgreSQL $PGV$([ "$TSDB" = 1 ] && echo ' and TimescaleDB') packages are already installed; only the settings below are (re)asserted"
   sudoize_plan
   plan_run "PostgreSQL"
@@ -210,23 +232,33 @@ pg_make_role() {   # pg_make_role PROJECT(DataFeeder|NewsFeeder) DBNAME LOWER
     if ! svc_test -f "$dsnt"; then note "WARNING: $dsnt is missing; verify cannot run the test suite until it exists (remove $dsn to be asked for the password again)"; fi
   fi
 }
-# The Registrar has FOUR roles in one database (owner, app, ro, predictor), made by its own scripts/create_pg_role.sql.
-# After the script, each role's password is asked once more (hidden), verified by connecting, and written to two mode-600
-# KEY=VALUE files by deploy/mkdsn.py: secrets/db.env (REGISTRAR_OWNER_DSN, REGISTRAR_DSN, REGISTRAR_RO_DSN, REGISTRAR_PREDICTOR_DSN)
-# and secrets/test.env (REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR}_DSN, database <db>_test). No password is in an argument list or a file but those.
-rg_write_dsns() {   # rg_write_dsns SECRETS_DIR DBNAME
-  local sec="$1" db="$2" r role var tvar mk
+# The Registrar has FIVE roles in one database (owner, app, ro, predictor, release), made by its own scripts/create_pg_role.sql.
+# After the script, each role's password is asked once more (hidden), verified by connecting, and written to mode-600 KEY=VALUE files by
+# deploy/mkdsn.py: secrets/db.env (REGISTRAR_OWNER_DSN, REGISTRAR_DSN, REGISTRAR_RO_DSN, REGISTRAR_PREDICTOR_DSN), secrets/release.env (ONLY
+# REGISTRAR_RELEASE_DSN: the release role is never in db.env, see the Registrar's docs/usage.md 4a) and secrets/test.env
+# (REGISTRAR_TEST_{OWNER,APP,RO,PREDICTOR,RELEASE}_DSN, database <db>_test). No password is in an argument list or a file but those.
+rg_write_one() {   # rg_write_one SECRETS_DIR DBNAME ROLE VAR FILE TESTVAR : ask one role's password, check it, write its DSN to FILE and the test DSN to test.env
+  local sec="$1" db="$2" role="$3" var="$4" file="$5" tvar="$6" mk
   if [ "$SERVER" = 1 ]; then mk=(sudo -u "$SVC_USER" "$LIBDIR/mkdsn.py"); else mk=("$PY" "$DEPLOY_DIR/mkdsn.py"); fi
-  for r in registrar_owner:REGISTRAR_OWNER_DSN:REGISTRAR_TEST_OWNER_DSN registrar_app:REGISTRAR_DSN:REGISTRAR_TEST_APP_DSN \
-           registrar_ro:REGISTRAR_RO_DSN:REGISTRAR_TEST_RO_DSN predictor_app:REGISTRAR_PREDICTOR_DSN:REGISTRAR_TEST_PREDICTOR_DSN; do
-    role="${r%%:*}"; var="${r#*:}"; tvar="${var#*:}"; var="${var%%:*}"
-    note "Registrar: now the password of role '$role' again"
-    pg_read_pw "$role" "$db" || die "could not confirm the password for $role; re-run: it will ask again"
-    printf '%s' "$PG_PASS" | "${mk[@]}" --role "$role" --host "${PG_HOST:-localhost}" --port "${PG_PORT:-5432}" \
-      --env-out "$sec/db.env:$var:$db" --env-out "$sec/test.env:$tvar:${db}_test" >/dev/null || die "could not write the DSN files"
-    PG_PASS=""
+  note "Registrar: now the password of role '$role' again"
+  pg_read_pw "$role" "$db" || die "could not confirm the password for $role; re-run: it will ask again"
+  printf '%s' "$PG_PASS" | "${mk[@]}" --role "$role" --host "${PG_HOST:-localhost}" --port "${PG_PORT:-5432}" \
+    --env-out "$sec/$file:$var:$db" --env-out "$sec/test.env:$tvar:${db}_test" >/dev/null || die "could not write the DSN files"
+  PG_PASS=""
+}
+rg_write_dsns() {   # rg_write_dsns SECRETS_DIR DBNAME
+  local sec="$1" db="$2" r role var tvar file
+  for r in registrar_owner:REGISTRAR_OWNER_DSN:REGISTRAR_TEST_OWNER_DSN:db.env registrar_app:REGISTRAR_DSN:REGISTRAR_TEST_APP_DSN:db.env \
+           registrar_ro:REGISTRAR_RO_DSN:REGISTRAR_TEST_RO_DSN:db.env predictor_app:REGISTRAR_PREDICTOR_DSN:REGISTRAR_TEST_PREDICTOR_DSN:db.env \
+           registrar_release:REGISTRAR_RELEASE_DSN:REGISTRAR_TEST_RELEASE_DSN:release.env; do
+    role="${r%%:*}"; r="${r#*:}"; var="${r%%:*}"; r="${r#*:}"; tvar="${r%%:*}"; file="${r#*:}"
+    rg_write_one "$sec" "$db" "$role" "$var" "$file" "$tvar"
   done
-  note "Registrar: db.env and test.env written (mode 600, not shown) in $sec"
+  note "Registrar: db.env, release.env and test.env written (mode 600, not shown) in $sec"
+}
+rg_write_release() {   # an install that predates the fifth role: its password is set at psql's hidden prompt by the caller, then its DSN is written here
+  rg_write_one "$1" "$2" registrar_release REGISTRAR_RELEASE_DSN release.env REGISTRAR_TEST_RELEASE_DSN
+  note "Registrar: release.env written (mode 600, not shown) in $1; REGISTRAR_TEST_RELEASE_DSN added to test.env"
 }
 pg_make_registrar() {   # server path: pg_make_registrar DBNAME
   local db="$1" script sec have=0 pwflag=()
@@ -234,35 +266,49 @@ pg_make_registrar() {   # server path: pg_make_registrar DBNAME
   [ -f "$script" ] || die "$script not found: the Registrar checkout must exist before its roles are made"
   svc_test -f "$sec/db.env" && have=1
   [ "$have" = 0 ] && pwflag=(-v set_password=1)
-  [ "$have" = 0 ] && note "Registrar: psql will now ask you for the passwords of four roles (hidden, each typed twice)"
+  [ "$have" = 0 ] && note "Registrar: psql will now ask you for the passwords of FIVE roles (hidden, each typed twice)"
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" ${pwflag[@]+"${pwflag[@]}"} -f - < "$script" || die "the DBA script failed for $db"
-  # throwaway database for the test suite: same four roles, never the production database
+  # throwaway database for the test suite: same five roles, never the production database
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f - < "$script" || die "the DBA script failed for ${db}_test"
   if [ "$have" = 0 ]; then rg_write_dsns "$sec" "$db"
   else
     note "Registrar: $sec/db.env already exists (kept); grants re-asserted"
+    if ! svc_test -f "$sec/release.env"; then
+      note "Registrar: $sec/release.env is missing (an install from before the fifth role, registrar_release): psql asks for ITS password only (hidden, typed twice); the other four are not touched"
+      sudo -u postgres psql -X -d postgres -v ON_ERROR_STOP=1 -c '\password registrar_release' || die "could not set the password of registrar_release"
+      rg_write_release "$sec" "$db"
+    fi
     svc_test -f "$sec/test.env" || note "WARNING: $sec/test.env is missing; verify cannot run the Registrar test suite until it exists (remove db.env to be asked for the passwords again)"
   fi
 }
-pg_registrar_local() {   # non-server path: the same four roles, made by a PostgreSQL superuser through psql (no sudo)
-  local sec="$1" db="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_HOST:-localhost}" pt="${PG_PORT:-5432}"
-  if [ -e "$sec/db.env" ]; then note "Registrar: $sec/db.env already exists (kept; no roles are touched)"; return 0; fi
-  note "Registrar: psql runs scripts/create_pg_role.sql as the superuser '$PG_ADMIN' on $h:$pt and asks for four passwords (hidden, each typed twice)"
+pg_registrar_local() {   # non-server path: the same five roles, made by a PostgreSQL superuser through psql (no sudo)
+  local sec="$1" db="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_ADMIN_HOST:-${PG_HOST:-localhost}}" pt="${PG_PORT:-5432}"   # PG_ADMIN_HOST: a socket folder on the wsl profile (peer auth)
+  if [ -e "$sec/db.env" ]; then
+    if [ -e "$sec/release.env" ]; then note "Registrar: $sec/db.env and release.env already exist (kept; no roles are touched)"; return 0; fi
+    note "Registrar: $sec/db.env already exists (kept) but release.env does not (an install from before the fifth role, registrar_release): the script runs again WITHOUT password prompts (idempotent), then psql asks for the release role's password only (hidden, typed twice)"
+    must_have "$script"
+    run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -f "$script"
+    run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f "$script"
+    run psql -X -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -c '\password registrar_release'
+    if [ "$DRY" -eq 1 ]; then note "(dry run) then that password is asked once more and written to $sec/release.env and test.env (mode 600)"; return 0; fi
+    rg_write_release "$sec" "$db"; return 0
+  fi
+  note "Registrar: psql runs scripts/create_pg_role.sql as the superuser '$PG_ADMIN' on $h:$pt and asks for FIVE passwords (hidden, each typed twice)"
   must_have "$script"
   run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v set_password=1 -f "$script"
   run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f "$script"
-  if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env and test.env (mode 600)"; return 0; fi
+  if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env, release.env and test.env (mode 600)"; return 0; fi
   ( umask 077; mkdir -p "$sec" )
   rg_write_dsns "$sec" "$db"
 }
 server_roles() {
-  step "D. PostgreSQL roles (least privilege: one per feeder, four for the Registrar)"
+  step "D. PostgreSQL roles (least privilege: one per feeder, five for the Registrar)"
   plan_reset
   say "   Each role is made by the project's own scripts/create_pg_role.sql, run as the PostgreSQL superuser: LOGIN only, no CREATEDB/CREATEROLE,"
   say "   CONNECT+CREATE on its own database; a second database <db>_test is made for the test suites (the role is the same)."
   [ $SKIP_DF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_DF -v dbname=$PG_DB_DF -v set_password=1$([ "$TSDB" = 1 ] && echo ' -v with_timescaledb=1') -f DataFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_DF}_test)" "pg_make_role DataFeeder $PG_DB_DF datafeeder"
   [ $SKIP_NF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_NF -v dbname=$PG_DB_NF -v set_password=1 -f NewsFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_NF}_test)" "pg_make_role NewsFeeder $PG_DB_NF newsfeeder"
-  [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (four roles registrar_owner, registrar_app, registrar_ro, predictor_app, four hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
+  [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
   if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
 }
