@@ -219,12 +219,27 @@ cron_read() {   # cron_read FILE: the current table into FILE (empty when there 
 cron_filtered() {   # cron_filtered IN OUT: every line that does not carry the tag, byte for byte (blank lines and spacing included)
   grep -vF -- "$CRON_TAG" "$1" > "$2" || [ $? -eq 1 ]   # grep exits 1 when nothing is left: not an error here
 }
+cron_untagged_full() {   # cron_untagged_full FILE: the lines (as they stand, comment kept) that run <analysts home>/bin/daily_after_close.sh WITHOUT the tag (made by hand).
+  local l code   # Whole-line comments and trailing comments are ignored when matching on the script path.
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in *"$CRON_TAG"*) continue ;; esac
+    code="$(printf '%s\n' "$l" | sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//')"
+    case "$code" in *"$AN_HOME/bin/daily_after_close.sh"*) printf '%s\n' "$l" ;; esac
+  done < "$1"
+  return 0
+}
 cron_remove() {
   step "Remove the daily cron line (tag $CRON_TAG)"
   cron_available || { note "crontab not found: nothing to remove"; return 0; }
   local cur="$WORK/cron.cur" new="$WORK/cron.new"
   cron_read "$cur"
-  if ! grep -qF -- "$CRON_TAG" "$cur"; then note "no line tagged $CRON_TAG: nothing to remove"; return 0; fi
+  local un; un="$(cron_untagged_full "$cur")"
+  if ! grep -qF -- "$CRON_TAG" "$cur"; then
+    note "no line tagged $CRON_TAG: nothing to remove"
+    [ -z "$un" ] || note "an untagged entry for daily_after_close.sh exists and was left alone (made by hand): $un"
+    return 0
+  fi
+  [ -z "$un" ] || note "an untagged entry for daily_after_close.sh exists and is left alone (made by hand): $un"
   if [ "$DRY" -eq 1 ]; then echo "+ crontab: remove the line tagged $CRON_TAG (all other lines kept byte for byte)"; return 0; fi
   cron_filtered "$cur" "$new"
   crontab - < "$new" || die "crontab refused the new table; nothing was changed"
@@ -266,10 +281,30 @@ install_cron() {
   cron_path_ok "$script"
   cron_available || { note "crontab was not found: install cron (WSL/Ubuntu: sudo apt install cron), then re-run"; return 0; }
   line="$DAILY_CRON '$script'  # $CRON_TAG"
+  local cur="$WORK/cron.cur" new="$WORK/cron.new" un
+  cron_read "$cur"
+  un="$(cron_untagged_full "$cur")"
+  if [ -n "$un" ]; then
+    if [ "$ADOPT_CRON" != 1 ]; then
+      note "cron: an UNTAGGED entry for daily_after_close.sh already exists in your crontab (made by hand):"
+      note "      $un"
+      note "      A second line would run the job twice, so nothing was changed. Your choices:"
+      note "        keep it:     do nothing (drop --daily-cron; bin/findaemon check recognises it)"
+      note "        replace it:  ./setup.sh --daily-cron \"$DAILY_CRON\" --adopt-daily-cron   (the untagged line is REPLACED by the tagged one with this spec; a diff is shown first)"
+      die "stopped: untagged daily_after_close.sh entry exists (see above)"
+    fi
+    note "cron: --adopt-daily-cron: the untagged entry is replaced by the tagged line (your consent is the flag). Diff:"
+    printf '%s\n' "$un" | sed 's/^/- /'; echo "+ $line"
+    [ "$DRY" -eq 1 ] && { echo "+ crontab: (dry run) the untagged line would be replaced as shown; every other line kept byte for byte"; wsl_cron_caveat; return 0; }
+    grep -vxF -- "$un" "$cur" | grep -vF -- "$CRON_TAG" > "$new" || [ $? -eq 1 ]
+    if [ -s "$new" ] && [ -n "$(tail -c 1 "$new")" ]; then printf '\n' >> "$new"; fi
+    printf '%s\n' "$line" >> "$new"
+    crontab - < "$new" || die "crontab refused the new table; nothing was changed"
+    note "cron: replaced the untagged entry by one tagged line at \"$DAILY_CRON\""
+    cron_ensure_running; wsl_cron_caveat; return 0
+  fi
   if [ "$DRY" -eq 1 ]; then echo "+ crontab: set the line   $line   (every other line kept byte for byte; an older tagged line is replaced)"; wsl_cron_caveat; return 0; fi
   [ -x "$script" ] || note "$script does not exist yet (older Analysts without deploy/launchers): the line is still installed; it will fail until the script exists"
-  local cur="$WORK/cron.cur" new="$WORK/cron.new"
-  cron_read "$cur"
   if grep -qxF -- "$line" "$cur" && [ "$(grep -cF -- "$CRON_TAG" "$cur")" -eq 1 ]; then note "cron: the line is already there (no change)"
   else
     cron_filtered "$cur" "$new"

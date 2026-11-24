@@ -412,6 +412,53 @@ srun --yes --skip registrar --skip operator --analysts-home "$T/an home"; rc=$?
 check "without --daily-cron such a home is fine (cron is not involved)" '[ $rc -eq 0 ]'
 rm -f "$CRON_STORE"
 
+echo "# setup.sh: cron, an UNTAGGED entry made by hand (never a duplicate)"
+UNT="30 17 * * 1-5 $BIN/daily_after_close.sh >/dev/null 2>&1"
+OTHER=$(printf '# my table\n\nMAILTO=me@example.com\n0 1 * * * /usr/bin/my-own-job  # keep   spaces\n# 30 17 * * 1-5 %s  (old, commented)\n' "$BIN/daily_after_close.sh")
+printf '%s\n%s\n' "$OTHER" "$UNT" > "$CRON_STORE"; cp "$CRON_STORE" "$T/cron.before"
+srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5"; rc=$?
+check "untagged entry + --daily-cron: stops (non-zero), the table is not rewritten, no second line" \
+  '[ $rc -ne 0 ] && cmp -s "$CRON_STORE" "$T/cron.before" && ! grep -q "^crontab -$" "$CALLS"'
+check "the stop names the existing line and offers both choices (keep it / --adopt-daily-cron)" \
+  'grep -qF -- "$UNT" "$T/sout" && grep -q -- "--adopt-daily-cron" "$T/sout" && grep -qi "keep it" "$T/sout"'
+srun --yes --dry-run --skip registrar --skip operator --daily-cron "5 4 * * 1-5"; rc=$?
+check "dry run shows the same stop and writes nothing" '[ $rc -ne 0 ] && grep -qF -- "$UNT" "$T/sout" && grep -q -- "--adopt-daily-cron" "$T/sout" && cmp -s "$CRON_STORE" "$T/cron.before" && ! grep -q "^crontab -$" "$CALLS"'
+srun --yes --dry-run --skip registrar --skip operator --daily-cron "5 4 * * 1-5" --adopt-daily-cron; rc=$?
+check "dry run with --adopt-daily-cron: the diff (- old, + new) is shown, nothing is written" \
+  '[ $rc -eq 0 ] && grep -qF -- "- $UNT" "$T/sout" && grep -q "^+ 5 4 \* \* 1-5 " "$T/sout" && cmp -s "$CRON_STORE" "$T/cron.before" && ! grep -q "^crontab -$" "$CALLS"'
+srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5" --adopt-daily-cron; rc=$?
+{ printf '%s\n' "$OTHER"; printf "5 4 * * 1-5 '%s/daily_after_close.sh'  # findaemon:daily_after_close\n" "$BIN"; } > "$T/cron.expect"
+check "--adopt-daily-cron replaces the untagged line by the tagged one with the new spec; every other line byte for byte (incl. the commented copy)" \
+  '[ $rc -eq 0 ] && cmp -s "$CRON_STORE" "$T/cron.expect" && grep -qF -- "- $UNT" "$T/sout"'
+printf '%s\n7 7 * * * /old/daily_after_close.sh  # findaemon:daily_after_close\n%s\n' "$OTHER" "$UNT" > "$CRON_STORE"; cp "$CRON_STORE" "$T/cron.before"
+srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5"; rc=$?
+check "tagged + untagged without the flag: stops, unchanged" '[ $rc -ne 0 ] && cmp -s "$CRON_STORE" "$T/cron.before"'
+srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5" --adopt-daily-cron; rc=$?
+check "tagged + untagged with the flag: ends with exactly one tagged line and no untagged one; other lines kept" \
+  '[ $rc -eq 0 ] && cmp -s "$CRON_STORE" "$T/cron.expect"'
+cp "$T/cron.before" "$CRON_STORE"
+HOME_KEEP=1 srun --yes --skip registrar --skip operator --remove-daily-cron; rc=$?
+{ printf '%s\n' "$OTHER"; printf '%s\n' "$UNT"; } > "$T/cron.expect2"
+check "--remove-daily-cron with both: removes only the tagged line, says the untagged one was left alone, keeps it byte for byte" \
+  '[ $rc -eq 0 ] && cmp -s "$CRON_STORE" "$T/cron.expect2" && grep -qi "untagged" "$T/sout" && grep -qi "left alone" "$T/sout"'
+cp "$T/cron.expect2" "$CRON_STORE"
+HOME_KEEP=1 srun --yes --skip registrar --skip operator --remove-daily-cron; rc=$?
+check "--remove-daily-cron with only an untagged line: nothing changes, it is said to be left alone" \
+  '[ $rc -eq 0 ] && cmp -s "$CRON_STORE" "$T/cron.expect2" && grep -qi "left alone" "$T/sout" && ! grep -q "^crontab -$" "$CALLS"'
+printf '%s\n' "$OTHER" > "$CRON_STORE"
+HOME_KEEP=1 srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5"; rc=$?
+check "only a COMMENTED mention of the script is not an untagged entry: the line is installed normally" \
+  '[ $rc -eq 0 ] && [ "$(grep -v "^#" "$CRON_STORE" | grep -c "daily_after_close.sh")" -eq 1 ] && grep -q "findaemon:daily_after_close" "$CRON_STORE"'
+printf '%s\n' "$UNT" > "$CRON_STORE"; cp "$CRON_STORE" "$T/cron.before"
+CRON_ERR="crontab: error: Permission denied" HOME_KEEP=1 srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5" --adopt-daily-cron; rc=$?
+check "crontab -l failing, with --adopt-daily-cron: stops with the error, nothing rewritten" '[ $rc -ne 0 ] && grep -q "Permission denied" "$T/sout" && cmp -s "$CRON_STORE" "$T/cron.before"'
+rm -f "$CRON_STORE"
+srun --yes --skip registrar --skip operator --daily-cron "5 4 * * 1-5" --adopt-daily-cron; rc=$?
+check "no crontab at all with --adopt-daily-cron: the line is installed (nothing to adopt)" '[ $rc -eq 0 ] && [ "$(wc -l < "$CRON_STORE" | tr -d " ")" -eq 1 ]'
+rm -f "$CRON_STORE"
+bash "$SETUP" --help > "$T/help" 2>&1
+check "--help lists --adopt-daily-cron" 'grep -q -- "--adopt-daily-cron" "$T/help"'
+
 echo "# setup.sh: launchers.env that exists keeps its politics and says which flags were ignored; the example is not installed into bin/"
 srun --yes --skip registrar --skip operator; rc=$?
 check "the shipped launchers.env.example is not copied into <analysts home>/bin (a reference copy goes under config/, with a note)" \

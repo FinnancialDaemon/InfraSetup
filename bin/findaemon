@@ -241,10 +241,13 @@ row_links() {
   else row PASS path-links "~/.local/bin/analysts$([ -x "$RG_BIN" ] && echo ' and registrar') present"; fi
 }
 row_cron() {
-  local run=1 entry=0 tab
+  local run=1 entry=0 tab script
+  script="$AN_HOME/bin/daily_after_close.sh"
   [ "${INFRA_UNAME_S:-$(uname -s)}" = Darwin ] || pgrep -x cron >/dev/null 2>&1 || run=0
-  tab="$(crontab -l 2>/dev/null)"; printf '%s\n' "$tab" | grep -q 'findaemon:daily_after_close' && entry=1
-  if [ "$run" = 1 ] && [ "$entry" = 1 ]; then row PASS cron "running, daily_after_close entry present"
+  tab="$(crontab -l 2>/dev/null)"
+  if printf '%s\n' "$tab" | grep -q 'findaemon:daily_after_close'; then entry=1
+  elif printf '%s\n' "$tab" | grep -v '^[[:space:]]*#' | sed 's/[[:space:]]#.*//' | grep -qF -- "$script"; then entry=2; fi   # untagged: made by hand, matched on the script path
+  if [ "$run" = 1 ] && [ "$entry" -ge 1 ]; then row PASS cron "running, daily_after_close entry present$([ "$entry" = 2 ] && echo ' (untagged entry (made by hand))')"
   elif [ "$entry" = 0 ]; then row WARN cron "no daily_after_close entry (nothing is scheduled for you: setup.sh --daily-cron 'MIN HOUR DOM MON DOW', your time)$([ "$run" = 0 ] && echo '; cron is not running: sudo service cron start')"
   else row WARN cron "entry present but cron is not running: sudo service cron start (WSL: or sudo systemctl start cron)"; fi
 }

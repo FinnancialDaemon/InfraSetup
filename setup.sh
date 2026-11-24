@@ -85,6 +85,8 @@ Whole stack on a workstation or WSL: the Analysts launchers, links, Operator, on
   --operator-dir DIR    where the Operator workspace is rendered   (default: <feeders dir>/Operator; --operator-force overwrites differing files)
   --daily-cron "SPEC"   install ONE cron line for <analysts home>/bin/daily_after_close.sh at YOUR time spec ("MIN HOUR DOM MON DOW" or @daily...),
                         tagged findaemon:daily_after_close; no default and nothing installed without it.  --remove-daily-cron removes only that line
+                        An UNTAGGED line for that script already in your crontab (made by hand) stops --daily-cron (no duplicate);
+  --adopt-daily-cron    with --daily-cron: REPLACE that untagged line by the tagged one with the new SPEC (diff shown; the flag is the consent)
   --postgres-boot       PostgreSQL ON DEMAND is the default (start it with bin/findaemon pg start); this flag keeps the old behaviour: at boot
   --pg-version N        the PostgreSQL major version (default: what the OS archive ships, 16 on Ubuntu 24.04; 17 comes from PGDG when asked)
   --pg-user-cluster     wsl profile: PostgreSQL in a cluster YOU own (~/.pgdata, socket in ~/.pgsock; no sudo to run it). It listens on localhost, so
@@ -148,7 +150,7 @@ BACKUP_DIR=""; BACKUP_CAL="*-*-* 03:15:00"; OFFBOX_CMD=""; SCAN_CAL=""; TOKEN_DA
 FEEDERS_SET=0; HOME_SET=0; TRHOME_SET=0; VERIFY_END=0; HAVE_SYSTEMD=0; PY_FOUND=1
 AN_HOME_OPT=""; AN_HOME=""; PG_VERSION_OPT=""; PG_BOOT=0; PG_USERCLUSTER=0; PG_SOCK_DIR=""; PG_FRESH=0; PG_ADMIN_HOST=""; PREREQ_EXTRA=""; OS=""
 OPT_ANALYST_MODEL=""; OPT_COUNSEL_MODEL=""; OPT_ANALYST_BUDGET=""; OPT_TIMEOUT_S=""; REPLACE_LAUNCHERS=0; OPERATOR_DIR=""; OPERATOR_FORCE=0
-DAILY_CRON=""; SKIP_LA=0; SKIP_OP=0; WSL_AUTO=0
+DAILY_CRON=""; ADOPT_CRON=0; SKIP_LA=0; SKIP_OP=0; WSL_AUTO=0
 VERIFY_ARGS_SKIP=""
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$INFRA_DIR/deploy"
@@ -205,6 +207,7 @@ while [ $# -gt 0 ]; do
     --operator-force) OPERATOR_FORCE=1 ;;
     --daily-cron) need "$@"; DAILY_CRON="$2"; shift ;;
     --remove-daily-cron) MODE=cronremove ;;
+    --adopt-daily-cron) ADOPT_CRON=1 ;;
     --server) SERVER=1 ;;
     --systemd) SYSTEMD=1 ;;
     --service-user) need "$@"; SVC_USER="$2"; shift ;;

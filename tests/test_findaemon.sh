@@ -168,6 +168,26 @@ check "components that are not installed are SKIP, never FAIL" '[ $rc -eq 0 ] &&
 out="$(REGISTRAR_HOME="$T/elsewhere" run --dry-run check 2>&1)"
 check "check also works under --dry-run (it only reads) and prints no secret" '! echo "$out" | grep -q "SECRETPW\|postgresql://"'
 
+# ---- cron row: tagged, untagged (made by hand), none, crontab failing ---------------------------------------------------
+printf '#!/bin/sh\n[ "$1" = -l ] || exit 2\n[ -n "$CRON_FAIL" ] && exit 1\n[ -f "$CRON_FILE" ] && cat "$CRON_FILE"\n' > "$T/stubs/crontab"; chmod +x "$T/stubs/crontab"
+printf '#!/bin/sh\nexit 0\n' > "$T/stubs/pgrep"; chmod +x "$T/stubs/pgrep"
+export CRON_FILE="$T/cron.tab"; AS="$T/hm/.analysts/bin/daily_after_close.sh"
+cronrow() { UP="8701 8703 8704" INFRA_UNAME_S=Darwin run check 2>&1 | grep "^[A-Z]* *cron "; }
+printf '30 17 * * 1-5 %s >/dev/null 2>&1\n' "$AS" > "$CRON_FILE"
+check "cron row: an untagged line that runs <analysts home>/bin/daily_after_close.sh is PASS with 'untagged entry (made by hand)'" 'cronrow | grep -q "^PASS  cron .*untagged entry (made by hand)"'
+printf "30 17 * * 1-5 '%s'  # findaemon:daily_after_close\n" "$AS" > "$CRON_FILE"
+check "cron row: a tagged line is PASS without the untagged note" 'cronrow | grep -q "^PASS  cron " && ! cronrow | grep -q untagged'
+printf '# 30 17 * * 1-5 %s\n0 1 * * * /usr/bin/other # %s\n' "$AS" "$AS" > "$CRON_FILE"
+check "cron row: the script only in comments (whole-line or trailing) is not an entry: WARN no entry" 'cronrow | grep -q "^WARN  cron *no daily_after_close entry"'
+printf '30 17 * * 1-5 /somewhere/else/daily_after_close.sh\n' > "$CRON_FILE"
+check "cron row: another script path is not recognised" 'cronrow | grep -q "^WARN  cron *no daily_after_close entry"'
+rm -f "$CRON_FILE"
+check "cron row: no crontab: WARN no entry" 'cronrow | grep -q "^WARN  cron *no daily_after_close entry"'
+CRON_FAIL=1 cronrow >/dev/null; export CRON_FAIL=1
+check "cron row: crontab -l failing: WARN, never a crash" 'cronrow | grep -q "^WARN  cron *no daily_after_close entry"'
+unset CRON_FAIL
+rm -f "$T/stubs/crontab" "$T/stubs/pgrep"
+
 echo "# pg after the global flags, symlinked install, postgres target, no leaked variable"
 mkdir -p "$T/pgs"
 printf '#!/bin/sh\necho "pgdemand $*"\n' > "$T/pgs/pgdemand.sh"; chmod +x "$T/pgs/pgdemand.sh"
