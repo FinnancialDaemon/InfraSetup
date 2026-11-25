@@ -691,7 +691,7 @@ summary() {
   note "Bearer token '$TOKEN_NAME' on both feeders (files under <data home>/secrets/, mode 600, never shown)"
   [ $SKIP_EH -eq 0 ] && note "EventHub tokens: a publish token per feeder (eventhub-publish.token in the feeder's secrets), read+ack for trading ($FD_HOME/eventhub/secrets/eventhub.token)"
   [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && note "Registrar token: datafeeder.token (DataFeeder default read scope, made by DataFeeder's own CLI on instance $FI; the Registrar reads that path by default) and db.env (four DSNs), release.env (the release role's DSN, alone in its file) and test.env in $RG_HOME/secrets/, mode 600, never shown"
-  [ $SKIP_AN -eq 0 ] && note "Analysts tokens (own files in $AN_HOME/secrets/): datafeeder.token and newsfeeder.token (service defaults: read), eventhub.token (read only), waker.token (read,ack; used only by the waker)"
+  [ $SKIP_AN -eq 0 ] && note "Analysts tokens (own files in $AN_HOME/secrets/): datafeeder.token and newsfeeder.token (service defaults: read), eventhub.token (read only), eventhub-manual.token (publish, source manual; used by idea submit|request), waker.token (read,ack; used only by the waker)"
   note "trading price token 'trading': $TRADING_HOME_DIR/secrets/datafeeder.token"
   [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ] || [ $SKIP_EH -eq 0 ] && note "instance of DataFeeder, NewsFeeder and EventHub (setup calls, tokens, daemons): $FI$([ "$FI" = default ] && [ "$SERVER" = 0 ] && echo ' (the programs default)')   DataFeeder port $DF_PORT"
   [ -n "$GROUPS_TXT" ] && note "ticker groups (EXAMPLE, NOT A RECOMMENDATION; survivorship bias; US-listed stocks and ETFs only): $(printf '%s\n' "$GROUPS_TXT" | awk '{printf "%s(%d) ", $1, NF-1}') -> DataFeeder lists on the scan level"
@@ -1032,6 +1032,7 @@ setup_analysts() {
   #   datafeeder.token / newsfeeder.token  scope read     (analysts mcp)
   #   eventhub.token                       scope read     (analysts mcp, read only)
   #   waker.token                          scopes read,ack (the waker only)
+  #   eventhub-manual.token                scope publish, source manual (analysts idea submit|request)
   local sec="$home/secrets"
   if [ $SKIP_DF -eq 0 ]; then
     must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
@@ -1044,6 +1045,8 @@ setup_analysts() {
   if [ $SKIP_EH -eq 0 ]; then
     mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" analysts "$sec/eventhub.token" read
     mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" waker "$sec/waker.token" read,ack
+    # `analysts idea submit|request` publishes with this one (source manual); without it "any ideas?" cannot be sent
+    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" eventhub-manual "$sec/eventhub-manual.token" publish manual
   else note "Analysts: no EventHub tokens (EventHub skipped): the waker cannot run without them"; fi
   # the waker starts only when the person has set a launcher AND a rule (their decisions); otherwise it is left stopped and said so
   if [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && [ $SKIP_EH -eq 0 ]; then

@@ -1,0 +1,587 @@
+{
+ "description": "The owner's settings, exported from the owner's Mac on 2026-11-25. Not a recommendation.",
+ "datafeeder": {
+  "domains": [
+   "api.tiingo.com",
+   "cdn-api.cboe.com",
+   "eodhd.com",
+   "query1.finance.yahoo.com"
+  ],
+  "providers": [
+   {
+    "name": "cboe",
+    "interval": 21600,
+    "backfill_days": 3300
+   },
+   {
+    "name": "tiingo",
+    "interval": 0,
+    "backfill_days": null
+   },
+   {
+    "name": "eodhd",
+    "interval": 0,
+    "backfill_days": null
+   }
+  ],
+  "levels": [
+   {
+    "name": "frequent",
+    "provider": "cboe",
+    "kind": "quotes",
+    "timeframe": null,
+    "interval": null,
+    "max_symbols": null
+   },
+   {
+    "name": "hot",
+    "provider": "cboe",
+    "kind": "quotes",
+    "timeframe": null,
+    "interval": 60,
+    "max_symbols": 100
+   },
+   {
+    "name": "scan",
+    "provider": "eodhd",
+    "kind": "bars",
+    "timeframe": "1d",
+    "interval": 86400,
+    "max_symbols": null
+   }
+  ],
+  "lists": [
+   {
+    "name": "airlines",
+    "level": "scan",
+    "description": "airlines and JETS (seed list from the investment-ideas prompt)",
+    "symbols": [
+     "AAL",
+     "ALK",
+     "DAL",
+     "JETS",
+     "LUV",
+     "UAL"
+    ]
+   },
+   {
+    "name": "all",
+    "level": "scan",
+    "description": "Everything we scan (daily bars)",
+    "symbols": [
+     "AAPL",
+     "MSFT",
+     "NVDA",
+     "SPY",
+     "XOM"
+    ]
+   },
+   {
+    "name": "autos",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "TSLA"
+    ]
+   },
+   {
+    "name": "consumer",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "BJRI",
+     "COST",
+     "DG",
+     "DIS",
+     "DLTR",
+     "FIVE",
+     "HAS",
+     "MAT",
+     "MELI",
+     "MNSO",
+     "ORLY",
+     "PEP",
+     "PG",
+     "SONY",
+     "TGT",
+     "WMT"
+    ]
+   },
+   {
+    "name": "energy_power",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "DUK",
+     "IBDRY",
+     "NEE",
+     "VST"
+    ]
+   },
+   {
+    "name": "etfs",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "GLDM",
+     "QQQ",
+     "SOXL",
+     "SOXX",
+     "SPCX",
+     "SPY",
+     "XLB",
+     "XLF",
+     "XLP",
+     "XLV",
+     "XLY",
+     "XSD"
+    ]
+   },
+   {
+    "name": "etfs_reference",
+    "level": null,
+    "description": "example, not a recommendation: reference ETFs (sectors, broad, industry, rates, commodities, international)",
+    "symbols": [
+     "DBC",
+     "DIA",
+     "EEM",
+     "EFA",
+     "GLD",
+     "HYG",
+     "IEF",
+     "IWM",
+     "KRE",
+     "LQD",
+     "QQQ",
+     "RSP",
+     "SMH",
+     "SOXX",
+     "SPY",
+     "TLT",
+     "USO",
+     "XBI",
+     "XHB",
+     "XLB",
+     "XLC",
+     "XLE",
+     "XLF",
+     "XLI",
+     "XLK",
+     "XLP",
+     "XLRE",
+     "XLU",
+     "XLV",
+     "XLY",
+     "XME",
+     "XOP",
+     "XRT",
+     "XSD"
+    ]
+   },
+   {
+    "name": "etfs_tiingo",
+    "level": "scan",
+    "description": "etfs_reference members with no Cboe bars; collected from tiingo",
+    "symbols": [
+     "DBC",
+     "DIA",
+     "EEM",
+     "EFA",
+     "GLD",
+     "HYG",
+     "IEF",
+     "IWM",
+     "KRE",
+     "LQD",
+     "RSP",
+     "SMH",
+     "TLT",
+     "USO",
+     "XBI",
+     "XHB",
+     "XLC",
+     "XLE",
+     "XLI",
+     "XLK",
+     "XLRE",
+     "XLU",
+     "XME",
+     "XOP",
+     "XRT"
+    ]
+   },
+   {
+    "name": "favorites",
+    "level": "frequent",
+    "description": "moved from the legacy watchlist",
+    "symbols": [
+     "AAPL",
+     "MSFT",
+     "NVDA",
+     "SPY",
+     "XOM"
+    ]
+   },
+   {
+    "name": "health",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "HIMS",
+     "UNH"
+    ]
+   },
+   {
+    "name": "hot",
+    "level": "hot",
+    "description": "Hot tickers (up to 100)",
+    "symbols": []
+   },
+   {
+    "name": "indices",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "_GSPC",
+     "_NDX",
+     "_VIX"
+    ]
+   },
+   {
+    "name": "indices_futures",
+    "level": "scan",
+    "description": "",
+    "symbols": []
+   },
+   {
+    "name": "industrials",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "HON",
+     "RKLB"
+    ]
+   },
+   {
+    "name": "oil_gas",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "CVX",
+     "SHEL",
+     "VLO",
+     "XOM"
+    ]
+   },
+   {
+    "name": "pharma",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "JNJ",
+     "LLY",
+     "MRNA",
+     "PFE"
+    ]
+   },
+   {
+    "name": "semis",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "AMAT",
+     "AMD",
+     "ARM",
+     "ASML",
+     "AVGO",
+     "CRDO",
+     "INTC",
+     "KLAC",
+     "LRCX",
+     "MRVL",
+     "MU",
+     "NVDA",
+     "ON",
+     "QCOM",
+     "SKHY",
+     "SNDK",
+     "TSM"
+    ]
+   },
+   {
+    "name": "tech",
+    "level": "scan",
+    "description": "",
+    "symbols": [
+     "AAPL",
+     "AMZN",
+     "ANT",
+     "CRWD",
+     "CSCO",
+     "DELL",
+     "GOOGL",
+     "HPQ",
+     "IBM",
+     "IREN",
+     "META",
+     "MSFT",
+     "NBIS",
+     "ORCL",
+     "P"
+    ]
+   }
+  ]
+ },
+ "newsfeeder": {
+  "domains": [
+   "apps.bea.gov",
+   "cointelegraph.com",
+   "eodhd.com",
+   "feeds.content.dowjones.io",
+   "feeds.finance.yahoo.com",
+   "home.treasury.gov",
+   "oilprice.com",
+   "search.cnbc.com",
+   "www.bls.gov",
+   "www.census.gov",
+   "www.cftc.gov",
+   "www.ecb.europa.eu",
+   "www.federalreserve.gov",
+   "www.finra.org",
+   "www.fxstreet.com",
+   "www.nasdaqtrader.com",
+   "www.sec.gov"
+  ],
+  "sources": [
+   {
+    "name": "sec_edgar",
+    "interval": 3600
+   },
+   {
+    "name": "fed_press",
+    "interval": 1800
+   },
+   {
+    "name": "treasury_press",
+    "interval": 1800
+   },
+   {
+    "name": "fed_monetary",
+    "interval": 1800
+   },
+   {
+    "name": "ecb_press",
+    "interval": 3600
+   },
+   {
+    "name": "sec_press",
+    "interval": 3600
+   },
+   {
+    "name": "cnbc_bonds",
+    "interval": 900
+   },
+   {
+    "name": "marketwatch_bulletins",
+    "interval": 900
+   },
+   {
+    "name": "fxstreet",
+    "interval": 900
+   },
+   {
+    "name": "oilprice",
+    "interval": 1800
+   },
+   {
+    "name": "cointelegraph",
+    "interval": 900
+   },
+   {
+    "name": "sec_litigation",
+    "interval": 3600
+   },
+   {
+    "name": "sec_current_8k",
+    "interval": 900
+   },
+   {
+    "name": "bea_releases",
+    "interval": 3600
+   },
+   {
+    "name": "census_indicators",
+    "interval": 3600
+   },
+   {
+    "name": "cftc_press",
+    "interval": 3600
+   },
+   {
+    "name": "finra_notices",
+    "interval": 3600
+   },
+   {
+    "name": "nasdaq_trader_news",
+    "interval": 1800
+   },
+   {
+    "name": "bls_cpi",
+    "interval": 3600
+   },
+   {
+    "name": "yahoo_rss",
+    "interval": 900
+   }
+  ],
+  "lists": [
+   {
+    "name": "news_intensity",
+    "symbols": [
+     "AAPL",
+     "AMAT",
+     "AMD",
+     "AMZN",
+     "ARM",
+     "AVGO",
+     "BJRI",
+     "COST",
+     "CRDO",
+     "CRWD",
+     "CSCO",
+     "CVX",
+     "DELL",
+     "DIS",
+     "DLTR",
+     "DUK",
+     "GOOGL",
+     "HIMS",
+     "HON",
+     "HPQ",
+     "IBDRY",
+     "IBM",
+     "INTC",
+     "IREN",
+     "JNJ",
+     "LLY",
+     "LRCX",
+     "MELI",
+     "META",
+     "MNSO",
+     "MRNA",
+     "MRVL",
+     "MSFT",
+     "MU",
+     "NBIS",
+     "NEE",
+     "NVDA",
+     "ON",
+     "ORCL",
+     "ORLY",
+     "P",
+     "PEP",
+     "PFE",
+     "PG",
+     "QCOM",
+     "RKLB",
+     "SHEL",
+     "SKHY",
+     "SNDK",
+     "SONY",
+     "TSLA",
+     "TSM",
+     "UNH",
+     "VLO",
+     "VST",
+     "WMT",
+     "XLB",
+     "XLC",
+     "XLE",
+     "XLF",
+     "XLI",
+     "XLK",
+     "XLP",
+     "XLRE",
+     "XLU",
+     "XLV",
+     "XLY",
+     "XOM"
+    ]
+   }
+  ],
+  "counts_schedule": {
+   "at": "20:30",
+   "tz": "America/New_York",
+   "weekdays": "mon,tue,wed,thu,fri"
+  }
+ },
+ "analysts": {
+  "settings": {
+   "candidate_signals": [
+    {
+     "k": 3,
+     "kind": "top_rs"
+    },
+    {
+     "kind": "rank_change",
+     "min_abs": 5
+    },
+    {
+     "kind": "own_names_breadth",
+     "min_counted": 4,
+     "min_share": 0.7
+    },
+    {
+     "kind": "own_names_breadth",
+     "max_share": 0.2,
+     "min_counted": 4
+    }
+   ],
+   "candidate_review_ttl_hours": 72,
+   "vetted_idea_ttl_days": 5,
+   "max_candidates_per_day": 5,
+   "candidate_max_age_sessions": 2,
+   "max_wakes_per_day": 8,
+   "max_wakes_per_hour": 8,
+   "max_daily_cost_usd": 8,
+   "wake_cost_cents": 50,
+   "debounce_seconds": 300,
+   "max_counsel_rounds": 2,
+   "min_sample_n": 30
+  },
+  "rules": [
+   {
+    "match": {
+     "topic": "idea"
+    },
+    "profile": "analyst",
+    "template": "user_idea",
+    "note": "real instance: user ideas (topic idea)"
+   },
+   {
+    "match": {
+     "topic": "ideas_request"
+    },
+    "profile": "analyst",
+    "template": "idea_search",
+    "note": "real instance: the Operator asks for fresh ideas (\"any ideas?\")"
+   }
+  ],
+  "identity": {
+   "analyst": {
+    "vendor": "anthropic",
+    "model": "sonnet"
+   },
+   "counsel": {
+    "vendor": "google",
+    "model": "gemini-4-neon-high"
+   }
+  },
+  "launchers": {
+   "analyst": "bin/analyst_launcher.sh",
+   "counsel": "bin/counsel_launcher.sh"
+  },
+  "lens": "lens.md",
+  "radar_profile": "radar_profile.json"
+ }
+}

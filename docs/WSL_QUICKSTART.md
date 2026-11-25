@@ -1,6 +1,6 @@
 # Quickstart: install the whole stack (WSL Ubuntu 24.04, and the same on a Mac)
 
-Written 2026-11-24. Read `docs/wsl_ubuntu24.md` for the reasons behind each step. The commands below come from `./setup.sh --help` and `bin/findaemon --help`.
+Written 2026-11-24, updated 2026-11-25. To let Claude Code do it with you, paste `docs/SESSION_PROMPT_WSL.md`. Read `docs/wsl_ubuntu24.md` for the reasons behind each step. The commands below come from `./setup.sh --help` and `bin/findaemon --help`.
 
 > **Honest status.** Nothing here has run on a real WSL or on a fresh machine. It is covered by tests with stubs. Run `--dry-run` first, read every line, and keep the
 > error text of anything that fails. Your politics (models, budget, timeout, wake limits, Lens, rules, candidate settings, cron time) are never filled in for you.
@@ -45,7 +45,7 @@ WSL is detected and the `wsl` profile is chosen (it says so). Every sudo step is
 - No sudo for Postgres at all: add `--pg-user-cluster` (your own cluster in `~/.pgdata`, port 5432 must be free or pass `--pg-port N`).
 
 ### 5. Line endings
-Copy `InfraSetup/.gitattributes` into the other repos (`DataFeeder`, `NewsFeeder`, `EventHub`, `Analysts`, `Registrar`, `agentic_trading`), commit it, and re-clone if a checkout already has CRLF. `bin/findaemon check` names the checkouts that lack it.
+Every repository ships a `.gitattributes` that keeps LF line endings (added 2026-11-25). Nothing to do; `bin/findaemon check` names a checkout without it.
 
 ### 6. Start and check
 ```sh
@@ -58,10 +58,24 @@ bin/findaemon status          # one table + the operational check
 ### 7. Your politics (setup printed the commands; it runs none)
 - Wake limits, at least one rule, the launcher (a command that points at `~/.analysts/bin/analyst_launcher.sh`; Counsel uses `--profile counsel`), identities, Lens, candidate settings, radar profile.
 - Broker capital: `analysts settings capital BROKER AMOUNT CURRENCY`.
-- Your Lens: copy `~/.analysts/lens.md` from the Mac or write a new one, then `analysts waker lens set <file>`.
+- Your Lens: write one, then `analysts waker lens set <file>` (the owner of this repository has one in the saved profile below).
 - Until a launcher and a rule exist the waker is "not configured" and is never started.
 
-### 8. Use it
+#### Restoring the owner's saved settings (`profiles/owner`)
+```sh
+bin/findaemon profile apply profiles/owner          # dry run: read every line
+bin/findaemon profile apply profiles/owner --yes    # apply
+```
+Only the owner should apply it: these are one person's choices, not a recommendation. Anyone else makes their own folder. See `profiles/README.md`.
+
+### 8. Keys, data and the one-machine rule
+- Provider keys are yours to place (mode 600): `~/.findaemon/datafeeder/secrets/eodhd.token` and `tiingo.token`; `~/.findaemon/newsfeeder/secrets/eodhd.token` for the news counts. SEC sources need `newsfeeder contact set`.
+- Service tokens made by setup last 30 days; renew with each service's `tokens rotate`.
+- DataFeeder's daily level runs when the daemon starts and every 24 hours after. Start or restart it after 16:30 New York, or the evening radar sees the previous session.
+- Only one machine should make records: stop the old machine's waker and cron before you start them here. `bin/findaemon start` (all) starts the waker as soon as a launcher and a rule exist, including after a profile apply.
+- Auction monitor (optional, `agentic_trading/research/auction_flow/`): needs TWS or IB Gateway (paper) reachable at 127.0.0.1. With TWS on Windows that likely means `networkingMode=mirrored` in `%UserProfile%\.wslconfig` (not verified).
+
+### 9. Use it
 The Operator is a Claude Code session: `cd ~/FinnancialDaemon/Operator && claude`, then say "Hi, any ideas?". Daily steps: `TUTORIAL.md` in agentic_trading.
 
 ### WSL specifics to remember
@@ -95,7 +109,7 @@ One command for everything: `bin/findaemon`.
 | Restart | `bin/findaemon restart [SERVICE...]` | | |
 | Operational check alone (PASS/WARN/FAIL/SKIP table) | | | `bin/findaemon check` |
 | PostgreSQL (on demand) | `bin/findaemon pg start` | `bin/findaemon pg stop` | `bin/findaemon pg status` (also `pg wait`, `pg init`, `pg detect`) |
-| The waker alone | `analysts waker start` | `analysts waker stop` | `analysts waker status` |
+| The waker alone | `analysts waker start --token-file ~/.analysts/secrets/waker.token` (or `bin/findaemon start waker`) | `analysts waker stop` | `analysts waker status` |
 
 SERVICE names: `events`, `data`, `news` (alias `feeds`), `waker`, `all`.
 

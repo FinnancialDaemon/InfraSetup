@@ -109,6 +109,7 @@ Tokens (`df_...`, `nf_...`, `eh_...`) are created only by each service's own CLI
 | `analysts/secrets/datafeeder.token`, `newsfeeder.token` | `analysts mcp` | read | `datafeeder ... tokens create analysts --file DATA/analysts/secrets/datafeeder.token` (same for newsfeeder) |
 | `analysts/secrets/eventhub.token` | `analysts mcp` | `read` | `eventhub ... tokens create analysts --scopes read --file DATA/analysts/secrets/eventhub.token` |
 | `analysts/secrets/waker.token` | the **waker only** (never in an OpenCode config, never in a skill or agent) | `read,ack` | `eventhub ... tokens create waker --scopes read,ack --file DATA/analysts/secrets/waker.token` |
+| `analysts/secrets/eventhub-manual.token` | `analysts idea submit` and `idea request` | `publish`, source `manual` | `eventhub ... tokens create eventhub-manual --scopes publish --source manual --file DATA/analysts/secrets/eventhub-manual.token` |
 | a publish token for the smoke test | Stage 9, `manual` source | `publish` | `eventhub ... tokens create smoke --scopes publish --source manual --file DATA/eventhub/secrets/eventhub-manual.token` |
 
 `setup.sh` also makes `registrar/secrets/datafeeder.token` (`datafeeder tokens create registrar --file DATA/registrar/secrets/datafeeder.token`, default read scope) and writes `registrar/secrets/db.env` (four DSNs), `release.env` (one) and `test.env` (five); passwords typed by the person; never print them.

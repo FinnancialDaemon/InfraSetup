@@ -87,6 +87,7 @@ an MCP tool or a feeder's sink, so set `--token-check-days` (section 6).
 | `analysts/secrets/datafeeder.token`, `newsfeeder.token` | each feeder's default read scope (NewsFeeder: `read:untrusted`, the only one its routes accept), name `analysts` | `analysts mcp` |
 | `analysts/secrets/eventhub.token` | EventHub `read` only, name `analysts` | `analysts mcp` |
 | `analysts/secrets/waker.token` | EventHub `read,ack`, name `waker` | the waker only; never given to a launcher or an agent |
+| `analysts/secrets/eventhub-manual.token` | EventHub `publish`, source `manual`, name `eventhub-manual` | `analysts idea submit\|request` |
 | `<feeder>/secrets/mcp.token`, `eventhub/secrets/mcp.token` | `read` | OpenCode's MCP servers (only with `--register-opencode`) |
 | `trading/secrets/datafeeder.token` | DataFeeder `read`, name `trading` | trading |
 | `registrar/secrets/datafeeder.token` | DataFeeder default read scope, name `registrar` | the Registrar's `track` and the Predictor (read by default from `<REGISTRAR_HOME>/secrets/datafeeder.token`) |

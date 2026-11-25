@@ -1,0 +1,136 @@
+{
+ "benchmark": "SPY",
+ "breadth_average": 50,
+ "ci_level": 0.9,
+ "context_levels": [
+  "_VIX"
+ ],
+ "context_ratios": [
+  [
+   "XLY",
+   "XLP"
+  ],
+  [
+   "QQQ",
+   "SPY"
+  ],
+  [
+   "RSP",
+   "SPY"
+  ]
+ ],
+ "control_draws": 200,
+ "control_seed": 20261120,
+ "forward_horizons": [
+  20,
+  60
+ ],
+ "min_sample_n": 30,
+ "n_boot": 2000,
+ "name": "example",
+ "note": "example, not a recommendation: draft numbers; v2 started 2026-11-20 after Yahoo filled the 25 ETFs with no Cboe bars (v1 logged one look with only 5 of 11 sectors ranked)",
+ "rank_change_n": 3,
+ "rank_window": 60,
+ "rotation_sessions": 20,
+ "sector_map": {
+  "XLB": [],
+  "XLC": [
+   "GOOGL",
+   "META",
+   "DIS"
+  ],
+  "XLE": [
+   "XOM",
+   "CVX",
+   "VLO",
+   "SHEL"
+  ],
+  "XLF": [],
+  "XLI": [
+   "HON",
+   "RKLB"
+  ],
+  "XLK": [
+   "AAPL",
+   "MSFT",
+   "NVDA",
+   "AVGO",
+   "ORCL",
+   "CSCO",
+   "IBM",
+   "AMD",
+   "QCOM",
+   "MU",
+   "AMAT",
+   "LRCX",
+   "INTC",
+   "MRVL",
+   "ON",
+   "DELL",
+   "HPQ",
+   "CRWD",
+   "CRDO",
+   "SNDK",
+   "ARM",
+   "TSM",
+   "NBIS",
+   "IREN",
+   "SKHY",
+   "P"
+  ],
+  "XLP": [
+   "COST",
+   "WMT",
+   "PG",
+   "PEP",
+   "DLTR"
+  ],
+  "XLRE": [],
+  "XLU": [
+   "DUK",
+   "NEE",
+   "VST",
+   "IBDRY"
+  ],
+  "XLV": [
+   "JNJ",
+   "LLY",
+   "PFE",
+   "UNH",
+   "MRNA",
+   "HIMS"
+  ],
+  "XLY": [
+   "AMZN",
+   "TSLA",
+   "ORLY",
+   "MELI",
+   "SONY",
+   "MNSO",
+   "BJRI"
+  ]
+ },
+ "sectors": [
+  "XLB",
+  "XLC",
+  "XLE",
+  "XLF",
+  "XLI",
+  "XLK",
+  "XLP",
+  "XLRE",
+  "XLU",
+  "XLV",
+  "XLY"
+ ],
+ "stale_days": 4,
+ "trend_averages": [
+  50,
+  200
+ ],
+ "windows": [
+  20,
+  60
+ ],
+ "min_span_multiple": 50
+}

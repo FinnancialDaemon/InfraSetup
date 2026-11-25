@@ -30,6 +30,7 @@ bin/findaemon start             # in order: events, data, news, waker      (also
 bin/findaemon stop              # reverse order
 bin/findaemon restart [SERVICE...]     bin/findaemon --dry-run start      # print the steps, change nothing
 bin/findaemon pg start|stop|status     # PostgreSQL on demand (below); nothing else ever starts it
+bin/findaemon profile apply DIR   # saved settings (profiles/README.md): dry run unless --yes; never applied by setup
 ```
 
 On a workstation it runs each project's own CLI (`agentic_trading/bin/trading start|stop`, `analysts waker start|stop`; no sudo); where the `findaemon-*` systemd units are
@@ -82,7 +83,7 @@ no `libpq-dev`, the Registrar's `psycopg[binary]` is self-contained). WSL is rea
 the cron-vs-stopped-VM caveat with the Windows Task Scheduler alternative (`wsl.exe -d Ubuntu -- <script>`), localhost. Step by step, and what is **not** verified: `docs/wsl_ubuntu24.md`. **Not run on a real WSL.**
 `--server` on WSL still means the old server path, only when you ask for it.
 
-Line endings: this repository has a `.gitattributes` (`*.sh text eol=lf`, `*.py text eol=lf`, `*.md text`). Add the same file to DataFeeder, NewsFeeder, EventHub, Analysts, Registrar and agentic_trading (not done here); `bin/findaemon check` lists the checkouts without it.
+Line endings: this repository has a `.gitattributes` (`*.sh text eol=lf`, `*.py text eol=lf`, `*.md text`). DataFeeder, NewsFeeder, EventHub, Analysts, Registrar and agentic_trading carry the same file; `bin/findaemon check` lists the checkouts without it.
 
 ## PostgreSQL on demand
 

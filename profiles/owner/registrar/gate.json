@@ -1,0 +1,63 @@
+{
+ "criteria": [
+  {
+   "id": "min_lineages",
+   "n": 100,
+   "type": "min_live_forward_lineages"
+  },
+  {
+   "id": "forward_weeks",
+   "type": "min_forward_weeks",
+   "weeks": 26
+  },
+  {
+   "gt": 0,
+   "id": "excess_vs_benchmark",
+   "min_n": 30,
+   "type": "excess_lb_gt_benchmark",
+   "z": 1.96
+  },
+  {
+   "gt": 0,
+   "id": "excess_vs_base_rate",
+   "min_n": 30,
+   "type": "excess_lb_gt_base_rate",
+   "z": 1.96
+  },
+  {
+   "id": "max_drawdown",
+   "pct": 15,
+   "type": "max_drawdown_lt"
+  },
+  {
+   "id": "llm_beats_rule_v0",
+   "type": "llm_beats_rule_v0_forward"
+  },
+  {
+   "id": "role_separation",
+   "statement": "Role separation by Unix users is implemented and tested",
+   "type": "attestation"
+  },
+  {
+   "id": "alerts_reach_user",
+   "statement": "Alerts reach the user",
+   "type": "attestation"
+  },
+  {
+   "id": "two_vendor_run",
+   "statement": "The two-vendor Counsel run is verified on the real hosts",
+   "type": "attestation"
+  },
+  {
+   "id": "no_open_safety_defect",
+   "statement": "No open safety defect",
+   "type": "attestation"
+  }
+ ],
+ "note": "EXAMPLE, NOT A RECOMMENDATION: the values the user named on 2026-11-17 (>=100 lineages, >=26 weeks, excess lower bound > 0, drawdown < 15, LLM beats rule_v0). z and min_n are placeholders. Replace every value with your own before `registrar gate set`.",
+ "scope": {
+  "origins": [
+   "analyst"
+  ]
+ }
+}

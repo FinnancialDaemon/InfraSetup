@@ -57,12 +57,16 @@ while [ -L "$SELF" ]; do
 done
 INFRA_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 # PostgreSQL on demand: its own helper, before any other parsing; `pg` may follow the global flags (--dry-run, --mode X, --instance X)
-PGARGS=("$@"); PGN=$#; PGI=0; PGDRY=""
+PGARGS=("$@"); PGN=$#; PGI=0; PGDRY=""; PGINST=""
 while [ "$PGI" -lt "$PGN" ]; do
   case "${PGARGS[$PGI]}" in
     --dry-run) PGDRY="--dry-run" ;;
-    --mode|--instance) PGI=$((PGI + 1)) ;;
+    --mode) PGI=$((PGI + 1)) ;;
+    --instance) PGI=$((PGI + 1)); PGINST="${PGARGS[$PGI]:-}" ;;
     pg) shift $((PGI + 1)); exec "$INFRA_DIR/deploy/pgdemand.sh" ${PGDRY:+"$PGDRY"} "$@" ;;
+    profile) shift $((PGI + 1))   # saved settings of the person: applied only when named, dry run unless --yes
+        [ -z "$PGINST" ] || export INSTANCE="$PGINST"
+        FEEDERS_DIR="$FEEDERS_DIR" FINDAEMON_HOME="$FH" exec "$PY" "$INFRA_DIR/deploy/profile.py" "$@" ${PGDRY:+"$PGDRY"} ;;
     *) break ;;
   esac
   PGI=$((PGI + 1))
@@ -380,8 +384,11 @@ do_start() {
     waker)
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of waker)" || FAILED=1; return; fi
       if [ ! -x "$ANALYSTS" ]; then echo "waker: not installed ($ANALYSTS)"; return; fi
-      if waker_configured; then run "$ANALYSTS" --home "$AN_HOME" waker start || FAILED=1
-      else echo "waker: not started: not configured (needs a launcher and a rule from you: analysts waker status)"; fi ;;
+      if ! waker_configured; then echo "waker: not started: not configured (needs a launcher and a rule from you: analysts waker status)"
+      elif [ ! -f "$AN_HOME/secrets/waker.token" ]; then
+        # the CLI would fall back to eventhub.token, which is read-only: the waker could not acknowledge events
+        echo "waker: not started: no $AN_HOME/secrets/waker.token (EventHub scopes read,ack; setup.sh creates it)"; FAILED=1
+      else run "$ANALYSTS" --home "$AN_HOME" waker start --token-file "$AN_HOME/secrets/waker.token" || FAILED=1; fi ;;
     *)
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of "$s")" || FAILED=1
       else run "$TRADING" start "$(trading_name "$s")" || FAILED=1; fi ;;

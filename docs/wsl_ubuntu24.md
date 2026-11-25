@@ -77,14 +77,13 @@ Homes: Analysts `~/.analysts`, Registrar `~/.registrar`, feeders `~/.findaemon`,
 
 ## 5. Line endings: `.gitattributes` in every repository
 
-This repository ships `.gitattributes`:
+Every repository (this one, DataFeeder, NewsFeeder, EventHub, Analysts, Registrar, agentic_trading) ships:
 ```
 *.sh text eol=lf
 *.py text eol=lf
 *.md text
 ```
-Copy the same three lines into a `.gitattributes` at the top of **DataFeeder, NewsFeeder, EventHub, Analysts, Registrar and agentic_trading** (this task did not touch those repositories), commit it there, and re-clone or
-`git rm --cached -r . && git reset --hard` if a checkout already has CRLF. `bin/findaemon check` names the checkouts that lack `eol=lf`.
+(added 2026-11-25). If a checkout already has CRLF, re-clone it. `bin/findaemon check` names the checkouts that lack `eol=lf`.
 
 ## 6. Reaching the services
 

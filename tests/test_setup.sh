@@ -130,12 +130,14 @@ check "Analysts read tokens come from the feeders' own CLIs, with each service's
   'grep -q "^datafeeder --home $FDH/datafeeder tokens create analysts --file $ANH/secrets/datafeeder.token$" "$LOG" && grep -q "^newsfeeder --home $FDH/newsfeeder tokens create analysts --file $ANH/secrets/newsfeeder.token$" "$LOG"'
 check "EventHub: a READ-ONLY token for the MCP tools and a separate read,ack token for the waker (agents never hold ack)" \
   'grep -q "^eventhub --home $FDH/eventhub tokens create analysts --scopes read --file $ANH/secrets/eventhub.token$" "$LOG" && grep -q "^eventhub --home $FDH/eventhub tokens create waker --scopes read,ack --file $ANH/secrets/waker.token$" "$LOG" && ! grep -q "scopes read,ack --file $ANH/secrets/eventhub.token" "$LOG"'
+check "EventHub: the publish token (source manual) that 'analysts idea submit|request' reads; without it \"any ideas?\" fails on a fresh install" \
+  'grep -q "^eventhub --home $FDH/eventhub tokens create eventhub-manual --scopes publish --source manual --file $ANH/secrets/eventhub-manual.token$" "$LOG"'
 check "SQLite storage: the Registrar (PostgreSQL only) is skipped with the reason, nothing cloned or run" '! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ] && grep -q "Registrar *skipped: needs PostgreSQL" "$T/out"'
 check "no token value in the output (Analysts run)" '! grep -q "eh_[0-9a-f]\{8\}\|df_[0-9a-f]\{8\}\|nf_[0-9a-f]\{8\}" "$T/out"'
 run --yes --skip analysts --skip trading; rc=$?
 check "--skip analysts: no clone, no setup, no Analysts tokens" '[ $rc -eq 0 ] && [ ! -e "$T/home/FinnancialDaemon/Analysts" ] && ! grep -q "analysts" "$LOG"'
 run --yes --skip eventhub --skip trading; rc=$?
-check "EventHub skipped: Analysts gets feeder tokens but no EventHub tokens" '[ $rc -eq 0 ] && grep -q "tokens create analysts --file $ANH/secrets/datafeeder.token" "$LOG" && ! grep -q "waker" "$LOG"'
+check "EventHub skipped: Analysts gets feeder tokens but no EventHub tokens" '[ $rc -eq 0 ] && grep -q "tokens create analysts --file $ANH/secrets/datafeeder.token" "$LOG" && ! grep -q "waker" "$LOG" && ! grep -q "eventhub-manual" "$LOG"'
 mkdir -p "$ANH/secrets"; : > "$ANH/secrets/waker.token"
 HOME_KEEP=1 run --yes --skip trading; rc=$?
 check "an existing waker.token is kept, the others still made" '[ $rc -eq 0 ] && ! grep -q "tokens create waker" "$LOG" && grep -q "tokens create analysts --scopes read --file $ANH/secrets/eventhub.token" "$LOG"'

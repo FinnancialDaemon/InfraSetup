@@ -1,0 +1,2 @@
+{"slippage_bps": 5, "commission_per_order": 0, "notional": 1000, "track_sessions": [1, 5, 20, 60],
+ "adjustment": "as_traded", "min_sample": 30, "provenance_required": {"analyst": [], "user": []}}

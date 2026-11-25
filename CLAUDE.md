@@ -20,8 +20,9 @@ You may be Claude Code on the person's workstation driving the server over SSH, 
 - This system predicts and analyses only. Real orders are placed manually by the person and only REGISTERED here. Add no broker or engine path.
 - No defaults for the person's decisions: model endpoint, key file, model names, limits, cost cap, Lens file, lists, backup target, off-box command.
 - Stop at gates, on any failed verification, and on anything unexpected. Do not "fix forward" past a failed check: use the stage's rollback or ask.
+- `profiles/` holds a person's saved settings. Never apply one unless that person asks for that exact command (dry run first).
 - Other projects are separate repositories with their own `CLAUDE.md`: read theirs before running their scripts; do not edit them from here.
 
 Real run options (`--operate`, `--symbols`, `--suggested-tickers`, `--tickers-file`, `--registrar-seed-examples`, `--first-run`) store EXAMPLE politics only on the person's explicit option, never over existing values; see README, Real run. Use the ONE instance everywhere (`--feeder-instance`).
 
-Tests: `bash tests/test_setup.sh`, `bash tests/test_deploy.sh`, `bash tests/test_findaemon.sh`, `bash tests/test_opencode.sh` (offline).
+Tests: `bash tests/test_setup.sh`, `bash tests/test_deploy.sh`, `bash tests/test_findaemon.sh`, `bash tests/test_opencode.sh`, `bash tests/test_profile.sh` (offline).

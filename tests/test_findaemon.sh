@@ -223,5 +223,20 @@ pgrun env PGHOST=/run/x PGPORT=5440
 check "the environment wins over launchers.env" 'grep -q "^pg_isready -q -h /run/x -p 5440" "$PGCALLS"'
 rm -f "$T/pgh/.analysts/config/launchers.env"
 
+# ---- start waker: it needs its own consumer token (read,ack); the CLI's default file is the read-only one ----------------
+mkdir -p "$T/feeders/Analysts/.venv/bin" "$T/hm/.analysts/secrets"
+cat > "$T/feeders/Analysts/.venv/bin/analysts" <<'EOS'
+#!/bin/sh
+echo '{"running": false, "launcher_set": true, "rules": 1}'
+EOS
+chmod +x "$T/feeders/Analysts/.venv/bin/analysts"
+echo wk > "$T/hm/.analysts/secrets/waker.token"; chmod 600 "$T/hm/.analysts/secrets/waker.token"
+out="$(run --dry-run start waker 2>&1)"
+check "start waker passes the waker token file" 'echo "$out" | grep -q "^+ .*analysts --home $T/hm/.analysts waker start --token-file $T/hm/.analysts/secrets/waker.token$"'
+rm "$T/hm/.analysts/secrets/waker.token"
+out="$(run --dry-run start waker 2>&1)"; rc=$?
+check "start waker without a waker.token: not started, said why, exit 1" '[ $rc -eq 1 ] && ! echo "$out" | grep -q "waker start --" && ! echo "$out" | grep -q "^+ .*waker start" && echo "$out" | grep -q "waker: not started:.*waker.token"'
+rm -rf "$T/feeders/Analysts"
+
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
