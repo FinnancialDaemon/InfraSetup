@@ -31,6 +31,7 @@ The Registrar rules and gate commands are printed for you to run (`MANUAL`).
 ## `owner/`
 Exported from the owner's Mac on 2026-11-25. `profile.json` (DataFeeder, NewsFeeder, Analysts), `lens.md`,
 `radar_profile.json`, `registrar/` (universe, predictor, rules, gate; the files keep their "EXAMPLE" notes).
-The export was a one-off: edit these files by hand when your choices change.
+The export was a one-off: edit these files by hand when your choices change
+(2026-11-25: `min_span_multiple` 50 added to the radar profile).
 
 The launcher model names, budget, timeout and cron time are `setup.sh` flags: see `docs/WSL_QUICKSTART.md`, step 4.

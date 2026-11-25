@@ -73,7 +73,7 @@ Only the owner should apply it: these are one person's choices, not a recommenda
 - Service tokens made by setup last 30 days; renew with each service's `tokens rotate`.
 - DataFeeder's daily level runs when the daemon starts and every 24 hours after. Start or restart it after 16:30 New York, or the evening radar sees the previous session.
 - Only one machine should make records: stop the old machine's waker and cron before you start them here. `bin/findaemon start` (all) starts the waker as soon as a launcher and a rule exist, including after a profile apply.
-- Auction monitor (optional, `agentic_trading/research/auction_flow/`): needs TWS or IB Gateway (paper) reachable at 127.0.0.1. With TWS on Windows that likely means `networkingMode=mirrored` in `%UserProfile%\.wslconfig` (not verified).
+- Auction monitor (optional, `agentic_trading/research/auction_flow/`): needs TWS or IB Gateway reachable at 127.0.0.1 (paper by default; live only with `--live-read-only`, market data only). Live imbalance needs an IBKR subscription; the closing report works without it. With TWS on Windows that likely means `networkingMode=mirrored` in `%UserProfile%\.wslconfig` (not verified).
 
 ### 9. Use it
 The Operator is a Claude Code session: `cd ~/FinnancialDaemon/Operator && claude`, then say "Hi, any ideas?". Daily steps: `TUTORIAL.md` in agentic_trading.
