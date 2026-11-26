@@ -29,6 +29,15 @@ for w in "sudo" "dry-run" "secret" "politics" "gate"; do
   check "AGENTS.md mentions: $w" 'grep -qi -- "$w" "$ROOT/AGENTS.md"'
 done
 check "AGENTS.md is short (<= 80 lines)" '[ "$(wc -l < "$ROOT/AGENTS.md")" -le 80 ]'
+check "AGENTS.md sends a WSL install to WSL_SETUP.md before the server runbook" \
+  'a=$(grep -n "WSL_SETUP.md" "$ROOT/AGENTS.md" | head -1 | cut -d: -f1); b=$(grep -n "AGENT_PLAYBOOK.md" "$ROOT/AGENTS.md" | head -1 | cut -d: -f1); [ -n "$a" ] && [ "$a" -lt "$b" ]'
+check "README.md points at WSL_SETUP.md" 'grep -q "WSL_SETUP.md" "$ROOT/README.md"'
+check "WSL_SETUP.md has gates, a dry run first and the secret rule" \
+  'grep -q "GATE" "$ROOT/WSL_SETUP.md" && [ "$(grep -n -- "--dry-run" "$ROOT/WSL_SETUP.md" | head -1 | cut -d: -f1)" -lt "$(grep -n "^./setup.sh --postgres install" "$ROOT/WSL_SETUP.md" | head -1 | cut -d: -f1)" ] && grep -qi "never print" "$ROOT/WSL_SETUP.md"'
+check "every setup.sh option named in WSL_SETUP.md exists in setup.sh" \
+  'for f in $(sed -n "/setup.sh/,/\`\`\`/p;/Do not add/p;/pg-user-cluster/p" "$ROOT/WSL_SETUP.md" | grep -oE -- "--[a-z][a-z-]+" | sort -u); do case "$f" in --token-file|--with-tests|--limit) continue ;; esac; grep -q -- "$f" "$ROOT/setup.sh" || { echo "unknown $f"; exit 1; }; done'
+check "every file WSL_SETUP.md refers to in this repository exists" \
+  'for f in docs/WSL_QUICKSTART.md docs/wsl_ubuntu24.md docs/AGENT_PLAYBOOK.md profiles/README.md profiles/owner/profile.json bin/findaemon; do grep -q "${f%/*}" "$ROOT/WSL_SETUP.md" && [ -e "$ROOT/$f" ] || exit 1; done'
 check "playbook exists" '[ -s "$ROOT/docs/AGENT_PLAYBOOK.md" ]'
 for g in "GATE" "Rollback" "Failure triage" "must NOT do" "429" "journalctl"; do
   check "playbook mentions: $g" 'grep -q -- "$g" "$ROOT/docs/AGENT_PLAYBOOK.md"'

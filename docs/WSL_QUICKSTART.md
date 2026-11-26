@@ -1,6 +1,6 @@
 # Quickstart: install the whole stack (WSL Ubuntu 24.04, and the same on a Mac)
 
-Written 2026-11-24, updated 2026-11-25. To let Claude Code do it with you, paste `docs/SESSION_PROMPT_WSL.md`. Read `docs/wsl_ubuntu24.md` for the reasons behind each step. The commands below come from `./setup.sh --help` and `bin/findaemon --help`.
+Written 2026-11-24, updated 2026-11-25. To let a coding agent do it with you, tell it to read `../WSL_SETUP.md`. Read `docs/wsl_ubuntu24.md` for the reasons behind each step. The commands below come from `./setup.sh --help` and `bin/findaemon --help`.
 
 > **Honest status.** Nothing here has run on a real WSL or on a fresh machine. It is covered by tests with stubs. Run `--dry-run` first, read every line, and keep the
 > error text of anything that fails. Your politics (models, budget, timeout, wake limits, Lens, rules, candidate settings, cron time) are never filled in for you.

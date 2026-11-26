@@ -1,4 +1,6 @@
-# InfraSetup: instructions for the agent that deploys this server
+# InfraSetup: instructions for the agent that deploys this software
+
+**Installing on WSL or on the owner's own computer? Follow `WSL_SETUP.md` and not the rest of this file** (its rules and gates apply). The text below is for the Ubuntu server.
 
 You were started in a clone of InfraSetup, the installer of the FinnancialDaemon suite (DataFeeder, NewsFeeder, EventHub, Analysts, Registrar, agentic_trading)
 on an Ubuntu LTS server (systemd, PostgreSQL with TimescaleDB). The server runs no Claude Code; afterwards OpenCode agents operate it.

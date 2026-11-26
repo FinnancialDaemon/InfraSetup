@@ -1,5 +1,7 @@
 # InfraSetup
 
+**Setting up on WSL with a coding agent (Claude Code, `agy` or another)?** Tell it: *"Read WSL_SETUP.md and follow it."*
+
 One guided installer for the whole FinnancialDaemon system:
 
 | Project | What it is | Port |
