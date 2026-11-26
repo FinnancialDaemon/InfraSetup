@@ -27,9 +27,9 @@ This system predicts and analyses; real orders are placed manually. Nothing here
 One command to start, stop and check everything that is installed:
 
 ```
-bin/findaemon status            # state and health of events, data, news, waker, plus the Registrar's `registrar doctor` verdict if installed (exit 1 if something is down or the doctor FAILs)
+bin/findaemon status            # state and health of events, data, news, waker (says when it is paused: it then launches nothing), plus the Registrar's `registrar doctor` verdict if installed (exit 1 if something is down or the doctor FAILs)
 bin/findaemon start             # in order: events, data, news, waker      (also: start data news)
-bin/findaemon stop              # reverse order
+bin/findaemon stop              # reverse order; verifies each one is gone, also daemons started another way
 bin/findaemon restart [SERVICE...]     bin/findaemon --dry-run start      # print the steps, change nothing
 bin/findaemon pg start|stop|status     # PostgreSQL on demand (below); nothing else ever starts it
 bin/findaemon profile apply DIR   # saved settings (profiles/README.md): dry run unless --yes; never applied by setup

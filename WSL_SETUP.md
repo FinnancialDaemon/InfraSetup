@@ -140,7 +140,7 @@ analysts waker status                             # running true
 sudo service cron start                           # or systemctl; WSL stops cron when the VM idles
 crontab -l                                        # one daily_after_close.sh line
 ```
-`bin/findaemon start` (all services) also starts the waker once a launcher and a rule exist. The waker does not restart by itself after a reboot.
+For daily use, one script starts, stops and reports everything, the waker included: `bin/findaemon start|stop|status` (`start` also starts the waker once a launcher and a rule exist). `analysts waker pause|resume` stops and allows launches without stopping it. The waker does not restart by itself after a reboot.
 
 ## Step 10. First "any ideas?"
 

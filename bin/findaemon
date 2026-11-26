@@ -149,6 +149,7 @@ try:
     d=json.load(sys.stdin); print($1)
 except Exception: print('?')" 2>/dev/null
 }
+waker_paused() { [ "$(waker_field "d.get('paused')")" = "True" ]; }
 waker_configured() { [ "$(waker_field "d['launcher_set'] and d['rules']>0")" = "True" ]; }
 
 FAILED=0
@@ -351,8 +352,10 @@ op_check() {
     out="$(systemctl is-active "$(unit_of waker)" 2>/dev/null || true)"
     if [ "$out" = active ]; then row PASS waker "findaemon-waker is active"; else row WARN waker "not running (not configured (needs your decision) until you set a launcher and a rule)"; fi
   elif [ ! -x "$ANALYSTS" ]; then row SKIP waker "Analysts not installed"
-  elif [ "$(waker_field "d['running']")" = "True" ]; then row PASS waker "running"
-  elif waker_configured; then row FAIL waker "configured (launcher and rule) but not running: bin/findaemon start waker"
+  elif [ "$(waker_field "d['running']")" = "True" ]; then
+    if waker_paused; then row WARN waker "running but PAUSED: it launches nothing (analysts waker resume)"; else row PASS waker "running"; fi
+  elif waker_configured; then
+    row FAIL waker "configured (launcher and rule) but not running: bin/findaemon start waker$(waker_paused && echo "; also paused: analysts waker resume")"
   else row WARN waker "not configured (needs your decision: a launcher, limits and a rule: analysts waker status)"; fi
   # registrar
   if [ ! -x "$RG_BIN" ]; then row SKIP registrar "not installed"
@@ -378,6 +381,28 @@ op_check() {
   [ "$OPF" -eq 0 ]
 }
 
+went_down() {  # went_down SERVICE: true when its health stops answering within about 10 s
+  local i=0
+  while [ "$i" -lt 20 ]; do [ "$(health "$1")" = "-" ] && return 0; sleep 0.5; i=$((i + 1)); done
+  return 1
+}
+stop_daemon() {  # trading stops what it started; a daemon started another way is stopped by its own program. Always verified.
+  local s="$1" inst="" bin rc=0
+  case "$s" in engine) ;; *) inst="$(running_instance "$s")" ;; esac
+  run "$TRADING" stop "$(trading_name "$s")" || rc=1
+  [ "$DRY" -eq 1 ] && return 0
+  if [ "$(health "$s")" = "-" ]; then return 0; fi
+  if [ "$s" != engine ]; then
+    bin="$(cli_path "$s")"
+    if [ -x "$bin" ]; then
+      run "$bin" --home "$DATA_HOME/$(proj_bin "$s")" ${inst:+--instance "$inst"} --port "$(port_of "$s")" stop || true
+    fi
+  fi
+  went_down "$s" && return 0
+  echo "$s: STILL answering on port $(port_of "$s")$([ "$rc" -eq 0 ] || echo " (trading stop failed)"): stop it by hand (lsof -nP -iTCP:$(port_of "$s") -sTCP:LISTEN)"
+  FAILED=1
+}
+
 do_start() {
   local s="$1"
   case "$s" in
@@ -388,9 +413,16 @@ do_start() {
       elif [ ! -f "$AN_HOME/secrets/waker.token" ]; then
         # the CLI would fall back to eventhub.token, which is read-only: the waker could not acknowledge events
         echo "waker: not started: no $AN_HOME/secrets/waker.token (EventHub scopes read,ack; setup.sh creates it)"; FAILED=1
-      else run "$ANALYSTS" --home "$AN_HOME" waker start --token-file "$AN_HOME/secrets/waker.token" || FAILED=1; fi ;;
+      else
+        run "$ANALYSTS" --home "$AN_HOME" waker start --token-file "$AN_HOME/secrets/waker.token" || FAILED=1
+        # a pause is the person's switch: said, never undone here
+        waker_paused && echo "waker: it is paused and launches nothing until you run: analysts waker resume"
+      fi ;;
     *)
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of "$s")" || FAILED=1
+      elif [ "$DRY" -eq 0 ] && [ "$(health "$s")" != "-" ]; then
+        # whoever started it: a second start would only report the old process as the new one
+        echo "$s: already running on port $(port_of "$s"): left as is (restart to replace it)"
       else run "$TRADING" start "$(trading_name "$s")" || FAILED=1; fi ;;
   esac
 }
@@ -402,7 +434,7 @@ do_stop() {
       [ -x "$ANALYSTS" ] && { run "$ANALYSTS" --home "$AN_HOME" waker stop || true; } ;;
     *)
       if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of "$s")" || FAILED=1
-      else run "$TRADING" stop "$(trading_name "$s")" || FAILED=1; fi ;;
+      else stop_daemon "$s"; fi ;;
   esac
 }
 
@@ -418,6 +450,7 @@ do_status() {
           if [ "$(waker_field "d['running']")" = "True" ]; then state="running"
           elif waker_configured; then state="stopped"; FAILED=1
           else state="not configured"; fi
+          if [ "$state" != "not configured" ] && waker_paused; then state="$state, paused"; fi
           h="-"
         fi
         printf '%-8s %-14s %-8s %-6s %s\n' "$s" "${state:-unknown}" "$h" "-" "-"

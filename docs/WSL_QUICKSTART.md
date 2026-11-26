@@ -109,6 +109,7 @@ One command for everything: `bin/findaemon`.
 | Restart | `bin/findaemon restart [SERVICE...]` | | |
 | Operational check alone (PASS/WARN/FAIL/SKIP table) | | | `bin/findaemon check` |
 | PostgreSQL (on demand) | `bin/findaemon pg start` | `bin/findaemon pg stop` | `bin/findaemon pg status` (also `pg wait`, `pg init`, `pg detect`) |
+| Pause or resume the waker (it keeps running) | `analysts waker pause` | `analysts waker resume` | `bin/findaemon status waker` says `paused` |
 | The waker alone | `analysts waker start --token-file ~/.analysts/secrets/waker.token` (or `bin/findaemon start waker`) | `analysts waker stop` | `analysts waker status` |
 
 SERVICE names: `events`, `data`, `news` (alias `feeds`), `waker`, `all`.

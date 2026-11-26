@@ -238,5 +238,69 @@ out="$(run --dry-run start waker 2>&1)"; rc=$?
 check "start waker without a waker.token: not started, said why, exit 1" '[ $rc -eq 1 ] && ! echo "$out" | grep -q "waker start --" && ! echo "$out" | grep -q "^+ .*waker start" && echo "$out" | grep -q "waker: not started:.*waker.token"'
 rm -rf "$T/feeders/Analysts"
 
+# ---- the waker in the all-in-one commands, and its paused state (it controls the Analyst and Counsel) --------------------
+mkdir -p "$T/feeders/Analysts/.venv/bin" "$T/hm/.analysts/secrets"
+cat > "$T/feeders/Analysts/.venv/bin/analysts" <<'EOS'
+#!/bin/sh
+echo "{\"running\": ${WK_RUN:-false}, \"paused\": ${WK_PAUSED:-false}, \"launcher_set\": true, \"rules\": 1}"
+EOS
+chmod +x "$T/feeders/Analysts/.venv/bin/analysts"; echo wk > "$T/hm/.analysts/secrets/waker.token"; chmod 600 "$T/hm/.analysts/secrets/waker.token"
+check "start all and stop all include a configured waker (last to start, first to stop)" \
+  '[ "$(run --dry-run start 2>&1 | grep "^+ " | tail -1 | grep -c "waker start --token-file")" = 1 ] && [ "$(run --dry-run stop 2>&1 | grep "^+ " | head -1 | grep -c "waker stop")" = 1 ]'
+WK_RUN=true UP="8701 8703 8704" run status waker > "$T/w1" 2>&1; rc=$?
+check "status: a running waker says running" '[ $rc -eq 0 ] && grep -q "^waker *running " "$T/w1" && ! grep -q "^waker.*paused" "$T/w1"'
+WK_RUN=true WK_PAUSED=true UP="8701 8703 8704" run status waker > "$T/w2" 2>&1; rc=$?
+check "status: a paused waker says so (it launches nothing), exit 0 since the pause is the person's" '[ $rc -eq 0 ] && grep -q "^waker *running, paused" "$T/w2"'
+WK_PAUSED=true UP="8701 8703 8704" run status waker > "$T/w3" 2>&1; rc=$?
+check "status: stopped and paused says both" '[ $rc -eq 1 ] && grep -q "^waker *stopped, paused" "$T/w3"'
+WK_RUN=true WK_PAUSED=true UP="8701 8703 8704" run check > "$T/w4" 2>&1
+check "check: running but paused is a WARN naming the command to resume" 'grep -q "^WARN  waker .*PAUSED.*analysts waker resume" "$T/w4" && ! grep -q "^PASS  waker" "$T/w4"'
+WK_PAUSED=true UP="8701 8703 8704" run check > "$T/w5" 2>&1
+check "check: stopped and paused names both commands" 'grep -q "^FAIL  waker .*bin/findaemon start waker.*analysts waker resume" "$T/w5"'
+out="$(WK_PAUSED=true run --dry-run start waker 2>&1)"
+check "start of a paused waker says it stays paused, and never resumes it by itself" 'echo "$out" | grep -q "paused.*analysts waker resume" && ! echo "$out" | grep -q "^+ .*waker resume"'
+rm -rf "$T/feeders/Analysts" "$T/hm/.analysts/secrets/waker.token"
+
+# ---- stop and start tell the truth about daemons this script (and trading) did not start --------------------------------
+RT="$T/real"; mkdir -p "$RT/trading/bin" "$RT/feeders/DataFeeder/.venv/bin" "$RT/stubs" "$RT/hm"
+cp "$T/stubs/curl" "$RT/stubs/curl"; sed -i.bak 's/case " \$UP "/case " $(cat "$UPFILE") "/' "$RT/stubs/curl"
+# trading only knows what it started itself: it stops "feeds", and says "not running" for the rest while they go on
+cat > "$RT/trading/bin/trading" <<'EOS'
+#!/bin/sh
+echo "trading $*" >> "$LOG"
+case "$1 $2" in
+  "stop feeds") sed -i.bak 's/8701//' "$UPFILE"; echo "feeds: stopped" ;;
+  stop*) echo "$2: not running" ;;
+  start*) echo "started $2" ;;
+esac
+EOS
+cat > "$RT/feeders/DataFeeder/.venv/bin/datafeeder" <<'EOS'
+#!/bin/sh
+echo "datafeeder $*" >> "$LOG"
+case "$*" in *" stop") [ -n "$STUBBORN" ] || sed -i.bak 's/8703//' "$UPFILE" ;; esac
+EOS
+chmod +x "$RT/trading/bin/trading" "$RT/feeders/DataFeeder/.venv/bin/datafeeder"
+real() { PATH="$RT/stubs:$PATH" HOME="$RT/hm" TRADING_DIR="$RT/trading" FEEDERS_DIR="$RT/feeders" FINDAEMON_HOME="$RT/home" UPFILE="$RT/up" LOG="$RT/log" "$F" --mode workstation "$@"; }
+echo "8701 8703" > "$RT/up"; : > "$RT/log"
+out="$(real stop data news 2>&1)"; rc=$?
+check "stop: a daemon trading does not know is stopped with its own program, on its home and port" \
+  '[ $rc -eq 0 ] && grep -q "^datafeeder --home $RT/home/datafeeder .*--port 8703 stop$" "$RT/log" && ! grep -q 8703 "$RT/up"'
+check "stop: one trading did stop is not stopped twice" 'grep -q "^trading stop feeds" "$RT/log" && [ "$(grep -c " stop$" "$RT/log")" -eq 1 ]'
+echo "8703" > "$RT/up"; : > "$RT/log"
+out="$(STUBBORN=1 real stop data 2>&1)"; rc=$?
+check "stop: still answering afterwards is said plainly and exits 1" '[ $rc -eq 1 ] && echo "$out" | grep -q "data: STILL answering on port 8703"'
+echo "8703" > "$RT/up"; : > "$RT/log"
+out="$(real start data 2>&1)"; rc=$?
+check "start: an answering daemon is reported already running; nothing claims to have started it" \
+  '[ $rc -eq 0 ] && echo "$out" | grep -q "data: already running on port 8703" && ! grep -q "start data" "$RT/log" && ! echo "$out" | grep -q "started data"'
+echo "" > "$RT/up"; : > "$RT/log"
+real start data > /dev/null 2>&1
+check "start: a daemon that is down is started" 'grep -q "^trading start data$" "$RT/log"'
+echo "8703" > "$RT/up"; : > "$RT/log"
+real restart data > /dev/null 2>&1
+check "restart: stops it for real, then starts it" '! grep -q 8703 "$RT/up" && grep -q "^trading start data$" "$RT/log"'
+out="$(real --dry-run stop data 2>&1)"
+check "dry run stop: prints, checks and stops nothing" 'echo "$out" | grep -q "^+ .*trading stop data" && ! echo "$out" | grep -q "STILL"'
+
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
