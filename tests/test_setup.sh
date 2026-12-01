@@ -270,7 +270,7 @@ cat > "$T/src/Registrar/.venv/bin/registrar" <<'E'
 #!/bin/sh
 echo "registrar $* home=$REGISTRAR_HOME" >> "$LOG"
 case "$1 $2" in
-  "rules show") if [ -e "$RG_STATE/rules" ]; then echo "version 1 (2026-11-18 10:00Z) EXAMPLE"; else echo "no rules yet: x"; fi ;;
+  "rules show") if [ -e "$RG_STATE/shown" ]; then cat "$RG_STATE/shown"; elif [ -e "$RG_STATE/rules" ]; then echo "version 1 (2026-11-18 10:00Z) EXAMPLE"; else echo "no rules yet: x"; fi ;;
   "rules add") touch "$RG_STATE/rules"; echo "rules version 1 added" ;;
   "gate show") if [ -e "$RG_STATE/gate" ]; then echo "gate 1 (2026-11-18 10:00Z) hash abc ok: reason"; else echo "no gate yet: x"; fi ;;
   "gate set") touch "$RG_STATE/gate"; echo "gate 1 recorded" ;;
@@ -348,7 +348,7 @@ check "seeds: predictor.json is a copy of the Registrar's example, rules.json ho
   'cmp -s "$CFG/predictor.json" "$T/home/FinnancialDaemon/Registrar/examples/predictor_inputs_example.json" && python3 -c "
 import json,sys
 d=json.load(open(sys.argv[1]))
-assert d=={\"slippage_bps\":5,\"commission_per_order\":0,\"notional\":1000,\"track_sessions\":[1,5,20,60],\"adjustment\":\"as_traded\",\"min_sample\":30,\"provenance_required\":{\"analyst\":[],\"user\":[]}}, d" "$CFG/rules.json"'
+assert d=={\"slippage_bps\":5,\"commission_per_order\":0,\"notional\":1000,\"track_sessions\":[1,5,20,60],\"adjustment\":\"as_traded\",\"min_sample\":30,\"provenance_required\":{\"analyst\":[],\"user\":[],\"earnings_filter\":[]}}, d" "$CFG/rules.json"'
 check "seeds: rules stored with registrar rules add --from, the gate with gate set --from examples/gate_example.json --reason, both AFTER migrate and labelled EXAMPLE" \
   'grep -q "^registrar rules add --from $CFG/rules.json --note EXAMPLE" "$LOG" && grep -q "^registrar gate set --from $T/home/FinnancialDaemon/Registrar/examples/gate_example.json --reason EXAMPLE" "$LOG" && [ "$(lineno "^registrar migrate")" -lt "$(lineno "^registrar rules add")" ] && [ "$(lineno "^registrar rules add")" -lt "$(lineno "^registrar gate set")" ]'
 check "seeds: the plan says they are examples, not recommendations; no password or DSN printed" \
@@ -361,6 +361,33 @@ rm -rf "${RG_STATE:?}"/*; rm -f "$CFG/rules.json"
 RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper --registrar-seed-examples; rc=$?
 check "seeds: an existing predictor.json is kept; with the rows absent they are added from the (re)written rules.json" \
   '[ $rc -eq 0 ] && grep -q "predictor.json already exists" "$T/out" && grep -q "^registrar rules add" "$LOG" && grep -q "^registrar gate set" "$LOG"'
+# a rules.json kept from before the origin earnings_filter: `registrar rules add` would refuse it, so it is not run and the step is printed
+rm -rf "${RG_STATE:?}"/*
+TWO='{"slippage_bps":7,"commission_per_order":0,"notional":1000,"track_sessions":[1],"adjustment":"as_traded","provenance_required":{"analyst":[],"user":[]}}'
+printf '%s\n' "$TWO" > "$CFG/rules.json"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper --registrar-seed-examples; rc=$?
+check "seeds: a kept two-key rules.json is not given to rules add; it stays as it was and the manual step names the key, the file and the command" \
+  '[ $rc -eq 0 ] && ! grep -q "^registrar rules add" "$LOG" && [ "$(cat "$CFG/rules.json")" = "$TWO" ] && grep "MANUAL STEP" "$T/out" | grep "earnings_filter" | grep "$CFG/rules.json" | grep -q "rules add --from" && grep -q "^registrar gate set" "$LOG"'
+touch "$RG_STATE/rules"; printf 'version 1 (2026-11-18 10:00Z) mine\n  %s\n' "$TWO" > "$RG_STATE/shown"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper --registrar-seed-examples; rc=$?
+check "seeds: a stored two-key rules version is kept and the manual step says to add the key from \`rules show\`" \
+  '[ $rc -eq 0 ] && ! grep -q "^registrar rules add" "$LOG" && grep -q "rules: a version already exists" "$T/out" && grep "MANUAL STEP" "$T/out" | grep "earnings_filter" | grep -q "rules show"'
+rm -rf "${RG_STATE:?}"/*; touch "$RG_STATE/rules"; rm -f "$CFG/rules.json"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper --registrar-seed-examples; rc=$?
+check "seeds: no manual step when the rules already state all three origins" '[ $rc -eq 0 ] && ! grep -q "MANUAL STEP.*earnings_filter" "$T/out"'
+# the same two-key check runs, read-only, on EVERY Registrar setup (no --registrar-seed-examples)
+rm -rf "${RG_STATE:?}"/*; touch "$RG_STATE/rules"; printf 'version 1 (2026-11-18 10:00Z) mine\n  %s\n' "$TWO" > "$RG_STATE/shown"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper; rc=$?
+check "rules check without seeds: a stored two-key version gets the manual step; nothing is stored" \
+  '[ $rc -eq 0 ] && grep "MANUAL STEP" "$T/out" | grep "earnings_filter" | grep -q "rules show" && ! grep -q "rules add\|gate set" "$LOG"'
+rm -rf "${RG_STATE:?}"/*; printf '%s\n' "$TWO" > "$CFG/rules.json"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper; rc=$?
+check "rules check without seeds: with nothing stored, a two-key rules.json gets the manual step; the file is kept and nothing is stored" \
+  '[ $rc -eq 0 ] && grep "MANUAL STEP" "$T/out" | grep "earnings_filter" | grep -q "rules add --from $CFG/rules.json" && [ "$(cat "$CFG/rules.json")" = "$TWO" ] && ! grep -q "rules add\|gate set" "$LOG" && [ ! -e "$RG_STATE/rules" ]'
+rm -f "$CFG/rules.json"; touch "$RG_STATE/rules"
+RUNPG_KEEP=1 runpg --no-check --skip trading --feeder-instance paper; rc=$?
+check "rules check without seeds: no manual step for rules that need none; the table is only read" \
+  '[ $rc -eq 0 ] && grep -q "^registrar rules show" "$LOG" && ! grep -q "MANUAL STEP.*earnings_filter" "$T/out" && ! grep -q "rules add\|gate set" "$LOG"'
 runpg --no-check --skip trading --yes --registrar-seed-examples --dry-run; rc=$?
 check "dry run of the seeds: planned, nothing created" '[ $rc -eq 0 ] && [ ! -e "$T/home/.findaemon" ] && [ ! -s "$LOG" ]' || true
 

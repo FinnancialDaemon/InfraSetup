@@ -1085,7 +1085,7 @@ setup_registrar() {
     must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
     mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar "$sec/datafeeder.token" ""
   else note "Registrar: no DataFeeder token (DataFeeder skipped): predictor jobs cannot read prices"; fi
-  [ "$SEED_EX" = 1 ] && registrar_seeds
+  if [ "$SEED_EX" = 1 ]; then registrar_seeds; else registrar_rules_check; fi
   note "nothing is scheduled: copy the cron or timer examples you want from docs/deploy_ubuntu.md (Registrar) and decide the times yourself"
   return 0
 }
@@ -1096,10 +1096,36 @@ rg_q() {   # quiet registrar call as the owning user, REGISTRAR_HOME set; the ou
   if [ "$SERVER" = 1 ]; then sudo -u "$SVC_USER" -H env REGISTRAR_HOME="$home" "$bin" "$@" 2>&1
   else env REGISTRAR_HOME="$home" "$bin" "$@" 2>&1; fi
 }
+# Rules from before the origin earnings_filter state a provenance rule for two origins only: `registrar rules add` refuses such a file, and a
+# stored version like that refuses every earnings_filter thesis. The values are the user's, so nothing is rewritten: the step is printed.
+rg_file_grep() {   # rg_file_grep TEXT FILE  (read as the service user when this one may not)
+  grep -q -- "$1" "$2" 2>/dev/null || { [ "$SERVER" = 1 ] && [ "$DRY" -eq 0 ] && sudo -u "$SVC_USER" -H grep -q -- "$1" "$2" 2>/dev/null; }
+}
+rg_two_key_file() { rg_file_grep '"provenance_required"' "$1" && ! rg_file_grep '"earnings_filter"' "$1"; }
+rg_origin_step() {   # rg_origin_step WHERE_TO_EDIT FILE
+  local as=""
+  [ "$SERVER" = 1 ] && as="sudo -u $SVC_USER -H "
+  note "MANUAL STEP (rules): add \"earnings_filter\": [] (or the fields you require) to provenance_required $1, then run: ${as}env REGISTRAR_HOME=$RG_HOME $FEEDERS_DIR/Registrar/.venv/bin/registrar rules add --from $2"
+}
+rg_check_stored() {   # rg_check_stored RULES_SHOW_OUTPUT
+  if printf '%s\n' "$1" | grep -q '"provenance_required"' && ! printf '%s\n' "$1" | grep -q '"earnings_filter"'; then
+    rg_origin_step "in a file holding the values \`registrar rules show\` prints (your stored version, not the example)" "FILE"
+  fi
+}
+# The same check on every Registrar setup without the seeds, read-only: the stored version, or rules.json while nothing is stored.
+registrar_rules_check() {
+  local file="$RG_HOME/config/rules.json" out
+  if [ "$DRY" -eq 0 ]; then
+    if ! out="$(rg_q rules show)"; then note "rules: could not read the table (registrar rules show failed): the earnings_filter rule was not checked"; return 0; fi
+    if ! printf '%s\n' "$out" | grep -q 'no rules yet'; then rg_check_stored "$out"; return 0; fi
+  fi
+  if rg_two_key_file "$file"; then rg_origin_step "in $file" "$file"; fi
+  return 0
+}
 registrar_seeds() {
   local dir="$FEEDERS_DIR/Registrar" home="$RG_HOME" bin="$FEEDERS_DIR/Registrar/.venv/bin/registrar"
-  local cfg="$home/config" dfbin="$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" out rc
-  local rules_json='{"slippage_bps":5,"commission_per_order":0,"notional":1000,"track_sessions":[1,5,20,60],"adjustment":"as_traded","min_sample":30,"provenance_required":{"analyst":[],"user":[]}}'
+  local cfg="$home/config" dfbin="$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" out rc old=0
+  local rules_json='{"slippage_bps":5,"commission_per_order":0,"notional":1000,"track_sessions":[1,5,20,60],"adjustment":"as_traded","min_sample":30,"provenance_required":{"analyst":[],"user":[],"earnings_filter":[]}}'
   step "Registrar example politics (EXAMPLE values from the user's 2026-11-17 run, not recommendations; only where none exists)"
   asvc mkdir -p -m 750 "$cfg"
   if exists_any "$cfg/universe.txt"; then note "universe.txt already exists (kept)"
@@ -1116,16 +1142,23 @@ if [ "$(grep -vc "^#" "$tmp")" -gt 0 ]; then mv "$tmp" "$5"; else rm -f "$tmp"; 
   if exists_any "$cfg/predictor.json"; then note "predictor.json already exists (kept)"
   else asvc cp "$dir/examples/predictor_inputs_example.json" "$cfg/predictor.json"; note "predictor.json is a copy of the Registrar's EXAMPLE inputs: change every value to your own"; fi
   exists_any "$cfg/rules.json" || asvc sh -c 'printf "%s\n" "$1" > "$2"' _ "$rules_json" "$cfg/rules.json"
+  if rg_two_key_file "$cfg/rules.json"; then old=1; fi
   # rules: only when the table is empty; the gate: only when none is recorded, and before any outcome exists
   if [ "$DRY" -eq 1 ]; then
-    asvc env REGISTRAR_HOME="$home" "$bin" rules add --from "$cfg/rules.json" --note "EXAMPLE seed from InfraSetup, not a recommendation"
+    if [ $old -eq 1 ]; then rg_origin_step "in $cfg/rules.json" "$cfg/rules.json"
+    else asvc env REGISTRAR_HOME="$home" "$bin" rules add --from "$cfg/rules.json" --note "EXAMPLE seed from InfraSetup, not a recommendation"; fi
     asvc env REGISTRAR_HOME="$home" "$bin" gate set --from "$dir/examples/gate_example.json" --reason "EXAMPLE gate from the Registrar's examples/gate_example.json, recorded before any outcome; not a recommendation"
     return 0
   fi
   rc=0; out="$(rg_q rules show)" || rc=$?
   if [ $rc -ne 0 ]; then note "rules: could not read the table (registrar rules show failed): not stored"
-  elif printf '%s\n' "$out" | grep -q 'no rules yet'; then asvc env REGISTRAR_HOME="$home" "$bin" rules add --from "$cfg/rules.json" --note "EXAMPLE seed from InfraSetup, not a recommendation"
-  else note "rules: a version already exists (kept)"; fi
+  elif printf '%s\n' "$out" | grep -q 'no rules yet'; then
+    if [ $old -eq 1 ]; then note "rules: $cfg/rules.json was kept and has no provenance rule for earnings_filter: not stored"; rg_origin_step "in $cfg/rules.json" "$cfg/rules.json"
+    else asvc env REGISTRAR_HOME="$home" "$bin" rules add --from "$cfg/rules.json" --note "EXAMPLE seed from InfraSetup, not a recommendation"; fi
+  else
+    note "rules: a version already exists (kept)"
+    rg_check_stored "$out"
+  fi
   rc=0; out="$(rg_q gate show)" || rc=$?
   if [ $rc -ne 0 ]; then note "gate: could not read the table (registrar gate show failed): not stored"
   elif printf '%s\n' "$out" | grep -q 'no gate yet'; then

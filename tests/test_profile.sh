@@ -172,6 +172,8 @@ check "shipped profile: no home paths, addresses, keys, connection strings or ca
 KEYS="$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["analysts"]["settings"]))' "$S/profile.json")"
 fresh; SETTING_KEYS="$KEYS" run apply "$S" > "$T/dry" 2>&1; rc=$?
 check "shipped profile: a dry run works and changes nothing" '[ $rc -eq 0 ] && [ -z "$(changes)" ]'
+check "shipped profile: the Registrar rules state a provenance rule for each of the three origins, and the gate counts the Analyst's ideas only" \
+  'python3 -c '\''import json,sys; d=sys.argv[1]; r=json.load(open(d+"/rules.json")); g=json.load(open(d+"/gate.json")); assert r["provenance_required"]=={"analyst":[],"user":[],"earnings_filter":[]}, r; assert g["scope"]=={"origins":["analyst"]}, g'\'' "$S/registrar"'
 check "the setup never applies a profile by itself" '! grep -q -E "profile\.py|findaemon\"? profile apply" "$HERE/../setup.sh" "$HERE/../bootstrap.sh"'
 
 echo "$pass passed, $fail failed"
