@@ -98,7 +98,18 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
   --profile wsl         a user-level install, NOT a server: no service account, homes under $HOME, apt prerequisites (python3.12, venv, git, curl,
                         cron, and with --postgres install postgresql-N) through the same plan/approve machinery. Chosen automatically (and said)
                         when WSL is detected and no profile is given; /etc/wsl.conf is never edited; folders under /mnt/ are refused
-  --profile server      the bundle: --server, PostgreSQL + TimescaleDB installed here, all six projects, systemd units (started),
+  --profile workstation the person's own machine: Analysts, Registrar, a PRIVATE EventHub (instance local, 127.0.0.1:8714, own home), Operator
+                        workspace; no feeders. The Server token commands are printed for the Server's owner, never run. Containers are NOT built yet
+                        (design.md 5.1): this is a native install. A verification stage runs at the end (and with --verify)
+  --profile full        Server and Workstation on ONE machine over loopback (Mode L, no Proxy, no systemd, no sudo): the feeders and public
+                        EventHub (8704) plus everything of --profile workstation (private hub 8714)
+  --include PART        with --profile server only: also install analysts, registrar or trading on the Server (repeatable; they are Workstation
+                        components and not part of the Server profile of design.md 4.3)
+  --local-hub-home DIR  workstation/full: home of the private hub (default ~/.eventhub-local; must not be inside the Server's data home)
+                        NOTE: "--profile" chooses an INSTALL profile (which components). The folder profiles/ holds saved settings of a person
+                        (see profiles/README.md): a different thing, never applied by setup.sh
+  --profile server      the Server components that exist (PostgreSQL, DataFeeder, NewsFeeder, EventHub, findaemon units, backup; Screener, Proxy
+                        and S11 are not built); the bundle: --server, PostgreSQL + TimescaleDB installed here, all six projects, systemd units (started),
                         backups and a final verify. Still needs --backup-dir; every sudo step is shown and approved
   --server              the server path alone: service account, data under /var/lib/findaemon, code under /opt/findaemon, roles by
                         the DBA scripts (with --postgres install), no Claude Code step
@@ -144,6 +155,7 @@ GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BE
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0
 YES=0; DRY=0
+INCLUDES=""; IP_WS=0; LH_HOME_OPT=""; LH_HOME=""; IP_RG_WHY=""; TOKEN_INST=""
 PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="findaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
 OC_ARGS=()
 BACKUP_DIR=""; BACKUP_CAL="*-*-* 03:15:00"; OFFBOX_CMD=""; SCAN_CAL=""; TOKEN_DAYS=""; REGOC=0
@@ -192,7 +204,9 @@ while [ $# -gt 0 ]; do
     --trading-dir) need "$@"; TRADING_DIR="$2"; shift ;;
     --findaemon-home) need "$@"; FD_HOME="$2"; HOME_SET=1; shift ;;
     --trading-home) need "$@"; TRADING_HOME_DIR="$2"; TRHOME_SET=1; shift ;;
-    --profile) need "$@"; case "$2" in server|wsl) PROFILE="$2" ;; *) die "--profile takes: server or wsl" ;; esac; shift ;;
+    --profile) need "$@"; case "$2" in server|workstation|full|wsl) PROFILE="$2" ;; *) die "--profile takes: server, workstation, full or wsl" ;; esac; shift ;;
+    --include) need "$@"; case "$2" in analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes analysts, registrar or trading" ;; esac; shift ;;
+    --local-hub-home) need "$@"; LH_HOME_OPT="$2"; shift ;;
     --analysts-home) need "$@"; AN_HOME_OPT="$2"; shift ;;
     --pg-version) need "$@"; PG_VERSION_OPT="$2"; shift ;;
     --postgres-boot) PG_BOOT=1 ;;
@@ -280,6 +294,21 @@ if [ "$PROFILE" = wsl ]; then
   [ "$MODE" != install ] || true
   PREREQ_EXTRA="cron"
 fi
+# install profiles (deploy/installprofile.sh): workstation and full are user-level installs with a PRIVATE EventHub (instance local, 8714)
+case "$PROFILE" in
+  workstation|full)
+    IP_WS=1
+    [ "$SERVER" = 0 ] || die "--profile $PROFILE is a user-level install: drop --server"
+    [ "$SYSTEMD" = 0 ] || die "--profile $PROFILE installs no systemd units (the Server profile does)"
+    [ -z "$INCLUDES" ] || die "--include is only for --profile server"
+    [ "$SKIP_EH" = 0 ] || die "--profile $PROFILE needs the private EventHub (instance local, port 8714): do not skip eventhub"
+    [ "$SKIP_AN" = 0 ] || die "--profile $PROFILE installs the Analysts: do not skip them"
+    SKIP_TR=1
+    if [ "$PROFILE" = workstation ]; then SKIP_DF=1; SKIP_NF=1
+    else [ "$SKIP_DF" = 0 ] && [ "$SKIP_NF" = 0 ] || die "--profile full installs the whole Server side too: do not skip datafeeder or newsfeeder"; fi
+    if [ "$PG_MODE" = install ] && [ "$(uname_s)" = Linux ]; then die "--profile $PROFILE does not install PostgreSQL on Linux (that would be a sudo path): use --postgres existing, or install it yourself"; fi ;;
+  *) [ -z "$INCLUDES" ] || [ "$PROFILE" = server ] || die "--include is only for --profile server" ;;
+esac
 case "$PG_VERSION_OPT" in ''|[0-9]|[0-9][0-9]) ;; *) die "--pg-version takes a major version such as 16" ;; esac
 [ -n "$PG_SOCK_DIR" ] || PG_SOCK_DIR="$HOME/.pgsock"
 case "$PG_SOCK_DIR" in /*) ;; *) die "--pg-sock-dir takes an absolute folder" ;; esac
@@ -301,9 +330,15 @@ if [ "$PROFILE" = server ]; then
   SERVER=1; SYSTEMD=1; VERIFY_END=1; START=1; TSDB=1; REGMCP=0
   [ -z "$PG_MODE" ] && PG_MODE=install
   [ "$PG_MODE" = install ] || die "--profile server installs PostgreSQL here: drop --postgres $PG_MODE"
+  # design.md 4.3: the Server profile is the Server's components; the Workstation's (Analysts W4/W5, Registrar W7, trading) stay off it unless named
+  for p in analysts registrar trading; do
+    case " $INCLUDES " in *" $p "*) ;; *) case "$p" in analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;; trading) SKIP_TR=1 ;; esac ;; esac
+  done
+  [ "$SKIP_RG" = 0 ] || IP_RG_WHY="not part of the Server profile (a Workstation component, W7); --include registrar adds it"
+  [ "$SKIP_AN" = 1 ] && [ -n "$SCAN_CAL" ] && die "--scan-calendar requests the Analysts' daily scan: the Analysts are a Workstation component, not in the Server profile (add --include analysts)"
 fi
 if [ "$PG_MODE" = install ]; then   # on Linux the installed server comes with the service account and the DBA-script roles; the wsl profile is user-level
-  [ "$(uname_s)" = Linux ] && [ "$PROFILE" != wsl ] && SERVER=1
+  [ "$(uname_s)" = Linux ] && [ "$PROFILE" != wsl ] && [ "$IP_WS" = 0 ] && SERVER=1
 fi
 if [ "$SYSTEMD" = 1 ] && [ "$SERVER" = 0 ]; then die "--systemd belongs to the server path: add --server (or --profile server)"; fi
 if [ "$SERVER" = 1 ]; then
@@ -384,6 +419,8 @@ FD_HOME="$(expand "$FD_HOME")"; TRADING_HOME_DIR="$(expand "$TRADING_HOME_DIR")"
 . "$DEPLOY_DIR/ubuntu.sh"
 # shellcheck source=deploy/stack.sh
 . "$DEPLOY_DIR/stack.sh"
+# shellcheck source=deploy/installprofile.sh
+. "$DEPLOY_DIR/installprofile.sh"
 
 # the two modes that are not an install
 if [ "$MODE" = remove ]; then
@@ -393,6 +430,11 @@ fi
 if [ "$MODE" = cronremove ]; then
   cron_remove
   exit 0
+fi
+if [ "$MODE" = verify ] && [ "$IP_WS" = 1 ]; then   # workstation / full: only the profile's own checks (deploy/verify.sh is the Server's)
+  ip_homes; VERIFY_FAILED=0
+  ip_verify
+  [ "$VERIFY_FAILED" -eq 0 ]; exit $?
 fi
 if [ "$MODE" = verify ]; then
   va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER")
@@ -515,7 +557,7 @@ wizard() {
   [ "$SERVER" = 1 ] && [ "$PG_MODE" = existing ] && die "the server path makes its roles with the DBA scripts on a PostgreSQL it installs: use --postgres install (or no); for an existing server run without --server"
 
   # the Registrar has no SQLite backend, and its five roles need passwords typed at psql's hidden prompt
-  RG_SKIP_WHY=""
+  RG_SKIP_WHY="$IP_RG_WHY"
   if [ $SKIP_RG -eq 0 ]; then
     if [ "$PG_MODE" = no ]; then SKIP_RG=1; RG_SKIP_WHY="needs PostgreSQL (--postgres existing|install); it has no SQLite backend"
     elif [ "$SERVER" = 0 ] && [ "$YES" -eq 1 ] && [ "$DRY" -eq 0 ]; then SKIP_RG=1; RG_SKIP_WHY="its five roles ask for passwords at psql's hidden prompt: run without --yes"; fi
@@ -628,6 +670,7 @@ wizard() {
   else   # the real instances live in ~/.registrar and ~/.analysts; the old <findaemon home>/NAME only when the person passes it
     RG_HOME="$(expand "${RG_HOME_OPT:-$HOME/.registrar}")"; AN_HOME="$(expand "${AN_HOME_OPT:-$HOME/.analysts}")"
   fi
+  [ "$IP_WS" = 0 ] || ip_homes
   [ -z "$OPERATOR_DIR" ] || OPERATOR_DIR="$(expand "$OPERATOR_DIR")"
   refuse_mnt
   [ -z "$DAILY_CRON" ] || [ "$SKIP_AN" -eq 1 ] || [ "$SERVER" = 1 ] || cron_path_ok "$AN_HOME/bin/daily_after_close.sh"   # refuse before anything is installed
@@ -671,7 +714,9 @@ summary() {
   [ "$SERVER" = 1 ] && note "SERVER path: Ubuntu $UB_VERSION; services run as '$SVC_USER'; every sudo/apt step is listed and asked before it runs (--dry-run lists them without running)"
   note "DataFeeder    $([ $SKIP_DF -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/DataFeeder   data: $FD_HOME/datafeeder")"
   note "NewsFeeder    $([ $SKIP_NF -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/NewsFeeder   data: $FD_HOME/newsfeeder")"
-  note "EventHub      $([ $SKIP_EH -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/EventHub   data: $FD_HOME/eventhub   port 8704 (SQLite only)")"
+  if [ "$PROFILE" = workstation ]; then note "EventHub      public hub (8704) is a Server component: not installed here; the PRIVATE hub (instance local, 8714) is below"
+  else note "EventHub      $([ $SKIP_EH -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/EventHub   data: $FD_HOME/eventhub   port 8704 (SQLite only)")"; fi
+  [ "$IP_WS" = 1 ] && note "EventHub      PRIVATE hub: $FEEDERS_DIR/EventHub   home: $LH_HOME   instance $LH_INSTANCE   127.0.0.1:$LH_PORT (SQLite only; never the Server's 8704/8804)"
   note "Analysts      $([ $SKIP_AN -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/Analysts   data: $AN_HOME   waker (needs rules, limits and a launcher from you before it wakes anything)")"
   if [ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ]; then
     note "  launchers     $([ $SKIP_LA -eq 1 ] && echo skipped || echo "-> $AN_HOME/bin, config $AN_HOME/config/launchers.env (paths filled; the S7_* politics keys stay empty unless you pass --analyst-model --counsel-model --analyst-budget-usd --timeout-s)")"
@@ -688,11 +733,11 @@ summary() {
     existing) note "storage: PostgreSQL server $PG_HOST:$PG_PORT as $PG_USER (databases $PG_DB_DF, $PG_DB_NF)$([ "$TSDB" = 1 ] && echo ' + TimescaleDB')" ;;
     install) [ "$SERVER" = 1 ] && note "storage: PostgreSQL installed here (PGDG), one least-privilege role per feeder (named like its database: $PG_DB_DF, $PG_DB_NF) on localhost$([ "$TSDB" = 1 ] && echo ' + TimescaleDB'); test databases ${PG_DB_DF}_test, ${PG_DB_NF}_test" || note "storage: PostgreSQL installed here, role $PG_USER on localhost (databases $PG_DB_DF, $PG_DB_NF)$([ "$TSDB" = 1 ] && echo ' + TimescaleDB')" ;;
   esac
-  note "Bearer token '$TOKEN_NAME' on both feeders (files under <data home>/secrets/, mode 600, never shown)"
-  [ $SKIP_EH -eq 0 ] && note "EventHub tokens: a publish token per feeder (eventhub-publish.token in the feeder's secrets), read+ack for trading ($FD_HOME/eventhub/secrets/eventhub.token)"
+  { [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ]; } && note "Bearer token '$TOKEN_NAME' on both feeders (files under <data home>/secrets/, mode 600, never shown)"
+  [ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && note "EventHub tokens: a publish token per feeder (eventhub-publish.token in the feeder's secrets), read+ack for trading ($FD_HOME/eventhub/secrets/eventhub.token)"
   [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && note "Registrar token: datafeeder.token (DataFeeder default read scope, made by DataFeeder's own CLI on instance $FI; the Registrar reads that path by default) and db.env (four DSNs), release.env (the release role's DSN, alone in its file) and test.env in $RG_HOME/secrets/, mode 600, never shown"
   [ $SKIP_AN -eq 0 ] && note "Analysts tokens (own files in $AN_HOME/secrets/): datafeeder.token and newsfeeder.token (service defaults: read), eventhub.token (read only), eventhub-manual.token (publish, source manual; used by idea submit|request), waker.token (read,ack; used only by the waker)"
-  note "trading price token 'trading': $TRADING_HOME_DIR/secrets/datafeeder.token"
+  [ $SKIP_TR -eq 0 ] && note "trading price token 'trading': $TRADING_HOME_DIR/secrets/datafeeder.token"
   [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ] || [ $SKIP_EH -eq 0 ] && note "instance of DataFeeder, NewsFeeder and EventHub (setup calls, tokens, daemons): $FI$([ "$FI" = default ] && [ "$SERVER" = 0 ] && echo ' (the programs default)')   DataFeeder port $DF_PORT"
   [ -n "$GROUPS_TXT" ] && note "ticker groups (EXAMPLE, NOT A RECOMMENDATION; survivorship bias; US-listed stocks and ETFs only): $(printf '%s\n' "$GROUPS_TXT" | awk '{printf "%s(%d) ", $1, NF-1}') -> DataFeeder lists on the scan level"
   [ -n "$DF_SYMBOLS" ] && note "DataFeeder history: $DF_SYMBOLS$([ $SKIP_RG -eq 0 ] && echo " + benchmark $BENCH") from the $HIST_PROVIDER adapter, $HIST_DAYS days (allow $HIST_DOMAIN; provider enabled with --backfill-days BEFORE the first collect; short histories extended by collect backfill with the daemon stopped around it)"
@@ -706,6 +751,7 @@ summary() {
     note "OpenCode MCP registration: $([ "$REGOC" = 1 ] && echo yes || echo no)   Claude Code: never used on this path"
     [ "$VERIFY_END" = 1 ] && note "verify at the end: yes (services, health, roles, Postgres + Timescale test suites on <db>_test)"
   fi
+  case "$PROFILE" in server|workstation|full) ip_plan ;; esac
   [ "$DRY" -eq 1 ] && note "dry run: nothing will change"
   if [ "$YES" -eq 0 ]; then yesno "Go ahead?" y || die "cancelled; nothing was changed"; fi
 }
@@ -1007,11 +1053,12 @@ mk_token() {
   asvc mkdir -p -m 700 "$(dirname "$file")"
   # an empty SCOPES keeps the service's own default: DataFeeder "read", NewsFeeder "read:untrusted" (the only scope its routes accept)
   local sc=(); [ -n "$scopes" ] && sc=(--scopes "$scopes")
+  local tf=(${FI_FLAG[@]+"${FI_FLAG[@]}"}); [ -z "$TOKEN_INST" ] || tf=(--instance "$TOKEN_INST")   # TOKEN_INST: the private hub's instance (local)
   # the token goes into the auth database of the instance the daemon serves: the same --instance as every other call (FI_FLAG)
   if [ -n "$source" ]; then
-    asvc "$cli" --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --source "$source" --file "$file"
+    asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --source "$source" --file "$file"
   else
-    asvc "$cli" --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --file "$file"
+    asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --file "$file"
   fi
 }
 
@@ -1037,16 +1084,21 @@ setup_analysts() {
   if [ $SKIP_DF -eq 0 ]; then
     must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
     mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" analysts "$sec/datafeeder.token" ""
+  elif [ "$IP_WS" = 1 ]; then note "Analysts: DataFeeder token not made here (a Server component): the Server's owner creates it; it belongs at $sec/datafeeder.token (commands: see the plan)"
   else note "Analysts: no DataFeeder token (DataFeeder skipped)"; fi
   if [ $SKIP_NF -eq 0 ]; then
     must_have "$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder"
     mk_token "$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder" "$FD_HOME/newsfeeder" analysts "$sec/newsfeeder.token" ""
+  elif [ "$IP_WS" = 1 ]; then note "Analysts: NewsFeeder token not made here (a Server component): it belongs at $sec/newsfeeder.token (commands: see the plan)"
   else note "Analysts: no NewsFeeder token (NewsFeeder skipped)"; fi
   if [ $SKIP_EH -eq 0 ]; then
-    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" analysts "$sec/eventhub.token" read
-    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" waker "$sec/waker.token" read,ack
+    # workstation/full: these three belong to the PRIVATE hub (instance local, 8714), never to the Server's hub (design.md WR3)
+    local ehh="$FD_HOME/eventhub"; if [ "$IP_WS" = 1 ]; then ehh="$LH_HOME"; TOKEN_INST="$LH_INSTANCE"; fi
+    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$ehh" analysts "$sec/eventhub.token" read
+    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$ehh" waker "$sec/waker.token" read,ack
     # `analysts idea submit|request` publishes with this one (source manual); without it "any ideas?" cannot be sent
-    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$FD_HOME/eventhub" eventhub-manual "$sec/eventhub-manual.token" publish manual
+    mk_token "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" "$ehh" eventhub-manual "$sec/eventhub-manual.token" publish manual
+    TOKEN_INST=""
   else note "Analysts: no EventHub tokens (EventHub skipped): the waker cannot run without them"; fi
   # the waker starts only when the person has set a launcher AND a rule (their decisions); otherwise it is left stopped and said so
   if [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && [ $SKIP_EH -eq 0 ]; then
@@ -1084,6 +1136,7 @@ setup_registrar() {
   if [ $SKIP_DF -eq 0 ]; then
     must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
     mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar "$sec/datafeeder.token" ""
+  elif [ "$IP_WS" = 1 ]; then note "Registrar: DataFeeder token not made here (a Server component): it belongs at $sec/datafeeder.token (commands: see the plan); predictor jobs cannot read prices until then"
   else note "Registrar: no DataFeeder token (DataFeeder skipped): predictor jobs cannot read prices"; fi
   if [ "$SEED_EX" = 1 ]; then registrar_seeds; else registrar_rules_check; fi
   note "nothing is scheduled: copy the cron or timer examples you want from docs/deploy_ubuntu.md (Registrar) and decide the times yourself"
@@ -1279,7 +1332,9 @@ finish() {
   [ $SKIP_RG -eq 0 ] && say "     Registrar   $RG_HOME/secrets/db.env (four connection strings), release.env (one), test.env (five), mode 600"
   [ $SKIP_TR -eq 0 ] && say "     trading     trading   $TRADING_HOME_DIR/secrets/datafeeder.token   (reads prices)"
   say "   Tokens expire (30 days by default, 90 at most): rotation is in docs/deploy_ubuntu.md (Token rotation)."
+  if [ "$PROFILE" = workstation ]; then say "   Private hub: 127.0.0.1:8714 (instance local); its token files are in $AN_HOME/secrets. The Server's tokens come from the Server's owner."; else
   say "   Use one as:  curl -H \"Authorization: Bearer \$(cat FILE)\" http://127.0.0.1:8703/v1/health   (8701 for news, 8704 for events)"
+  fi
   if [ "$SERVER" = 0 ] && { [ "$AN_HOME" != "$HOME/.analysts" ] || [ "$RG_HOME" != "$HOME/.registrar" ]; }; then
     say ""
     say "   You chose non-default homes for the Analysts or the Registrar; export them where you run their CLIs (bin/findaemon reads them from the environment):"
@@ -1301,6 +1356,9 @@ finish() {
     say "     - as the service account:  sudo -u $SVC_USER $FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder --home $FD_HOME/datafeeder providers list"
     say "     - the waker: set its five limits, a rule and a launcher (opencode run ...): $FEEDERS_DIR/Analysts/.venv/bin/analysts --home $AN_HOME waker status"
     say "     - checks:  ./setup.sh --verify    stop everything:  ./setup.sh uninstall    runbook: docs/deploy_ubuntu.md   smoke list: docs/linux_smoke.md"
+  elif [ "$PROFILE" = workstation ]; then
+    say "     - start the private hub (if not started): $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $LH_HOME --instance $LH_INSTANCE --port $LH_PORT start"
+    say "     - the Server's token files for the Analysts are the Server owner's to make (commands are in the plan); check again: ./setup.sh --profile workstation --verify"
   else
     say "     - start everything:  $INFRA_DIR/bin/findaemon start all    state and operational check:  $INFRA_DIR/bin/findaemon status   (or: check)"
     [ "$PG_MODE" != no ] && say "     - PostgreSQL is ON DEMAND: start it before the feeders and the Registrar jobs: $INFRA_DIR/bin/findaemon pg start   (stop, status)  (jobs never start it)"
@@ -1333,7 +1391,8 @@ fi
 [ $SKIP_DF -eq 0 ] && setup_feeder DataFeeder "$FEEDERS_DIR/DataFeeder" "$FD_HOME/datafeeder" "$WORK/df.dsn" data
 [ $SKIP_DF -eq 0 ] && [ -n "$DF_SYMBOLS" ] && setup_history
 [ $SKIP_NF -eq 0 ] && setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news
-[ $SKIP_EH -eq 0 ] && setup_eventhub
+[ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && setup_eventhub
+[ "$IP_WS" = 1 ] && setup_private_hub
 [ $SKIP_AN -eq 0 ] && setup_analysts
 [ $SKIP_RG -eq 0 ] && setup_registrar
 [ $SKIP_TR -eq 0 ] && setup_trading
@@ -1344,7 +1403,9 @@ wsl_report
 [ "$USE_FD" = 1 ] && start_all
 [ $SKIP_RG -eq 0 ] && [ "$FIRST_RUN" = 1 ] && registrar_first_run
 [ "$VERIFY_END" = 1 ] && verify_end
+[ "$IP_WS" = 1 ] && ip_verify
 finish
-if [ "$START" = 1 ] && [ "$NO_CHECK" = 0 ]; then op_check
+if [ "$PROFILE" = workstation ]; then note "no findaemon operational check: it looks for the Server's daemons, which are not installed by this profile (the Verification stage above is the check)"
+elif [ "$START" = 1 ] && [ "$NO_CHECK" = 0 ]; then op_check
 else note "no operational check (daemons not started here): bin/findaemon start all, then bin/findaemon check"; fi
 [ "$VERIFY_FAILED" -eq 0 ] && [ "$OP_FAILED" -eq 0 ]

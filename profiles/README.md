@@ -1,5 +1,7 @@
 # Saved settings profiles
 
+This folder is **not** `setup.sh --profile` (that chooses an install profile: server, workstation, full, wsl). Here a profile is a person's saved settings.
+
 A profile holds one person's choices that do not depend on a machine, so a new machine can be set up the same way.
 **It is not a recommendation and not a default.** Setup never applies a profile; it is applied only when you name it.
 Everyone who can read this repository can read what is in it.

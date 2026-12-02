@@ -64,7 +64,7 @@ For a server (systemd system units, a dedicated non-login account, local Postgre
 ./setup.sh uninstall                                                         # stop + disable the units, remove their files; data and backups are never touched
 ```
 
-`--profile server` = `--server` + PostgreSQL and TimescaleDB installed here (PGDG and Timescale apt repositories, shown and approved) + all six projects + systemd (enabled and started) +
+`--profile server` = `--server` + PostgreSQL and TimescaleDB installed here (PGDG and Timescale apt repositories, shown and approved) + the Server projects only (DataFeeder, NewsFeeder, EventHub; since the install profiles, the Analysts, Registrar and trading need `--include`, see Install profiles below) + systemd (enabled and started) +
 backups + a final verify. Roles come from the feeders' own `scripts/create_pg_role.sql` (least privilege, one per feeder, passwords typed at psql's hidden prompt, DSN files mode 600), the code
 goes to `/opt/findaemon`, data to `/var/lib/findaemon` (owner `findaemon`, secrets 700). Every `sudo` step is listed first and runs only on approval (`--yes` alone is refused; `--approve-sudo`
 after you read the dry run). No default is adopted: backup directory, off-box command (`--offbox-cmd`), scan time (`--scan-calendar`), token-expiry window (`--token-check-days`) and the OpenCode
@@ -75,6 +75,18 @@ endpoint/key/models (`--register-opencode --oc ...`) are yours. **No Claude Code
 - `docs/AGENT_PLAYBOOK.md`: staged runbook with gates for an agent doing the deployment; `bootstrap.sh`: first-run prerequisites
 - `docs/role_separation.md`: design (not approved, not built) for separating agents from services by Unix identity
 - `deploy/`: `systemd/` templates, `backup.sh`, `restore.sh`, `verify.sh`, `tokencheck.sh`, helpers, `opencode/` generator
+
+## Install profiles: `--profile server | workstation | full`
+
+An **install profile** says WHICH components one run installs. It is not the `profiles/` folder, which holds a person's **saved settings** (`bin/findaemon profile apply`, never applied by `setup.sh`). Always `--dry-run` first: it lists exactly what would happen, including what is not built.
+
+| Profile | Where | Installs | Needs |
+|---|---|---|---|
+| `--profile server` | Ubuntu server, sudo (each step asked) | PostgreSQL (+TimescaleDB), DataFeeder 8703, NewsFeeder 8701, EventHub 8704, service account, systemd units, backups, verify. **No Analysts, Registrar or trading** (Workstation components; `--include analysts\|registrar\|trading` adds them on purpose) | `--backup-dir` |
+| `--profile workstation` | the person's own machine, no sudo | Analysts, Registrar (PostgreSQL via `--postgres existing\|install`; install only on macOS), a PRIVATE EventHub (instance `local`, 127.0.0.1:8714, home `~/.eventhub-local`, `--local-hub-home`), launchers, links, Operator workspace. The Server's token commands are printed for its owner, never run | a Server on this machine (Mode L) |
+| `--profile full` | one machine, loopback (Mode L, no Proxy, no systemd) | the feeders and public EventHub 8704 plus everything of `workstation` | as above |
+
+Stages: 1 prerequisites and checkouts, 2 components, 3 tokens (never printed), 4 Verification (`./setup.sh --profile workstation --verify`; `--dry-run` lists the checks; a token file that is not mode 600 fails). **Not built, said in every plan:** Screener (S5), Proxy (S6, Remote mode), Server Operator (S11) and the onboarding script; the Workstation containers (`finn-workstation`, `finn-pg`, `compose.workstation.yml`: the native install is a development convenience); the Registrar publishing to the private hub. Details: `Blueprints/docs/install-profiles.md`. Test: `bash tests/test_install_profiles.sh`. `--profile wsl` is unchanged (a user-level WSL install of the old whole stack).
 
 ## WSL Ubuntu 24.04
 
@@ -190,6 +202,8 @@ bash tests/test_setup.sh        # the wizard path; also try /bin/bash (macOS bas
 bash tests/test_deploy.sh       # server path: unit templates, backup/restore of real SQLite files, token check, verify, dry-run/stubbed setup
 bash tests/test_findaemon.sh    # bin/findaemon (stubs), including the Registrar status row
 bash tests/test_opencode.sh     # the OpenCode generator
+bash tests/test_install_profiles.sh   # install profiles server/workstation/full
+bash tests/test_install_profiles.sh   # install profiles: server / workstation / full (dry runs, stubbed runs, verification stage)
 bash tests/test_stack.sh        # PostgreSQL on demand, the WSL profile and checks, launchers/links/Operator/cron steps, the new check rows
 bash tests/docker_ubuntu24.sh   # optional: the offline suites in ubuntu:24.04, only if a Docker daemon is already running (it starts nothing)
 ```

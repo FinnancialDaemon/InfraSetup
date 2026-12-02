@@ -466,8 +466,9 @@ sr() {  # sr ARGS...: a server-path run with every stub; HOME is a temp dir; std
     DATAFEEDER_URL="$S/src/DataFeeder" NEWSFEEDER_URL="$S/src/NewsFeeder" EVENTHUB_URL="$S/src/EventHub" ANALYSTS_URL="$S/src/Analysts" REGISTRAR_URL="$S/src/Registrar" TRADING_URL="$S/src/agentic_trading" \
     bash "$SU" "$@" < /dev/null > "$S/out" 2>&1
 }
+LEG="--include analysts --include registrar --include trading"   # the old bundle: Workstation parts on the Server only when named (see tests/test_install_profiles.sh for the narrow profile)
 SF="--findaemon-home $S/root/var/lib/findaemon --feeders-dir $S/root/opt/findaemon"
-sr --profile server --yes --dry-run $SF --backup-dir /srv/findaemon-backup --scan-calendar '*-*-* 21:30:00' --token-check-days 10 --offbox-cmd 'rclone copy SECRETREMOTE' --oc endpoint-url https://llm.example/v1 --oc key-file /srv/llm.key --oc model-operator m-op; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/findaemon-backup --scan-calendar '*-*-* 21:30:00' --token-check-days 10 --offbox-cmd 'rclone copy SECRETREMOTE' --oc endpoint-url https://llm.example/v1 --oc key-file /srv/llm.key --oc model-operator m-op; rc=$?
 check "dry run succeeds and executes NOTHING (no sudo/apt/systemctl call, no project script, no clone)" \
   '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && [ ! -e "$S/root/opt/findaemon/DataFeeder" ]'
 check "dry run shows every apt step" 'grep -q "sudo apt-get update" "$S/out" && grep -q "sudo apt-get install -y .*git" "$S/out" && grep -q "sudo apt-get install -y postgresql-16 postgresql-client-16" "$S/out" && grep -q "apt-get install -y timescaledb-2-postgresql-16" "$S/out"'
@@ -494,35 +495,35 @@ check "with --register-opencode the feeders and EventHub get a read-only mcp tok
 check "the OpenCode hook passes the three required values through and the layout (--code-dir, --data-home), no defaults of its own" 'grep -q "gen_opencode_config.sh --endpoint-url https://llm.example/v1 --key-file /srv/llm.key --model-operator m-op --code-dir .*/opt/findaemon --data-home .*/var/lib/findaemon" "$S/out"'
 check "the off-box command and no token/DSN/password is printed anywhere" '! grep -q "SECRETREMOTE" "$S/out" && ! grep -qE "eh_[0-9a-f]{8}|postgres(ql)?://[a-z]+:" "$S/out"'
 check "without --approve-sudo a real --yes run refuses the sudo steps and changes nothing" \
-  'sr --profile server --yes $SF --backup-dir /srv/findaemon-backup; rc=$?; [ $rc -ne 0 ] && grep -q "does not approve them" "$S/out" && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ]'
-OSREL="$S/os-release-2204" sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
+  'sr --profile server $LEG --yes $SF --backup-dir /srv/findaemon-backup; rc=$?; [ $rc -ne 0 ] && grep -q "does not approve them" "$S/out" && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ]'
+OSREL="$S/os-release-2204" sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 check "22.04 without Python 3.12 explains deadsnakes and lists the PPA step (here python3.12 is stubbed, so it is not needed)" '[ $rc -eq 0 ]'
 mv "$S/bin/python3.12" "$S/bin/python3.12.off"
-OSREL="$S/os-release-2204" PATH="/usr/bin:/bin" sr --profile server --yes --dry-run $SF --backup-dir /srv/b 2>/dev/null; rc=$?
-OSREL="$S/os-release-2204" INFRA_NOPY=1 sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
+OSREL="$S/os-release-2204" PATH="/usr/bin:/bin" sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b 2>/dev/null; rc=$?
+OSREL="$S/os-release-2204" INFRA_NOPY=1 sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 mv "$S/bin/python3.12.off" "$S/bin/python3.12"
 check "(22.04 path) the dry run still works" '[ $rc -eq 0 ]'
 mkdir -p "$S/dp"; printf '#!/bin/sh\ncase "$1" in -l) echo "ii  postgresql-16 16.4 amd64 x" ;; esac\nexit 0\n' > "$S/dp/dpkg"; chmod +x "$S/dp/dpkg"
-PATH="$S/dp:$PATH" sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
+PATH="$S/dp:$PATH" sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 check "server path with PostgreSQL ALREADY installed: no 'systemctl disable postgresql' (boot behaviour untouched, said so), no apt install of it" \
   '[ $rc -eq 0 ] && ! grep -q "systemctl disable postgresql" "$S/out" && ! grep -q "systemctl enable postgresql" "$S/out" && ! grep -q "apt-get install -y postgresql-16" "$S/out" && grep -q "already installed: whether it starts at boot is left untouched" "$S/out"'
-sr --profile server --yes --dry-run $SF --backup-dir /srv/b --postgres-boot; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b --postgres-boot; rc=$?
 check "--postgres-boot keeps the old behaviour on the server profile (systemctl enable postgresql shown, no disable)" '[ $rc -eq 0 ] && grep -q "systemctl enable postgresql" "$S/out" && ! grep -q "systemctl disable postgresql" "$S/out"'
-OSREL="$S/os-release-deb" sr --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
+OSREL="$S/os-release-deb" sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 check "a non-Ubuntu system is refused with a clear message" '[ $rc -ne 0 ] && grep -q "supports Ubuntu" "$S/out"'
-sr --profile server --yes --dry-run $SF; rc=$?
+sr --profile server $LEG --yes --dry-run $SF; rc=$?
 check "the profile without --backup-dir is refused (backups need a person-chosen directory)" '[ $rc -ne 0 ] && grep -q "backup-dir" "$S/out"'
-sr --profile server --yes --dry-run $SF --backup-dir /home/me/bk; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /home/me/bk; rc=$?
 check "a backup dir under /home is refused for the units (ProtectHome)" '[ $rc -ne 0 ] && grep -q "outside /home" "$S/out"'
-sr --profile server --yes --dry-run $SF --backup-dir /srv/b --scan-calendar 'x; rm -rf /'; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b --scan-calendar 'x; rm -rf /'; rc=$?
 check "calendar expressions with shell characters are refused" '[ $rc -ne 0 ]'
 sr --systemd --yes --dry-run; rc=$?
 check "--systemd without --server is refused" '[ $rc -ne 0 ]'
 
-sr --profile server --yes --dry-run $SF --backup-dir /srv/b --skip registrar; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b --skip registrar; rc=$?
 check "--skip registrar on the server profile: no clone, no roles, no steps, and verify is told to skip it" \
   '[ $rc -eq 0 ] && ! grep -q "git clone .*Registrar" "$S/out" && ! grep -q "Registrar/scripts" "$S/out" && ! grep -q "registrar/secrets" "$S/out" && grep "verify.sh --home" "$S/out" | grep -q -- "--skip registrar"'
-sr --profile server --yes --dry-run $SF --backup-dir /srv/b --pg-db-registrar recdb; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b --pg-db-registrar recdb; rc=$?
 check "--pg-db-registrar names the database and its _test sibling" '[ $rc -eq 0 ] && grep -q "dbname=recdb -v set_password=1" "$S/out" && grep -q "recdb_test" "$S/out"'
 sr --verify --dry-run $SF --skip registrar; rc=$?
 check "setup.sh --verify --skip registrar passes the skip through" '[ $rc -eq 0 ] && grep -q -- "--skip registrar" "$S/out"'
@@ -583,7 +584,7 @@ check "setup.sh --verify (dry run) names the verify script with the home and the
 
 # the real-run pieces on the server path: the units run the programs' own "default" instance, so no --instance is passed; the history
 # and Registrar steps run as the service user; the operational check runs in server mode; findaemon start is not used (systemd starts)
-sr --profile server --yes --dry-run $SF --backup-dir /srv/findaemon-backup --symbols aapl,msft --registrar-seed-examples --first-run; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/findaemon-backup --symbols aapl,msft --registrar-seed-examples --first-run; rc=$?
 check "server dry run with --symbols: the history steps run as the service user, in order: allow domain, enable cboe with backfill, watch (benchmark added), collect once" \
   '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && a=$(grep -n "sudo -u findaemon -H .*/DataFeeder/.venv/bin/datafeeder --home .*/datafeeder domains allow cdn-api.cboe.com" "$S/out" | head -n1 | cut -d: -f1) && b=$(grep -n "providers enable cboe --interval 86400 --backfill-days 3300" "$S/out" | head -n1 | cut -d: -f1) && c=$(grep -n "watch add AAPL MSFT SPY" "$S/out" | head -n1 | cut -d: -f1) && d=$(grep -n "datafeeder .*collect once" "$S/out" | head -n1 | cut -d: -f1) && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ]'
 check "server: no --instance anywhere for the feeders (the systemd units run default), the plan says so" '! grep "bin/datafeeder\|bin/newsfeeder\|bin/eventhub\|/DataFeeder/setup.sh\|/NewsFeeder/setup.sh\|/EventHub/setup.sh" "$S/out" | grep "^+ " | grep -v "trading init" | grep -q -- "--instance" && grep -q "instance of DataFeeder, NewsFeeder and EventHub .*: default" "$S/out"'
@@ -591,7 +592,7 @@ check "server: the Registrar seeds and first run run as the service user, under 
   'grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar .*/registrar rules add --from .*/registrar/config/rules.json" "$S/out" && grep -q "gate set --from .*/Registrar/examples/gate_example.json" "$S/out" && grep -q "sudo -u findaemon -H env REGISTRAR_HOME=.*/registrar DATAFEEDER_URL=.* .*/predictor replay --predictor null_random" "$S/out" && grep -q "EXAMPLE politics" "$S/out"'
 check "server: the operational check runs in server mode at the end (bin/findaemon --mode server ... check); no findaemon start (systemd starts the target)" \
   'grep -q "bin/findaemon --mode server --instance default check" "$S/out" && ! grep -q "findaemon.* start all" "$S/out"'
-sr --profile server --yes --dry-run $SF --backup-dir /srv/findaemon-backup --registrar-home /x/reg; rc=$?
+sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/findaemon-backup --registrar-home /x/reg; rc=$?
 check "server: --registrar-home is refused (its data lives under the findaemon home)" '[ $rc -ne 0 ] && grep -q "registrar-home is not for the server path" "$S/out"'
 
 # ---------------------------------------------------------------------------------------------------------------

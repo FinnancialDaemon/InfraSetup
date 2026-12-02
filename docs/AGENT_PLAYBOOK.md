@@ -69,6 +69,8 @@ Re-running `./bootstrap.sh --dry-run` must now say everything is present.
 
 ## Stage 2: PostgreSQL and TimescaleDB
 
+**Scope note:** `--profile server` installs only the Server components (DataFeeder, NewsFeeder, EventHub, PostgreSQL, units, backup). Analysts, Registrar and trading are Workstation components: they are installed only with `--include analysts|registrar|trading`, and `--scan-calendar` needs `--include analysts`. For the person's own machine use `--profile workstation` or `--profile full` (README, Install profiles).
+
 `setup.sh --profile server` installs and prepares PostgreSQL and TimescaleDB, creates least-privilege roles with the projects' DBA scripts and writes the DSN files (mode 600, owned by `findaemon`) under each `secrets/`. It is one script, so Stages 2 to 5 and 7 are one real run after GATE 2; you check each stage with its own Verify afterwards. If the person wants a real pause between stages, ask them to run `./setup.sh --help` with you and use `--skip` / `--postgres` pieces that exist in this version (not verified).
 
 **Do:** `./setup.sh --profile server --backup-dir <backup dir> [--offbox-cmd <cmd>] [--scan-calendar <expr>] [--token-check-days <N>] [--register-opencode] --dry-run`. Read the whole plan with the person (every `sudo` line, the TimescaleDB apt repository, the roles, the units). Then the same without `--dry-run`, answering the prompts together.
