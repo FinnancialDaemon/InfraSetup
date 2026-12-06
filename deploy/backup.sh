@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FinnancialDaemon backup: every SQLite database (online, with the sqlite3 backup API) and a pg_dump of each feeder's
-# PostgreSQL database, into a new time-stamped folder under a directory YOU choose, with a SHA-256 manifest.
+# and of the Screener's PostgreSQL database, into a new time-stamped folder under a directory YOU choose, with a SHA-256 manifest.
 # The Registrar (if installed) goes FIRST, because its `registrar` schema is the permanent, append-only record and cannot be
 # rebuilt: one pg_dump of its whole database (schemas registrar and predictor) as registrar_owner, from secrets/db.env, plus a copy
 # of its filings archive (<home>/registrar/filings/*.json, the bundles the evidence references point to). If that dump fails the
@@ -48,7 +48,7 @@ if [ -e "$SNAP" ] || [ -e "$PART" ]; then die "$SNAP already exists; nothing was
 DBS="$(find "$HOME_DIR" -maxdepth 5 -type f \( -name events.db -o -name market.db -o -name news.db -o -name analysts.db -o -name '*-auth.db' \) \
   -not -path '*/secrets/*' 2>/dev/null | sort)"
 DSNS=""
-for p in datafeeder newsfeeder; do
+for p in datafeeder newsfeeder screener; do   # screener: its own least-privilege role, from <home>/screener/secrets/pg.dsn (no secret is copied)
   [ -f "$HOME_DIR/$p/secrets/pg.dsn" ] && DSNS="$DSNS $HOME_DIR/$p/secrets/pg.dsn"
 done
 RGENV="$HOME_DIR/registrar/secrets/db.env"; RGVAR=REGISTRAR_OWNER_DSN

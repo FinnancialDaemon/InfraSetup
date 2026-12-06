@@ -7,7 +7,7 @@
 #     --code-dir   where the checkouts are (default /opt/findaemon)
 #     --user       the service user that owns the secrets; commands that read them run as it with sudo (default findaemon;
 #                  empty string = run as the current user, for a single-user setup)
-#     --skip NAME  datafeeder, newsfeeder, eventhub, analysts or registrar
+#     --skip NAME  datafeeder, newsfeeder, eventhub, screener, analysts or registrar (screener is skipped on its own when <home>/screener does not exist)
 #     --no-tests   skip the test suites (they take a minute)
 #   The test DSNs are read from <home>/<feeder>/secrets/pg-test.dsn (mode 600, made by setup.sh from the DBA role script with
 #   dbname <db>_test) and handed to pytest through the environment (DATAFEEDER_TEST_PG_DSN / NEWSFEEDER_TEST_PG_DSN) by
@@ -42,9 +42,10 @@ skp()  { NSKIP=$((NSKIP + 1)); echo "skip  - $*"; }
 skipped() { case "$SKIP" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 as_svc() { if [ -z "$SVC" ] || [ "$(id -un)" = "$SVC" ]; then "$@"; else sudo -u "$SVC" "$@"; fi; }
 scrub() { sed -E 's#postgres(ql)?://[^[:space:]"'"'"']*#postgresql://***#g'; }
+as_svc test -d "$HOME_DIR/screener" 2>/dev/null || SKIP="${SKIP}screener "
 
 echo "== services"
-for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder waker:analysts; do
+for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:screener waker:analysts; do
   unit="${u%%:*}"; proj="${u##*:}"
   skipped "$proj" && { skp "findaemon-$unit (skipped)"; continue; }
   if command -v systemctl >/dev/null 2>&1; then
@@ -54,7 +55,7 @@ for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder waker:ana
 done
 
 echo "== health (must say ready)"
-for e in eventhub:8704 newsfeeder:8701 datafeeder:8703; do
+for e in eventhub:8704 newsfeeder:8701 datafeeder:8703 screener:8705; do
   proj="${e%%:*}"; port="${e##*:}"
   skipped "$proj" && { skp "$proj health (skipped)"; continue; }
   body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/v1/health" 2>/dev/null || true)"
@@ -63,7 +64,7 @@ for e in eventhub:8704 newsfeeder:8701 datafeeder:8703; do
 done
 
 echo "== PostgreSQL roles and test suites"
-for e in datafeeder:DATAFEEDER:DataFeeder newsfeeder:NEWSFEEDER:NewsFeeder; do
+for e in datafeeder:DATAFEEDER:DataFeeder newsfeeder:NEWSFEEDER:NewsFeeder screener:SCREENER:Screener; do
   proj="${e%%:*}"; rest="${e#*:}"; envp="${rest%%:*}"; dir="${rest##*:}"
   skipped "$proj" && { skp "$proj postgres (skipped)"; continue; }
   sec="$HOME_DIR/$proj/secrets"

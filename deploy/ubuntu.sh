@@ -183,8 +183,8 @@ server_account() {
     plan_add useradd --system --user-group --home-dir "$FD_HOME" --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
   fi
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"
-  for p in datafeeder newsfeeder eventhub analysts registrar; do
-    case "$p" in datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
+  for p in datafeeder newsfeeder eventhub screener analysts registrar; do
+    case "$p" in screener) [ $SKIP_SC -eq 1 ] && continue ;; datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
       eventhub) [ $SKIP_EH -eq 1 ] && continue ;; analysts) [ $SKIP_AN -eq 1 ] && continue ;; registrar) [ $SKIP_RG -eq 1 ] && continue ;; esac
     plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p"
     plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p/secrets"
@@ -308,6 +308,7 @@ server_roles() {
   say "   CONNECT+CREATE on its own database; a second database <db>_test is made for the test suites (the role is the same)."
   [ $SKIP_DF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_DF -v dbname=$PG_DB_DF -v set_password=1$([ "$TSDB" = 1 ] && echo ' -v with_timescaledb=1') -f DataFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_DF}_test)" "pg_make_role DataFeeder $PG_DB_DF datafeeder"
   [ $SKIP_NF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_NF -v dbname=$PG_DB_NF -v set_password=1 -f NewsFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_NF}_test)" "pg_make_role NewsFeeder $PG_DB_NF newsfeeder"
+  [ $SKIP_SC -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_SC -v dbname=$PG_DB_SC -v set_password=1 -f Screener/scripts/create_pg_role.sql   (then the same for ${PG_DB_SC}_test)" "pg_make_role Screener $PG_DB_SC screener"
   [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
   if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
@@ -315,15 +316,16 @@ server_roles() {
 
 # ---------------------------------------------------------------------------------------------------------------
 # systemd
-UNITS_SVC="eventhub datafeeder newsfeeder waker"
+UNITS_SVC="eventhub datafeeder newsfeeder screener waker"
 render_unit() {   # render_unit TEMPLATE DEST
   sed -e "s#@FINDAEMON_HOME@#$FD_HOME#g" -e "s#@CODE_DIR@#$FEEDERS_DIR#g" -e "s#@USER@#$SVC_USER#g" \
       -e "s#@BACKUP_DIR@#$BACKUP_DIR#g" -e "s#@BACKUP_CALENDAR@#$BACKUP_CAL#g" -e "s#@SCAN_CALENDAR@#$SCAN_CAL#g" \
-      -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" "$1" > "$2"
+      -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
+      -e "s#@SCREENER_RUN_CALENDAR@#$SC_RUN_CAL#g" -e "s#@SCREENER_GRADE_CALENDAR@#$SC_GRADE_CAL#g" -e "s#@SCREENER_DROP_CALENDAR@#$SC_DROP_CAL#g" "$1" > "$2"
 }
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
-    eventhub) [ $SKIP_EH -eq 0 ] ;; datafeeder) [ $SKIP_DF -eq 0 ] ;; newsfeeder) [ $SKIP_NF -eq 0 ] ;;
+    eventhub) [ $SKIP_EH -eq 0 ] ;; datafeeder) [ $SKIP_DF -eq 0 ] ;; newsfeeder) [ $SKIP_NF -eq 0 ] ;; screener) [ $SKIP_SC -eq 0 ] ;;
     waker) [ $SKIP_AN -eq 0 ] && [ $SKIP_EH -eq 0 ] ;;
   esac
 }
@@ -349,6 +351,13 @@ server_systemd() {
   if [ -n "$SCAN_CAL" ] && unit_wanted waker; then
     for f in findaemon-scan.service findaemon-scan.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
+  # Screener job timers: only for a calendar the owner gave (no default schedule exists); the job service units come with their timer
+  for j in run grade drop; do
+    cal=""; case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
+    if [ -n "$cal" ] && unit_wanted screener; then
+      for f in findaemon-screener-$j.service findaemon-screener-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+    fi
+  done
   if [ -n "$TOKEN_DAYS" ]; then
     for f in findaemon-tokencheck.service findaemon-tokencheck.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
@@ -358,6 +367,7 @@ server_systemd() {
   for u in $UNITS_SVC; do unit_wanted "$u" && en="$en findaemon-$u.service"; done
   case "$files" in *findaemon-backup.timer*) en="$en findaemon-backup.timer" ;; esac
   case "$files" in *findaemon-scan.timer*) en="$en findaemon-scan.timer" ;; esac
+  for j in run grade drop; do case "$files" in *findaemon-screener-$j.timer*) en="$en findaemon-screener-$j.timer" ;; esac; done
   case "$files" in *findaemon-tokencheck.timer*) en="$en findaemon-tokencheck.timer" ;; esac
   # shellcheck disable=SC2086
   plan_add systemctl enable $en
@@ -370,10 +380,12 @@ server_systemd() {
   sudoize_plan
   plan_run "systemd units"
   if [ -z "$BACKUP_DIR" ]; then note "no backup timer: pass --backup-dir DIR to get one (no default)"; fi
+  for j in run grade drop; do case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
+    if [ $SKIP_SC -eq 0 ] && [ -z "$cal" ]; then note "no Screener $j timer: pass --screener-$j-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; the job exits 4 until its profile and settings exist anyway)"; fi; done
   if [ -z "$SCAN_CAL" ]; then note "no scan timer: pass --scan-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"; fi
 }
 
-ALL_UNITS="findaemon-backup.timer findaemon-scan.timer findaemon-tokencheck.timer findaemon.target findaemon-waker.service findaemon-newsfeeder.service findaemon-datafeeder.service findaemon-eventhub.service findaemon-backup.service findaemon-scan.service findaemon-tokencheck.service"
+ALL_UNITS="findaemon-screener-run.timer findaemon-screener-grade.timer findaemon-screener-drop.timer findaemon-screener.service findaemon-screener-run.service findaemon-screener-grade.service findaemon-screener-drop.service findaemon-backup.timer findaemon-scan.timer findaemon-tokencheck.timer findaemon.target findaemon-waker.service findaemon-newsfeeder.service findaemon-datafeeder.service findaemon-eventhub.service findaemon-backup.service findaemon-scan.service findaemon-tokencheck.service"
 server_remove() {
   step "Remove the systemd units (data, users, backups and secrets are NOT touched)"
   plan_reset
@@ -383,7 +395,7 @@ server_remove() {
   done
   [ -n "$present" ] || { note "no findaemon units are installed"; return 0; }
   for u in $present; do
-    case "$u" in *.service) case "$u" in findaemon-backup.service|findaemon-scan.service|findaemon-tokencheck.service) continue ;; esac ;; esac
+    case "$u" in *.service) case "$u" in findaemon-backup.service|findaemon-scan.service|findaemon-tokencheck.service|findaemon-screener-run.service|findaemon-screener-grade.service|findaemon-screener-drop.service) continue ;; esac ;; esac
     plan_add systemctl disable --now "$u"
   done
   for u in $present; do plan_add rm -f "$UNIT_DIR/$u"; done

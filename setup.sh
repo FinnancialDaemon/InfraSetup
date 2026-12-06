@@ -103,8 +103,8 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
                         (design.md 5.1): this is a native install. A verification stage runs at the end (and with --verify)
   --profile full        Server and Workstation on ONE machine over loopback (Mode L, no Proxy, no systemd, no sudo): the feeders and public
                         EventHub (8704) plus everything of --profile workstation (private hub 8714)
-  --include PART        with --profile server only: also install analysts, registrar or trading on the Server (repeatable; they are Workstation
-                        components and not part of the Server profile of design.md 4.3)
+  --include PART        with --profile server only: also install screener (S5, 8705; a Server component, opt-in until its repository has a
+                        remote), or analysts, registrar or trading (Workstation components, not part of the Server profile of design.md 4.3); repeatable
   --local-hub-home DIR  workstation/full: home of the private hub (default ~/.eventhub-local; must not be inside the Server's data home)
                         NOTE: "--profile" chooses an INSTALL profile (which components). The folder profiles/ holds saved settings of a person
                         (see profiles/README.md): a different thing, never applied by setup.sh
@@ -120,6 +120,9 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
   --backup-dir DIR      where nightly backups go (required for backups, no default); --backup-calendar EXPR (default: *-*-* 03:15:00)
   --offbox-cmd CMD      run after each local backup, e.g. an rclone or scp command (no default; stored in /etc/findaemon/offbox.cmd)
   --scan-calendar EXPR  systemd OnCalendar for `analysts waker scan` (no default; empty = no scan timer)
+  --screener-run-calendar EXPR | --screener-grade-calendar EXPR | --screener-drop-calendar EXPR
+                        systemd OnCalendar of the Screener's run, grade and drop jobs (no defaults: no calendar, no timer; needs --include screener)
+  --pg-db-screener NAME database and role name of the Screener (default: screener)
   --token-check-days N  daily check that no token expires within N days (no default; empty = no check)
   --register-opencode   run deploy/opencode/gen_opencode_config.sh (OpenCode config; server path). It needs your endpoint, key file and
                         operator model: --oc endpoint-url URL --oc key-file FILE --oc model-operator NAME (asked when missing; no defaults).
@@ -148,12 +151,13 @@ FD_HOME="${FINDAEMON_HOME:-$HOME/.findaemon}"
 TRADING_HOME_DIR="${TRADING_HOME:-$HOME/.trading}"
 INSTANCE="paper"
 PG_MODE=""            # empty = ask; no | existing | install
-PG_HOST=""; PG_PORT=""; PG_USER=""; PG_DB_DF="datafeeder"; PG_DB_NF="newsfeeder"; PG_DB_RG="registrar"; PG_ADMIN=""; TSDB=""
+PG_HOST=""; PG_PORT=""; PG_USER=""; PG_DB_DF="datafeeder"; PG_DB_NF="newsfeeder"; PG_DB_RG="registrar"; PG_DB_SC="screener"; PG_ADMIN=""; TSDB=""
 TOKEN_NAME="agents"; CONTACT=""; START=""; REGMCP=""
 FEEDER_INSTANCE=""; FI="default"; FI_FLAG=(); OPERATE=0; USE_FD=0; NO_CHECK=0; OP_FAILED=0
 GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BENCH="SPY"; SEED_EX=0; FIRST_RUN=0
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
-SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0
+SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
+SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""
 YES=0; DRY=0
 INCLUDES=""; IP_WS=0; LH_HOME_OPT=""; LH_HOME=""; IP_RG_WHY=""; TOKEN_INST=""
 PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="findaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
@@ -171,6 +175,7 @@ URL_RG="${REGISTRAR_URL:-https://github.com/FinnancialDaemon/Registrar.git}"
 URL_DF="${DATAFEEDER_URL:-https://github.com/FinnancialDaemon/DataFeeder.git}"
 URL_NF="${NEWSFEEDER_URL:-https://github.com/FinnancialDaemon/NewsFeeder.git}"
 URL_EH="${EVENTHUB_URL:-https://github.com/FinnancialDaemon/EventHub.git}"
+URL_SC="${SCREENER_URL:-https://github.com/FinnancialDaemon/Screener.git}"   # placeholder by the sibling pattern: the Screener has no remote yet; set SCREENER_URL
 URL_TR="${TRADING_URL:-https://github.com/bsdero/agentic_trading.git}"
 
 uname_s() { printf '%s' "${INFRA_UNAME_S:-$(uname -s)}"; }   # INFRA_UNAME_S: for the tests only
@@ -205,7 +210,7 @@ while [ $# -gt 0 ]; do
     --findaemon-home) need "$@"; FD_HOME="$2"; HOME_SET=1; shift ;;
     --trading-home) need "$@"; TRADING_HOME_DIR="$2"; TRHOME_SET=1; shift ;;
     --profile) need "$@"; case "$2" in server|workstation|full|wsl) PROFILE="$2" ;; *) die "--profile takes: server, workstation, full or wsl" ;; esac; shift ;;
-    --include) need "$@"; case "$2" in analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes analysts, registrar or trading" ;; esac; shift ;;
+    --include) need "$@"; case "$2" in screener|analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes screener, analysts, registrar or trading" ;; esac; shift ;;
     --local-hub-home) need "$@"; LH_HOME_OPT="$2"; shift ;;
     --analysts-home) need "$@"; AN_HOME_OPT="$2"; shift ;;
     --pg-version) need "$@"; PG_VERSION_OPT="$2"; shift ;;
@@ -232,6 +237,10 @@ while [ $# -gt 0 ]; do
     --offbox-cmd) need "$@"; OFFBOX_CMD="$2"; shift ;;
     --scan-calendar) need "$@"; SCAN_CAL="$2"; shift ;;
     --token-check-days) need "$@"; TOKEN_DAYS="$2"; shift ;;
+    --screener-run-calendar) need "$@"; SC_RUN_CAL="$2"; shift ;;
+    --screener-grade-calendar) need "$@"; SC_GRADE_CAL="$2"; shift ;;
+    --screener-drop-calendar) need "$@"; SC_DROP_CAL="$2"; shift ;;
+    --pg-db-screener) need "$@"; PG_DB_SC="$2"; shift ;;
     --register-opencode) REGOC=1 ;;
     --oc) [ $# -ge 3 ] || die "--oc takes FLAG VALUE (e.g. --oc endpoint-url https://host/v1)"
       case "$2" in endpoint-url|key-file|provider-id|model-operator|model-coder|model-reviewer|model-tester|model-researcher|model-analyst|analyst-prompt|model-counsel|counsel-prompt|provider2-id|endpoint2-url|key2-file|instance|out-dir) ;;
@@ -267,9 +276,9 @@ $(parse_groups < "$2")"; shift ;;
     --registrar-home) need "$@"; RG_HOME_OPT="$2"; shift ;;
     --register-mcp) REGMCP=1 ;;
     --skip) need "$@"
-      case "$2" in datafeeder) SKIP_DF=1 ;; newsfeeder) SKIP_NF=1 ;; eventhub) SKIP_EH=1 ;; trading) SKIP_TR=1 ;; analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;;
+      case "$2" in datafeeder) SKIP_DF=1 ;; newsfeeder) SKIP_NF=1 ;; eventhub) SKIP_EH=1 ;; trading) SKIP_TR=1 ;; analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;; screener) SKIP_SC=1 ;;
         launchers) SKIP_LA=1 ;; operator) SKIP_OP=1 ;;
-        *) die "--skip takes datafeeder, newsfeeder, eventhub, analysts, registrar, trading, launchers or operator" ;; esac; shift ;;
+        *) die "--skip takes datafeeder, newsfeeder, eventhub, screener, analysts, registrar, trading, launchers or operator" ;; esac; shift ;;
     --yes|--non-interactive) YES=1 ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -331,12 +340,15 @@ if [ "$PROFILE" = server ]; then
   [ -z "$PG_MODE" ] && PG_MODE=install
   [ "$PG_MODE" = install ] || die "--profile server installs PostgreSQL here: drop --postgres $PG_MODE"
   # design.md 4.3: the Server profile is the Server's components; the Workstation's (Analysts W4/W5, Registrar W7, trading) stay off it unless named
+  case " $INCLUDES " in *" screener "*) SKIP_SC=0 ;; esac
   for p in analysts registrar trading; do
     case " $INCLUDES " in *" $p "*) ;; *) case "$p" in analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;; trading) SKIP_TR=1 ;; esac ;; esac
   done
   [ "$SKIP_RG" = 0 ] || IP_RG_WHY="not part of the Server profile (a Workstation component, W7); --include registrar adds it"
+  [ "$SKIP_SC" = 1 ] && [ -n "$SC_RUN_CAL$SC_GRADE_CAL$SC_DROP_CAL" ] && die "--screener-*-calendar needs --include screener"
   [ "$SKIP_AN" = 1 ] && [ -n "$SCAN_CAL" ] && die "--scan-calendar requests the Analysts' daily scan: the Analysts are a Workstation component, not in the Server profile (add --include analysts)"
 fi
+[ "$SKIP_SC" = 1 ] || [ "$PG_MODE" != no ] || die "the Screener is PostgreSQL only: do not combine --include screener with --postgres no"
 if [ "$PG_MODE" = install ]; then   # on Linux the installed server comes with the service account and the DBA-script roles; the wsl profile is user-level
   [ "$(uname_s)" = Linux ] && [ "$PROFILE" != wsl ] && [ "$IP_WS" = 0 ] && SERVER=1
 fi
@@ -439,7 +451,7 @@ fi
 if [ "$MODE" = verify ]; then
   va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER")
   [ $SKIP_DF -eq 1 ] && va+=(--skip datafeeder); [ $SKIP_NF -eq 1 ] && va+=(--skip newsfeeder)
-  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar)
+  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar); [ $SKIP_SC -eq 1 ] && va+=(--skip screener)
   echo "+ $DEPLOY_DIR/verify.sh ${va[*]}"
   [ "$DRY" -eq 1 ] && exit 0
   exec "$DEPLOY_DIR/verify.sh" "${va[@]}"
@@ -701,7 +713,7 @@ EOG
   if [ $SKIP_RG -eq 1 ] && { [ "$SEED_EX" = 1 ] || [ "$FIRST_RUN" = 1 ]; }; then note "--registrar-seed-examples / --first-run ignored: the Registrar is skipped"; SEED_EX=0; FIRST_RUN=0; fi
   if [ "$PG_MODE" != no ]; then
     local v
-    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"}; do
+    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"} $([ $SKIP_SC -eq 1 ] || echo "$PG_DB_SC"); do
       printf '%s' "$v" | grep -qE '^[a-z_][a-z0-9_]{0,62}$' || die "PostgreSQL role and database names: lowercase letters, digits and _ only (got '$v')"
     done
     printf '%s' "$PG_PORT" | grep -qE '^[0-9]+$' || die "PostgreSQL port must be a number"
@@ -717,6 +729,7 @@ summary() {
   if [ "$PROFILE" = workstation ]; then note "EventHub      public hub (8704) is a Server component: not installed here; the PRIVATE hub (instance local, 8714) is below"
   else note "EventHub      $([ $SKIP_EH -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/EventHub   data: $FD_HOME/eventhub   port 8704 (SQLite only)")"; fi
   [ "$IP_WS" = 1 ] && note "EventHub      PRIVATE hub: $FEEDERS_DIR/EventHub   home: $LH_HOME   instance $LH_INSTANCE   127.0.0.1:$LH_PORT (SQLite only; never the Server's 8704/8804)"
+  [ $SKIP_SC -eq 0 ] && note "Screener      $FEEDERS_DIR/Screener   data: $FD_HOME/screener   127.0.0.1:8705 (PostgreSQL only: database $PG_DB_SC + ${PG_DB_SC}_test; timers only for the calendars you give)"
   note "Analysts      $([ $SKIP_AN -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/Analysts   data: $AN_HOME   waker (needs rules, limits and a launcher from you before it wakes anything)")"
   if [ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ]; then
     note "  launchers     $([ $SKIP_LA -eq 1 ] && echo skipped || echo "-> $AN_HOME/bin, config $AN_HOME/config/launchers.env (paths filled; the S7_* politics keys stay empty unless you pass --analyst-model --counsel-model --analyst-budget-usd --timeout-s)")"
@@ -898,6 +911,7 @@ preclone() {  # server path: every checkout first, because the DBA scripts live 
   [ $SKIP_DF -eq 0 ] && clone_if_missing DataFeeder "$URL_DF" "$FEEDERS_DIR/DataFeeder"
   [ $SKIP_NF -eq 0 ] && clone_if_missing NewsFeeder "$URL_NF" "$FEEDERS_DIR/NewsFeeder"
   [ $SKIP_EH -eq 0 ] && clone_if_missing EventHub "$URL_EH" "$FEEDERS_DIR/EventHub"
+  [ $SKIP_SC -eq 0 ] && clone_if_missing Screener "$URL_SC" "$FEEDERS_DIR/Screener"
   [ $SKIP_AN -eq 0 ] && clone_if_missing Analysts "$URL_AN" "$FEEDERS_DIR/Analysts"
   [ $SKIP_RG -eq 0 ] && clone_if_missing Registrar "$URL_RG" "$FEEDERS_DIR/Registrar"
   [ $SKIP_TR -eq 0 ] && clone_if_missing agentic_trading "$URL_TR" "$TRADING_DIR"
@@ -1060,6 +1074,22 @@ mk_token() {
   else
     asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --file "$file"
   fi
+}
+
+setup_screener() {
+  local dir="$FEEDERS_DIR/Screener" home="$FD_HOME/screener"
+  step "Screener (S5, 127.0.0.1:8705, PostgreSQL only)"
+  clone_if_missing Screener "$URL_SC" "$dir"
+  must_have "$dir/install.sh"
+  run "$dir/install.sh" --with-tests
+  must_have "$dir/setup.sh"
+  # creates the home and secrets/ (700) and prints the commands; writes no secret and sets no politics (no profile, setting or schedule)
+  asvc "$dir/setup.sh" --home "$home" ${FI_FLAG[@]+"${FI_FLAG[@]}"}
+  # its own read tokens at the owning services' CLIs (an existing file is never replaced); the DSN came from the DBA-script step
+  if [ $SKIP_DF -eq 0 ]; then mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" screener "$home/secrets/datafeeder.token" ""; fi
+  if [ $SKIP_NF -eq 0 ]; then mk_token "$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder" "$FD_HOME/newsfeeder" screener "$home/secrets/newsfeeder.token" ""; fi
+  note "Screener: NOT created here (your steps): the EventHub publish token after its four kinds are registered, the settings, the profile and any timer calendar (see the commands above)"
+  return 0
 }
 
 setup_analysts() {
@@ -1300,7 +1330,7 @@ verify_end() {
   step "Verify"
   local va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER") x
   [ $SKIP_DF -eq 1 ] && va+=(--skip datafeeder); [ $SKIP_NF -eq 1 ] && va+=(--skip newsfeeder)
-  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar)
+  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar); [ $SKIP_SC -eq 1 ] && va+=(--skip screener)
   [ "$DRY" -eq 0 ] && [ "$START" = 1 ] && sleep 5
   run "$LIBDIR/verify.sh" "${va[@]}" || { say "   verify reported failures: read them above; docs/deploy_ubuntu.md, Troubleshooting"; VERIFY_FAILED=1; }
 }
@@ -1392,6 +1422,7 @@ fi
 [ $SKIP_DF -eq 0 ] && [ -n "$DF_SYMBOLS" ] && setup_history
 [ $SKIP_NF -eq 0 ] && setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news
 [ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && setup_eventhub
+[ $SKIP_SC -eq 0 ] && [ "$SERVER" = 1 ] && setup_screener
 [ "$IP_WS" = 1 ] && setup_private_hub
 [ $SKIP_AN -eq 0 ] && setup_analysts
 [ $SKIP_RG -eq 0 ] && setup_registrar

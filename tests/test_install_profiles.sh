@@ -85,12 +85,22 @@ check "server: DataFeeder, NewsFeeder and EventHub are cloned" 'for p in DataFee
 check "server: no Analysts, Registrar or agentic_trading step (they are Workstation components)" '! grep -q "git clone .*Analysts\|git clone .*Registrar\|git clone .*agentic_trading" "$T/out" && ! grep -q "Registrar/scripts\|registrar/secrets" "$T/out"'
 check "server: PostgreSQL, systemd, backups and the final verify are in the plan" 'grep -q "apt-get install -y postgresql-16" "$T/out" && grep -q "findaemon-backup.timer" "$T/out" && grep -q "verify.sh --home" "$T/out" && grep -q -- "--skip registrar" "$T/out"'
 check "server: it does not touch the private hub (no port 8714, no instance local)" '! grep -q "8714\|--instance local" "$T/out"'
-check "server: the plan names the not-yet-built components as NOT BUILT (Screener, Proxy, Server Operator)" \
-  'grep -q "install profile: server" "$T/out" && grep -q "Screener.*NOT BUILT" "$T/out" && grep -q "Proxy.*NOT BUILT" "$T/out" && grep -q "S11.*NOT BUILT" "$T/out"'
+check "server: the plan names the not-yet-built components as NOT BUILT (Proxy, Server Operator) and Screener as opt-in" \
+  'grep -q "install profile: server" "$T/out" && grep -q "Screener.*NOT installed by default" "$T/out" && grep -q "Proxy.*NOT BUILT" "$T/out" && grep -q "S11.*NOT BUILT" "$T/out"'
 check "server: the plan tells what each missing piece blocks" 'grep -q "Remote mode" "$T/out" && grep -qi "onboarding" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include analysts --include registrar --include trading; rc=$?
 check "server --include re-adds the old bundle parts the person names, and says it is outside design.md 4.3" \
   '[ $rc -eq 0 ] && for p in Analysts Registrar agentic_trading; do grep -q "git clone .*/$p" "$T/out" || exit 1; done; grep -qi "not part of the Server profile" "$T/out"'
+srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include screener --screener-run-calendar 'Mon..Fri *-*-* 22:00:00'; rc=$?
+check "server --include screener: clone, role script, install, setup, unit and its run timer are in the plan; no secret, no default calendar" \
+  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Screener" "$T/out" && grep -q "Screener/scripts/create_pg_role.sql" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "findaemon-screener.service" "$T/out" && grep -q "findaemon-screener-run.timer" "$T/out" && ! grep -q "findaemon-screener-grade.timer\|findaemon-screener-drop.timer" "$T/out" && grep -q "no Screener grade timer" "$T/out" && grep -q "screener/secrets" "$T/out"'
+check "server --include screener: verify is not told to skip the Screener" '! grep -q -- "--skip screener" "$T/out"'
+srv --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
+check "server default: Screener is not cloned or installed, verify skips it" '[ $rc -eq 0 ] && ! grep -q "git clone .*/Screener\|findaemon-screener" "$T/out" && grep -q -- "--skip screener" "$T/out"'
+srv --profile server --yes --dry-run $SF --backup-dir /srv/b --screener-run-calendar 'daily'; rc=$?
+check "a Screener calendar without --include screener is refused (nothing is scheduled by accident)" '[ $rc -ne 0 ] && grep -q "include screener" "$T/out"'
+run --profile workstation --yes --dry-run --include screener; rc=$?
+check "--include screener is for the server profile only" '[ $rc -ne 0 ]'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b --scan-calendar '*-*-* 21:30:00'; rc=$?
 check "server: --scan-calendar needs the Analysts (a Workstation component): refused without --include analysts" '[ $rc -ne 0 ] && grep -q "scan-calendar" "$T/out"'
 srv --profile server --yes --dry-run $SF; rc=$?

@@ -85,10 +85,10 @@ assert p["options"]["baseURL"]=="https://llm.example.invalid/v1"
 assert p["options"]["apiKey"].startswith("{file:") and p["options"]["apiKey"].endswith("llm.key}")
 assert p["npm"]=="@ai-sdk/openai-compatible"
 E'
-check "gen: four MCP servers, stdio, absolute venv commands" '"$PY" -I - "$CFG" "$T" <<E
+check "gen: three MCP servers (v2.0: no analysts), stdio, absolute venv commands" '"$PY" -I - "$CFG" "$T" <<E
 import json,sys
 c=json.load(open(sys.argv[1])); t=sys.argv[2]; m=c["mcp"]
-assert sorted(m)==["analysts","datafeeder","eventhub","newsfeeder"], sorted(m)
+assert sorted(m)==["datafeeder","eventhub","newsfeeder"], sorted(m)
 for k,v in m.items():
     assert v["type"]=="local" and v["enabled"] is True
     assert v["command"][0].startswith(t+"/opt/") and v["command"][0].endswith("/.venv/bin/"+k), v["command"][0]
@@ -102,9 +102,6 @@ j=lambda k:" ".join(m[k]["command"])
 assert "/datafeeder/secrets/mcp.token" in j("datafeeder")
 assert "/newsfeeder/secrets/mcp.token" in j("newsfeeder")
 assert "/eventhub/secrets/mcp.token" in j("eventhub")
-a=j("analysts")
-for n in ("datafeeder","newsfeeder","eventhub"):
-    assert "/analysts/secrets/%s.token" % n in a, n
 E'
 check "gen: agents point at agents/*.md and carry models" '"$PY" -I - "$CFG" "$ROOT" <<E
 import json,sys
@@ -133,6 +130,29 @@ assert a["coder"]["permission"]["bash"]["*tokens create*"]=="deny"
 assert a["reviewer"]["permission"]["edit"]=="deny"
 E'
 check "gen: no allow rule for a write path (insert/update/delete psql, sqlite3 without -readonly)" '! grep -Eq "\"(psql|sqlite3)[^\"]*\": \"allow\"" "$CFG" || grep -Eq "\"sqlite3 -readonly \*\": \"allow\"" "$CFG"'
+
+# v2.0 rules (design.md Annex A): no waker and no analysts rules, no analysts MCP, Server services read-only status allowed
+check "gen v2.0: no allow rule mentions waker or analysts (waker/analysts are denied)" '"$PY" -I - "$CFG" <<E
+import json,sys
+a=json.load(open(sys.argv[1]))["agent"]
+for k in ("operator","coder","reviewer","tester","researcher"):
+    b=a[k]["permission"]["bash"]
+    for pat,eff in b.items():
+        if "waker" in pat or "analysts" in pat: assert eff=="deny", (k,pat,eff)
+    assert b["*waker*"]=="deny" and b["analysts *"]=="deny"
+    assert "analysts_*" not in a[k]["tools"]
+c=json.load(open(sys.argv[1])); assert "analysts" not in c["mcp"]
+E'
+check "gen v2.0: waker/analysts words only appear in deny rules or the reserved Desk slots in the file" '! grep -E "\"[^\"]*(waker|analysts)[^\"]*\": \"allow\"" "$CFG"'
+check "gen v2.0: tokens list|audit is no longer an allow rule" '! grep -E "tokens (list|audit)[^\"]*\": \"allow\"" "$CFG"'
+check "gen v2.0: status of screener, registrar-hub and desk allowed; desk run denied; desk runs list|show allowed" '"$PY" -I - "$CFG" <<E
+import json,sys
+b=json.load(open(sys.argv[1]))["agent"]["operator"]["permission"]["bash"]
+for p in ("*screener*status*","*registrar-hub*status*","*desk*status*","*desk runs list*","*desk runs show*"): assert b[p]=="allow", p
+assert b["*desk run"]=="deny" and b["*desk run --*"]=="deny"
+for p in ("*screener config set*","*screener profile set*","*screener profile use*"): assert b[p]=="ask", p
+E'
+check "gen v2.0: nothing in the config names waker.token or an analysts token file" '! grep -q "analysts/secrets\|waker.token" "$CFG"'
 
 # idempotent
 cp "$CFG" "$T/cfg.1"

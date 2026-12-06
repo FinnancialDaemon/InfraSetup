@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # gen_opencode_config.sh: write the OpenCode config for the FinnancialDaemon server.
 #
-# Purpose   Provider entry for YOUR OpenAI-compatible endpoint, the four read-only MCP servers (datafeeder, newsfeeder,
-#           eventhub, analysts) as local stdio commands, and the agents (operator, coder, reviewer, tester, researcher;
+# Purpose   Provider entry for YOUR OpenAI-compatible endpoint, the three read-only MCP servers (datafeeder, newsfeeder,
+#           eventhub) as local stdio commands (v2.0: no analysts MCP, no waker rules), and the agents (operator, coder, reviewer, tester, researcher;
 #           analyst and counsel only when you give their prompt files) with the permission matrix of agents/*.md.
 # Usage     ./deploy/opencode/gen_opencode_config.sh --endpoint-url URL --key-file FILE --model-operator NAME [options]
 #           (run ./gen_opencode_config.sh --help; on a terminal, missing endpoint, key file and operator model are asked)
 # Privileges none (it writes under --out-dir, default <data-home>/opencode; the service user must own it).
 # Secrets   The key is NEVER read, printed or copied: the config holds only `{file:/path/to/keyfile}`, which OpenCode
 #           resolves itself. The file must be mode 600 (checked, content untouched). No MCP token appears either: the MCP
-#           commands carry token FILE paths. waker.token is the waker's alone and is never put here.
+#           commands carry token FILE paths. No waker token is ever put here (the waker is not on the Server in v2.0).
 # Writes    <out-dir>/opencode.json (mode 600), <out-dir>/.opencode.json.sha256 (the hash of what this script wrote, used
 #           to tell an edited file from an untouched one) and, with an analyst slot, <out-dir>/run-analyst.sh (mode 700).
 # Safe      Idempotent. An existing opencode.json that you edited is refused without --force (then a .bak.<time> copy is
@@ -43,8 +43,8 @@ A second provider (for example the Counsel's vendor)
                             when given, the counsel slot uses this provider
 Where things are (server layout of deploy/ubuntu.sh)
   --code-dir DIR            checkouts with their .venv                      (default: /opt/findaemon)
-  --data-home DIR           data homes: DIR/datafeeder, newsfeeder, eventhub, analysts   (default: /var/lib/findaemon)
-  --instance NAME           instance passed to datafeeder, newsfeeder and analysts (default: the program's own)
+  --data-home DIR           data homes: DIR/datafeeder, newsfeeder, eventhub   (default: /var/lib/findaemon)
+  --instance NAME           instance passed to datafeeder and newsfeeder (default: the program's own)
   --out-dir DIR             where opencode.json is written                  (default: <data-home>/opencode)
 Mode
   --dry-run                 print the config, write nothing
@@ -184,7 +184,7 @@ def model(pid, name):
 def mcp(name, extra_home_args, tail):
     return {"type": "local", "enabled": True,
             "command": ["%s/%s/.venv/bin/%s" % (code, {"datafeeder": "DataFeeder", "newsfeeder": "NewsFeeder",
-                                                       "eventhub": "EventHub", "analysts": "Analysts"}[name], name)]
+                                                       "eventhub": "EventHub"}[name], name)]
                        + extra_home_args + tail}
 def inst_args():
     return ["--instance", inst] if inst else []
@@ -193,29 +193,26 @@ mcps = {
   "datafeeder": mcp("datafeeder", ["--home", data + "/datafeeder"] + inst_args(), ["mcp", "--token-file", sec("datafeeder") + "/mcp.token"]),
   "newsfeeder": mcp("newsfeeder", ["--home", data + "/newsfeeder"] + inst_args(), ["mcp", "--token-file", sec("newsfeeder") + "/mcp.token"]),
   "eventhub":   mcp("eventhub",   ["--home", data + "/eventhub"], ["mcp", "--token-file", sec("eventhub") + "/mcp.token"]),
-  "analysts":   mcp("analysts",   ["--home", data + "/analysts"] + inst_args(),
-                    ["mcp", "--datafeeder-token-file", sec("analysts") + "/datafeeder.token",
-                     "--newsfeeder-token-file", sec("analysts") + "/newsfeeder.token",
-                     "--eventhub-token-file", sec("analysts") + "/eventhub.token"]),
 }
-MCP_TOOLS = lambda names: dict((n + "_*", n in names) for n in ("datafeeder", "newsfeeder", "eventhub", "analysts"))
+MCP_TOOLS = lambda names: dict((n + "_*", n in names) for n in ("datafeeder", "newsfeeder", "eventhub"))
 
 # ---------------------------------------------------------------- permission matrix (last matching rule wins)
 READ_ALLOW = ["ls*", "pwd", "cat *", "head *", "tail *", "grep *", "rg *", "find *", "wc *", "stat *", "file *", "diff *",
               "date*", "id", "whoami", "uname *", "df *", "du *", "ps *", "ss *", "git status*", "git log*", "git diff*",
               "git show*", "git branch*", "journalctl*", "systemctl status*", "systemctl is-active*", "systemctl is-enabled*",
               "systemctl list-*", "systemctl show*", "systemd-analyze *", "curl -s http://127.0.0.1:*", "curl -fsS http://127.0.0.1:*",
-              "*tokens list*", "*tokens audit*", "*waker status*", "*waker audit*", "*waker rules list*", "*waker launcher show*",
-              "*waker lens show*", "*waker scan*", "*datafeeder*status*", "*newsfeeder*status*", "*eventhub*status*"]
+              "*datafeeder*status*", "*newsfeeder*status*", "*eventhub*status*", "*screener*status*", "*registrar-hub*status*", "*desk*status*",
+              "*desk runs list*", "*desk runs show*"]
+# v2.0 (design.md Annex A): no waker rules (the waker is a Workstation component), no `analysts` rules (the toolkit moved under the Desk),
+# and `tokens list|audit` is a token-store read, not allowed in Operate mode (it falls to the default: ask for the operator, deny for subagents)
 # politics = decisions that belong to the person: settings, kinds, watch lists, ticker lists, tokens, waker rules/limits/launcher/lens/pause, sinks
 POLITICS = ["*settings set*", "*settings unset*", "*kinds *", "*watch add*", "*watch remove*", "*watch set*", "*lists *",
-            "*tokens create*", "*tokens rotate*", "*tokens revoke*", "*waker rules add*", "*waker rules remove*",
-            "*waker launcher set*", "*waker launcher clear*", "*waker lens set*", "*waker lens clear*", "*waker pause*",
-            "*waker resume*", "*sink set*", "*providers *", "*sources *"]
+            "*tokens create*", "*tokens rotate*", "*tokens revoke*", "*screener config set*", "*screener config unset*",
+            "*screener profile set*", "*screener profile use*", "*sink set*", "*providers *", "*sources *"]
 HARD_DENY = ["sudo *", "su *", "*secrets/*", "*.token*", "*.dsn*", "*.key*", "*offbox.cmd*", "*/etc/findaemon/*", "printenv*", "env",
              "env *", "*/proc/*/environ*", "rm -rf *", "rm -r *", "mkfs*", "dd *", "chmod 777*", "chmod -R *", "chown -R *",
              "*| sh*", "*| bash*", "wget *", "curl *|*", "curl *-X *", "curl *--data*", "curl *-d *", "curl *--upload*",
-             "psql *", "pg_dump *", "pg_restore *", "analysts thesis *"]
+             "psql *", "pg_dump *", "pg_restore *", "analysts *", "*waker*", "*desk run", "*desk run --*"]
 
 def bash(base, allow, politics_effect, extra_allow=(), extra_ask=(), hard=HARD_DENY, sudo=None):
     d = {"*": base}
@@ -253,8 +250,8 @@ for k in ("operator", "coder", "reviewer", "tester", "researcher"):
 for k in ("analyst", "counsel"):
     perm[k]["read"] = {"*": "deny"}
 
-tools = {"operator": ["datafeeder", "newsfeeder", "eventhub", "analysts"], "coder": [], "reviewer": [], "tester": [], "researcher": [],
-         "analyst": ["datafeeder", "newsfeeder", "eventhub", "analysts"], "counsel": ["datafeeder", "newsfeeder", "eventhub", "analysts"]}
+tools = {"operator": ["datafeeder", "newsfeeder", "eventhub"], "coder": [], "reviewer": [], "tester": [], "researcher": [],
+         "analyst": ["datafeeder", "newsfeeder", "eventhub"], "counsel": ["datafeeder", "newsfeeder", "eventhub"]}
 desc = {"operator": "Front end and sysadmin of the FinnancialDaemon server: plans, dry-runs, backs up, changes one thing at a time, never edits politics",
         "coder": "Maintenance coder: smallest correct change in a checkout the person names, tested before and after",
         "reviewer": "Read-only reviewer of diffs and configs with a severity model",
@@ -317,7 +314,7 @@ summary() {
   done
   if [ -n "$M_AN" ]; then note "analyst model: $PROVIDER/$M_AN (prompt $P_AN)"; else note "analyst slot: reserved, not written (needs --model-analyst and --analyst-prompt from the Analysts repo)"; fi
   if [ -n "$M_CO" ]; then note "counsel model: ${PROVIDER2:-$PROVIDER}/$M_CO (prompt $P_CO)"; else note "counsel slot: reserved, not written"; fi
-  note "MCP: datafeeder, newsfeeder, eventhub (their mcp.token, read) and analysts (datafeeder/newsfeeder/eventhub .token); waker.token is never used here"
+  note "MCP: datafeeder, newsfeeder, eventhub (their mcp.token, read); no analysts MCP and no waker rule (design.md v2.0, Annex A)"
 }
 
 if [ "$DRY" -eq 1 ]; then

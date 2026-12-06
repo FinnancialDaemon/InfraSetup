@@ -22,12 +22,13 @@ PY="${PYTHON:-python3}"
 echo "# systemd templates"
 render() {  # render TEMPLATE -> stdout, with test values
   sed -e 's#@FINDAEMON_HOME@#/var/lib/findaemon#g' -e 's#@CODE_DIR@#/opt/findaemon#g' -e 's#@USER@#findaemon#g' -e 's#@BACKUP_DIR@#/srv/findaemon-backup#g' \
-      -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' "$1"
+      -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' \
+      -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' "$1"
 }
 mkdir -p "$T/units"
 for f in "$D"/systemd/*; do render "$f" > "$T/units/$(basename "$f")"; done
 nunits="$(ls "$D"/systemd | wc -l | tr -d ' ')"
-check "all 11 templates exist (4 services, target, backup, scan, tokencheck: service + timer)" '[ "$nunits" -eq 11 ]'
+check "all 18 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop: service + timer)" '[ "$nunits" -eq 18 ]'
 check "no placeholder is left after rendering" '! grep -l "@[A-Z_]*@" "$T"/units/* >/dev/null 2>&1'
 check "every non-comment line is a section header or Key=Value" \
   '! grep -vE "^\s*(#.*)?$|^\[[A-Za-z]+\]$|^[A-Za-z0-9]+=" "$T"/units/* | grep -q .'

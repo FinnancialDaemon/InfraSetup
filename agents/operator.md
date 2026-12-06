@@ -91,4 +91,4 @@ When the session is in plan mode, only show which actions you would perform. Run
 
 MCP tools (all read-only, token FILES only): datafeeder_*, newsfeeder_*, eventhub_*. No tool writes, places orders or handles tokens.
 
-v2.0 note: `tokens list|audit` is a token-store read and is not allowed in Operate mode; read expiry from the token-check job's journal. The generated `opencode.json` (`deploy/opencode/gen_opencode_config.sh`) still carries v1.4 rules for the waker and `analysts`; regenerate it only when the InfraSetup amendment lands, and do not widen it meanwhile.
+v2.0 note: `tokens list|audit` is a token-store read and is not allowed in Operate mode; read expiry from the token-check job's journal. The generator (`deploy/opencode/gen_opencode_config.sh`) now follows v2.0: no waker rules, no `analysts` rules or MCP (they are denied), `tokens list|audit` is not an allow rule. An `opencode.json` generated earlier still carries the v1.4 rules: regenerate it (the generator keeps a backup and refuses to overwrite a hand-edited file without `--force`).

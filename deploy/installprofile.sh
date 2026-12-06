@@ -34,7 +34,8 @@ ip_plan() {   # printed inside the plan of --dry-run and of a real run
   case "$PROFILE" in
   server)
     note "  Components that exist and are installed: PostgreSQL (S1), DataFeeder (S2, 8703), NewsFeeder (S3, 8701), EventHub (S4, 8704), findaemon (S8) and the systemd units, backup (S9)"
-    note "  Screener (S5, 8705)  NOT BUILT: no shared ideas or grades yet; nothing installed"
+    case " $INCLUDES " in *" screener "*) note "  Screener (S5, 8705)  installed (--include screener): unit findaemon-screener, database $PG_DB_SC, backup; its profile, settings and job calendars stay yours" ;;
+    *) note "  Screener (S5, 8705)  NOT installed by default (opt-in until its repository has a remote): add --include screener (--screener-run-calendar|grade|drop for timers)" ;; esac
     note "  Proxy (S6)           NOT BUILT: blocks Remote mode (other machines and users); the Server stays on loopback"
     note "  S11 Server Operator and runbook S10  NOT BUILT: the Server is operated by hand; the user onboarding script is also not built, so a second user's tokens are made by hand"
     case " $INCLUDES " in *" analysts "*|*" registrar "*|*" trading "*)
@@ -54,7 +55,7 @@ ip_plan() {   # printed inside the plan of --dry-run and of a real run
       note "  Mode L (design.md 4.11): Server and Workstation on this one machine over loopback, no Proxy, no systemd, no sudo (user-level homes)"
       note "  Server part: DataFeeder (8703), NewsFeeder (8701), public EventHub (8704); Workstation part: Analysts, Registrar, PRIVATE EventHub (instance $LH_INSTANCE, 127.0.0.1:$LH_PORT, home $LH_HOME), Operator workspace"
       note "  Two EventHub instances, two homes, two token sets: the Analysts' hub tokens come from the private hub, the feeders' publish tokens from the public one"
-      note "  Proxy (S6), Screener (S5) and S11: NOT BUILT, nothing installed for them (no Proxy: loopback only)"
+      note "  Proxy (S6) and S11: NOT BUILT, nothing installed for them (no Proxy: loopback only). Screener (S5): not installed by this profile; install it by hand (Screener/install.sh, Screener/setup.sh) or with --profile server --include screener"
     fi
     note "  Containers finn-workstation and finn-pg (compose.workstation.yml, design.md 5.1 and 5.6): NOT BUILT; this is a native install, a development convenience and not the supported delivery of the Workstation"
     note "  Registrar publishing to the private hub (W7, IF-W19): NOT BUILT; the hub starts with no kinds registered, kinds and consumers are yours to register"
