@@ -209,7 +209,7 @@ READ_ALLOW = ["ls*", "pwd", "cat *", "head *", "tail *", "grep *", "rg *", "find
 POLITICS = ["*settings set*", "*settings unset*", "*kinds *", "*watch add*", "*watch remove*", "*watch set*", "*lists *",
             "*tokens create*", "*tokens rotate*", "*tokens revoke*", "*screener config set*", "*screener config unset*",
             "*screener profile set*", "*screener profile use*", "*sink set*", "*providers *", "*sources *"]
-HARD_DENY = ["sudo *", "su *", "*secrets/*", "*.token*", "*.dsn*", "*.key*", "*offbox.cmd*", "*/etc/findaemon/*", "printenv*", "env",
+HARD_DENY = ["sudo *", "su *", "*secrets/*", "*.token*", "*.dsn*", "*.key*", "*credential*", "*operator.toml*", "*offbox.cmd*", "*/etc/findaemon/*", "printenv*", "env",
              "env *", "*/proc/*/environ*", "rm -rf *", "rm -r *", "mkfs*", "dd *", "chmod 777*", "chmod -R *", "chown -R *",
              "*| sh*", "*| bash*", "wget *", "curl *|*", "curl *-X *", "curl *--data*", "curl *-d *", "curl *--upload*",
              "psql *", "pg_dump *", "pg_restore *", "analysts *", "*waker*", "*desk run", "*desk run --*"]
@@ -245,7 +245,7 @@ _DENY_ALL = ["sudo *", "*secrets/*", "*.token*", "*.key*", "*settings*", "*waker
 for _k in ("analyst", "counsel"):
     perm[_k] = {"edit": "deny", "webfetch": "deny", "bash": dict([("*", "deny")] + [(p, "deny") for p in _DENY_ALL])}
 for k in ("operator", "coder", "reviewer", "tester", "researcher"):
-    perm[k]["read"] = {"*": "allow", "*secrets/*": "deny", "*.token": "deny", "*.key": "deny", "*.dsn": "deny", "*offbox.cmd": "deny", "*.env": "deny"}
+    perm[k]["read"] = {"*": "allow", "*secrets/*": "deny", "*.token": "deny", "*.key": "deny", "*.dsn": "deny", "*credential*": "deny", "*operator.toml": "deny", "*offbox.cmd": "deny", "*.env": "deny"}
 for k in ("analyst", "counsel"):
     perm[k]["read"] = {"*": "deny"}
 

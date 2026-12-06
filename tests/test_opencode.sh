@@ -152,6 +152,14 @@ for p in ("*screener*status*","*registrar-hub*status*","*desk*status*","*desk ru
 assert b["*desk run"]=="deny" and b["*desk run --*"]=="deny"
 for p in ("*screener config set*","*screener profile set*","*screener profile use*"): assert b[p]=="ask", p
 E'
+check "gen v2.0: the Desk/Operator LLM credential and operator.toml are denied to every maintenance agent (cat, grep, ...)" '"$PY" -I - "$CFG" <<E
+import json,sys
+a=json.load(open(sys.argv[1]))["agent"]
+for k in ("operator","coder","reviewer","tester","researcher"):
+    b=a[k]["permission"]["bash"]
+    assert b["*credential*"]=="deny" and b["*operator.toml*"]=="deny", k
+    assert a[k]["permission"]["read"]["*credential*"]=="deny" and a[k]["permission"]["read"]["*operator.toml"]=="deny", k
+E'
 check "gen v2.0: nothing in the config names waker.token or an analysts token file" '! grep -q "analysts/secrets\|waker.token" "$CFG"'
 
 # idempotent
