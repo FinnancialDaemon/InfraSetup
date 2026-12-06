@@ -208,8 +208,14 @@ assert a["analyst"]["permission"]["bash"]["*"]=="deny"      # headless: nothing 
 assert a["counsel"]["permission"]["bash"]["*"]=="deny"
 assert a["analyst"]["mode"]=="subagent" or a["analyst"]["mode"]=="primary"
 E'
-check "gen: wake wrapper written, executable, no secret, uses opencode run --agent analyst" \
-  'W="$T/oc3/run-analyst.sh"; [ -x "$W" ] && grep -q "opencode run --agent analyst" "$W" && ! grep -q "$SECRET" "$W" && bash -n "$W"'
+check "gen v2.0: analyst/counsel slots carry no allow rule for analysts or waker (the toolkit moved under the Desk, the waker is a Workstation part)" '"$PY" -I - "$C3" <<E
+import json,sys
+a=json.load(open(sys.argv[1]))["agent"]
+for k in ("analyst","counsel"):
+    for pat,eff in a[k]["permission"]["bash"].items():
+        if "waker" in pat or "analysts" in pat: assert eff=="deny", (k,pat,eff)
+E'
+check "gen v2.0: no waker launcher is written or advertised (no run-analyst.sh, no waker command in the output)" '[ ! -e "$T/oc3/run-analyst.sh" ] && ! grep -qi "waker launcher\|run-analyst" "$T/out" "$T/err"'
 check "gen: second-provider key not printed" '! grep -rq "$SECRET" "$T/oc3" "$T/out" "$T/err"'
 run_gen "${GENARGS[@]}" --out-dir "$T/oc4" --model-analyst "model-x"
 check "gen: analyst model without prompt file is refused" '[ "$(rc)" != 0 ]'
