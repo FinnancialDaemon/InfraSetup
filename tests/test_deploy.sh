@@ -518,6 +518,12 @@ sr --profile server $LEG --yes --dry-run $SF --backup-dir /home/me/bk; rc=$?
 check "a backup dir under /home is refused for the units (ProtectHome)" '[ $rc -ne 0 ] && grep -q "outside /home" "$S/out"'
 sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/b --scan-calendar 'x; rm -rf /'; rc=$?
 check "calendar expressions with shell characters are refused" '[ $rc -ne 0 ]'
+for j in run grade drop; do
+  sr --profile server --include screener --yes --dry-run $SF --backup-dir /srv/b --screener-$j-calendar 'x#y&z'; rc=$?
+  check "screener $j calendar with sed or shell characters (# &) is refused by the calendar check, not by a sed error" '[ $rc -ne 0 ] && grep -q "calendar expressions: " "$S/out" && ! grep -q "^sed:" "$S/out"'
+  sr --profile server --include screener --yes --dry-run $SF --backup-dir /srv/b --screener-$j-calendar 'Mon..Fri *-*-* 22:00:00'; rc=$?
+  check "screener $j calendar with a normal OnCalendar text is accepted" '[ $rc -eq 0 ]'
+done
 sr --systemd --yes --dry-run; rc=$?
 check "--systemd without --server is refused" '[ $rc -ne 0 ]'
 
