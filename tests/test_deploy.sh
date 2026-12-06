@@ -59,7 +59,7 @@ check "timers: backup has OnCalendar from the install, scan has NO default calen
 check "the scan unit runs 'waker scan', loopback only" 'grep -q "waker scan$" "$T/units/findaemon-scan.service" && grep -qx "IPAddressAllow=localhost" "$T/units/findaemon-scan.service"'
 check "the Registrar has NO daemon: no unit template, not in the target, not in the unit lists of ubuntu.sh" \
   '[ -z "$(ls "$D"/systemd | grep -i registrar)" ] && ! grep -qi registrar "$D"/systemd/* && ! grep -E "^(UNITS_SVC|ALL_UNITS)=" "$D/ubuntu.sh" | grep -qi registrar'
-check "the target wants the four services" 'for u in eventhub datafeeder newsfeeder waker; do grep -q "^Wants=.*findaemon-$u.service" "$T/units/findaemon.target" || exit 1; done'
+check "the target wants the four Server services (EventHub, DataFeeder, NewsFeeder, Screener) and not the Workstation waker" '! grep -q "^Wants=.*findaemon-waker" "$T/units/findaemon.target" || exit 1; for u in eventhub datafeeder newsfeeder screener; do grep -q "^Wants=.*findaemon-$u.service" "$T/units/findaemon.target" || exit 1; done'
 if command -v systemd-analyze >/dev/null 2>&1; then
   # verify wants the ExecStart binaries to exist: point them at /bin/true for the lint
   mkdir -p "$T/lint"; for f in "$T"/units/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$f" > "$T/lint/$(basename "$f")"; done

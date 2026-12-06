@@ -103,6 +103,10 @@ fi
 
 # the services, in start order; "all" expands to these
 ALL="events data news screener waker"
+# v2.0 (design.md S8): the Waker is a Workstation component and the Server target does not want it. On a Server it is managed only where
+# its unit was installed on purpose (setup.sh --include analysts); otherwise "all" leaves it out and `check` says SKIP.
+WAKER_UNIT_ON=1
+if [ "$MODE" = server ] && ! systemctl cat findaemon-waker.service >/dev/null 2>&1; then WAKER_UNIT_ON=0; ALL="events data news screener"; fi
 case " $SERVICES " in
   *" all "*|"  ") if [ -z "${SERVICES// /}" ] && [ "$NAMED_RG" = 1 ]; then SERVICES=""; else SERVICES="$ALL"; RG_ON=1; ALL_REQ=1; fi ;;
 esac
@@ -362,7 +366,8 @@ op_check() {
     else row PASS screener-doctor "doctor ok"; fi
   fi
   # waker
-  if [ "$MODE" = server ]; then
+  if [ "$MODE" = server ] && [ "$WAKER_UNIT_ON" = 0 ]; then row SKIP waker "not a Server component (Workstation, design.md v2.0): no findaemon-waker unit installed"
+  elif [ "$MODE" = server ]; then
     out="$(systemctl is-active "$(unit_of waker)" 2>/dev/null || true)"
     if [ "$out" = active ]; then row PASS waker "findaemon-waker is active"; else row WARN waker "not running (not configured (needs your decision) until you set a launcher and a rule)"; fi
   elif [ ! -x "$ANALYSTS" ]; then row SKIP waker "Analysts not installed"

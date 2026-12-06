@@ -302,5 +302,27 @@ check "restart: stops it for real, then starts it" '! grep -q 8703 "$RT/up" && g
 out="$(real --dry-run stop data 2>&1)"
 check "dry run stop: prints, checks and stops nothing" 'echo "$out" | grep -q "^+ .*trading stop data" && ! echo "$out" | grep -q "STILL"'
 
+# ---- v2.0 Server mode: the Workstation's waker is not a Server component (design.md S8) --------------------------------
+mkdir -p "$T/sv/stubs"
+cat > "$T/sv/stubs/systemctl" <<'EOS'
+#!/bin/sh
+# `systemctl cat UNIT` succeeds for every unit except findaemon-waker unless WAKER_UNIT=1; is-active says inactive
+if [ "$1" = cat ]; then case "$2" in findaemon-waker.service) [ "${WAKER_UNIT:-0}" = 1 ]; exit $? ;; *) exit 0 ;; esac; fi
+[ "$1" = is-active ] && { echo inactive; exit 3; }
+exit 0
+EOS
+chmod +x "$T/sv/stubs/systemctl"
+sv() { PATH="$T/sv/stubs:$T/stubs:$PATH" HOME="$T/hm" FINDAEMON_CODE_DIR="$T/nocode" FINDAEMON_HOME="$T/nohome" UP="${UP:-}" "$F" --mode server "$@"; }
+out="$(sv --dry-run start 2>&1)"
+check "server mode, no waker unit installed: start all does not touch findaemon-waker" '! echo "$out" | grep -q "findaemon-waker" && echo "$out" | grep -q "systemctl start findaemon-eventhub"'
+out="$(sv --dry-run stop 2>&1)"
+check "server mode, no waker unit installed: stop all does not touch findaemon-waker" '! echo "$out" | grep -q "findaemon-waker"'
+out="$(sv check 2>&1)"
+check "server mode, no waker unit installed: check says SKIP for the waker, never WARN or FAIL" 'echo "$out" | grep -q "^SKIP  waker" && ! echo "$out" | grep -Eq "^(WARN|FAIL)  waker"'
+out="$(WAKER_UNIT=1 sv --dry-run start 2>&1)"
+check "server mode, waker unit installed (--include analysts): start all still starts it" 'echo "$out" | grep -q "systemctl start findaemon-waker"'
+check "the Server target does not want the waker (design.md S8); the waker unit joins it only when installed" \
+  '! grep -q "^Wants=.*findaemon-waker" "$HERE/../deploy/systemd/findaemon.target" && grep -q "^WantedBy=findaemon.target" "$HERE/../deploy/systemd/findaemon-waker.service"'
+
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
