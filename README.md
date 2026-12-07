@@ -22,6 +22,10 @@ This system predicts and analyses; real orders are placed manually. Nothing here
 ./setup.sh --help          # all options (for a scripted, no-questions run: --yes plus the options)
 ```
 
+## Install modes (v2.1)
+
+`./setup.sh --mode A|B|C --backup-dir DIR` (always `--dry-run` first): **A** server in `/opt/FinnDaemon-<version>` with three OS users and units linked from `share/`; **B** workstation in `$HOME/FinnDaemon`, no sudo; **C** both on one machine (sudo once). `--profile server|workstation|full` is an alias for one release. Every prefix has `bin lib share etc var`, secrets in `etc/secrets/<component>/`. Old homes are never moved: a printed plan gives the backup, copy and verify commands. `./setup.sh upgrade --mode A` and `rollback` move the `/opt/FinnDaemon` symlink. The command is now `finndaemon` (`findaemon` warns and forwards). Tests: `bash tests/test_modes.sh`. Nothing here has run on a real host.
+
 ## Run it: `bin/finndaemon`
 
 One command to start, stop and check everything that is installed:
