@@ -10,6 +10,8 @@
 #   a process still holds the file open (fuser/lsof, when available) and asks before it does anything unless --yes.
 #   Run it as the service user (sudo -u finndaemon ...) so the restored file is owned by it. PostgreSQL: see docs/deploy_ubuntu.md.
 set -euo pipefail
+# compat (D43): the pre-2.1 variable names are read for one release; FINNDAEMON_* wins when both are set
+for _v in HOME CODE_DIR USER BACKUP_DIR BACKUP_ROOT OFFBOX_CMD_FILE; do eval "[ -n \"\${FINNDAEMON_$_v:-}\" ] || [ -z \"\${FINDAEMON_$_v:-}\" ] || export FINNDAEMON_$_v=\"\$FINDAEMON_$_v\""; done   # compat
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SNAP=""; HOME_DIR=""; REL=""; YES=0; PY="${PYTHON:-python3}"
 die() { echo "restore: error: $*" >&2; exit 1; }

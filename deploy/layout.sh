@@ -21,6 +21,7 @@ layout_check() {
     for d in "$p"/etc/secrets/*/; do
       [ -d "$d" ] || continue; d="${d%/}"; c="$(basename "$d")"
       if [ "$c" = desk ]; then want_mode "$d" 700; want_owner "$d" finndaemon-desk:finndaemon-desk
+      elif [ "$c" = sysop ]; then want_mode "$d" 700; want_owner "$d" finndaemon-sysop:finndaemon-sysop   # the Server Operator's own folder (QUESTION 2)
       else want_mode "$d" 710; want_owner "$d" finndaemon:finndaemon; fi
     done
     for d in bin lib share; do want_owner "$p/$d" root:root; done

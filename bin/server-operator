@@ -27,7 +27,7 @@ import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FD_HOME = os.environ.get("FINNDAEMON_HOME", "/opt/FinnDaemon/var")
+FD_HOME = os.environ.get("FINNDAEMON_HOME") or os.environ.get("FINDAEMON_HOME") or "/opt/FinnDaemon/var"   # FINDAEMON_HOME: compat for one release
 SVC_USER = os.environ.get("FINNDAEMON_USER", "finndaemon")
 REQUIRED = [("provider", "kind"), ("provider", "endpoint"), ("provider", "model"), ("provider", "credential_file"),
             ("host", "kind"), ("host", "command"), ("prompt", "file"), ("prompt", "version")]
@@ -274,13 +274,13 @@ def main(argv=None):
         p = sub.add_parser(n)
         p.add_argument("--config", default=os.path.expanduser("~/.config/server-operator/operator.toml"))
         p.add_argument("--policy", default=POLICY_DEFAULT)
-        p.add_argument("--log-dir", default=os.path.join(FD_HOME, "logs", "operator"))
+        p.add_argument("--log-dir", default=os.path.join(FD_HOME, "log", "operator"))
         p.add_argument("--no-sudo-check", action="store_true", help="skip the Linux sudoers comparison (tests)")
         if n == "start":
             p.add_argument("--mode", required=True, choices=["operate", "setup"], help="always named; there is no default mode")
     lg = sub.add_parser("log").add_subparsers(dest="sub", required=True)
     v = lg.add_parser("verify")
-    v.add_argument("--log-dir", default=os.path.join(FD_HOME, "logs", "operator"))
+    v.add_argument("--log-dir", default=os.path.join(FD_HOME, "log", "operator"))
     a = ap.parse_args(argv)
     if a.cmd == "log":
         return verify_log(a.log_dir)

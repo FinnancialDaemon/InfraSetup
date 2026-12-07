@@ -7,7 +7,7 @@
 #     --code-dir   where the checkouts are (default /opt/FinnDaemon/lib)
 #     --user       the service user that owns the secrets; commands that read them run as it with sudo (default finndaemon;
 #                  empty string = run as the current user, for a single-user setup)
-#     --skip NAME  datafeeder, newsfeeder, eventhub, screener, registrar-hub, desk, proxy, analysts or registrar (screener, registrar-hub, desk and proxy are
+#     --skip NAME  datafeeder, newsfeeder, eventhub, screener, predictor, registrar-hub, desk, proxy, analysts or registrar (screener, predictor, registrar-hub, desk and proxy are
 #                  skipped on their own when <home>/<name> does not exist)
 #     --no-tests   skip the test suites (they take a minute)
 #   The test DSNs are read from <home>/<feeder>/secrets/pg-test.dsn (mode 600, made by setup.sh from the DBA role script with
@@ -18,6 +18,8 @@
 #   REGISTRAR_TEST_*_DSN variables from <home>/registrar/secrets/test.env (every one must name a database ending in _test).
 # Exit 0 only when nothing failed. Bash 3.2 compatible.
 set -u
+# compat (D43): the pre-2.1 variable names are read for one release; FINNDAEMON_* wins when both are set
+for _v in HOME CODE_DIR USER BACKUP_DIR BACKUP_ROOT OFFBOX_CMD_FILE; do eval "[ -n \"\${FINNDAEMON_$_v:-}\" ] || [ -z \"\${FINDAEMON_$_v:-}\" ] || export FINNDAEMON_$_v=\"\$FINDAEMON_$_v\""; done   # compat
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOME_DIR="${FINNDAEMON_HOME:-/opt/FinnDaemon/var}"; CODE="/opt/FinnDaemon/lib"; SVC="finndaemon"; TOOLS=""; TESTS=1
 SKIP=" "; PY="${PYTHON:-python3}"
@@ -44,10 +46,10 @@ skipped() { case "$SKIP" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 as_svc() { if [ -z "$SVC" ] || [ "$(id -un)" = "$SVC" ]; then "$@"; else sudo -u "$SVC" "$@"; fi; }
 scrub() { sed -E 's#postgres(ql)?://[^[:space:]"'"'"']*#postgresql://***#g'; }
 as_svc test -d "$HOME_DIR/screener" 2>/dev/null || SKIP="${SKIP}screener "
-for o in registrar-hub desk proxy; do as_svc test -d "$HOME_DIR/$o" 2>/dev/null || SKIP="${SKIP}$o "; done
+for o in registrar-hub desk proxy predictor; do as_svc test -d "$HOME_DIR/$o" 2>/dev/null || SKIP="${SKIP}$o "; done
 
 echo "== services"
-for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:screener registrar-hub:registrar-hub desk:desk proxy:proxy waker:analysts; do
+for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:screener registrar-hub:registrar-hub desk:desk proxy:proxy predictor:predictor waker:analysts; do
   unit="${u%%:*}"; proj="${u##*:}"
   skipped "$proj" && { skp "finndaemon-$unit (skipped)"; continue; }
   if command -v systemctl >/dev/null 2>&1; then
@@ -57,7 +59,7 @@ for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:
 done
 
 echo "== health (must say ready)"
-for e in eventhub:8704 newsfeeder:8701 datafeeder:8703 screener:8705 registrar-hub:8707 desk:8706; do
+for e in eventhub:8704 newsfeeder:8701 datafeeder:8703 screener:8705 predictor:8708 registrar-hub:8707 desk:8706; do
   proj="${e%%:*}"; port="${e##*:}"
   skipped "$proj" && { skp "$proj health (skipped)"; continue; }
   body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/v1/health" 2>/dev/null || true)"
@@ -157,6 +159,13 @@ else
     else skp "registrar test suite (--no-tests)"; fi
   fi
 fi
+
+echo "== layout and permissions (design.md 4.10)"
+PFX_DIR="$(cd "$HOME_DIR/.." 2>/dev/null && pwd)"
+if [ -d "$PFX_DIR/etc/secrets" ] && [ -f "$TOOLS/layout.sh" ]; then
+  if lout="$(bash "$TOOLS/layout.sh" check --prefix "$PFX_DIR" --kind server ${INFRA_NO_OWNER:+--no-owner} 2>&1)"; then ok "layout of $PFX_DIR: folders, owners and modes as the blueprint says"
+  else bad "layout of $PFX_DIR"; printf '%s\n' "$lout" | grep '^FAIL' | head -n 20 | sed 's/^/      /'; fi
+else skp "layout check (no $PFX_DIR/etc/secrets: not a prefix install)"; fi
 
 echo
 echo "verify: $NOK ok, $NFAIL failed, $NSKIP skipped"

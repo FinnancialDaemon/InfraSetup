@@ -17,6 +17,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# compat (D43): the pre-2.1 variable names are read for one release; FINNDAEMON_* wins when both are set
+for _v in HOME CODE_DIR USER BACKUP_DIR BACKUP_ROOT OFFBOX_CMD_FILE; do eval "[ -n \"\${FINNDAEMON_$_v:-}\" ] || [ -z \"\${FINDAEMON_$_v:-}\" ] || export FINNDAEMON_$_v=\"\$FINDAEMON_$_v\""; done   # compat
 BACKUP_DIR=""; HOME_DIR="${FINNDAEMON_HOME:-/opt/FinnDaemon/var}"; OFFBOX_CMD=""; DRY=0
 PY="${PYTHON:-python3}"
 OFFBOX_FILE="${FINNDAEMON_OFFBOX_CMD_FILE:-}"

@@ -7,25 +7,25 @@
 # approve it (or --approve-sudo is given). With --dry-run the list is shown and nothing runs.
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIBDIR="/opt/FinnDaemon/share/libexec"
+LIBDIR="${SRV_PREFIX:-/opt/FinnDaemon}/share/libexec"   # the helper scripts live inside the prefix (share/libexec)
 UNIT_DIR="${INFRA_UNIT_DIR:-/etc/systemd/system}"   # INFRA_UNIT_DIR: for the tests only
 PLAN_DESC=(); PLAN_CMD=()
 
 SUDOERS_DIR="${INFRA_SUDOERS_DIR:-/etc/sudoers.d}"   # INFRA_SUDOERS_DIR: for the tests only
-sysop_home() { printf '%s' "${SYSOP_HOME_DIR:-${FD_HOME}-sysop}"; }
 ud_s11_files() {
   local o="$DEPLOY_DIR/operator" d="$LIBDIR/operator" h
   sudo install -m 644 "$o/policy.py" "$o/policy.toml" "$d/" || return 1
   sudo install -m 644 "$DEPLOY_DIR/../agents/server-operator.md" "$d/server-operator.md" || return 1
   h="$(shasum -a 256 "$o/policy.toml" | cut -d' ' -f1)"; printf '%s  policy.toml\n' "$h" > "$WORK/policy.toml.sha256"
   sudo install -m 644 "$WORK/policy.toml.sha256" "$d/policy.toml.sha256" || return 1
-  sudo install -m 755 "$DEPLOY_DIR/../bin/server-operator" /usr/local/bin/server-operator
+  sudo install -m 755 "$DEPLOY_DIR/../bin/server-operator" "$PFX/bin/server-operator"
 }
-ud_s11_sudoers() {
+ud_s11_sudoers() {   # the whitelist is a file in the prefix (root-owned); /etc/sudoers.d only holds a link to it
   local f="$WORK/finndaemon-sysop.sudoers"
   "$PY" "$DEPLOY_DIR/operator/policy.py" sudoers --policy "$DEPLOY_DIR/operator/policy.toml" --user "$SYSOP_USER" > "$f" || return 1
   visudo -cf "$f" >/dev/null || { echo "the generated sudoers file did not pass visudo -cf: nothing was installed" >&2; return 1; }
-  sudo install -m 440 -o root -g root "$f" "$SUDOERS_DIR/finndaemon-sysop"
+  sudo install -m 440 -o root -g "$ROOT_GRP" "$f" "$PFX/share/sudoers/finndaemon-sysop" || return 1
+  sudo ln -sfn "$SRV_LINK/share/sudoers/finndaemon-sysop" "$SUDOERS_DIR/finndaemon-sysop"
 }
 plan_reset() { PLAN_DESC=(); PLAN_CMD=(); }
 plan_add() {   # plan_add CMD ARGS...   (no redirections or pipes: each is one command, quoted safely)
@@ -189,52 +189,6 @@ server_postgres() {
   plan_run "PostgreSQL"
 }
 
-# step C: the service account, its folders, and the helper scripts the units call
-server_account() {
-  step "C. Service account and folders"
-  plan_reset
-  local me grp p
-  me="$(id -un)"; grp="$(id -gn)"
-  if ! id "$SVC_USER" >/dev/null 2>&1; then
-    plan_add useradd --system --user-group --home-dir "$FD_HOME" --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
-  fi
-  plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"
-  if [ $SKIP_S11 -eq 0 ]; then
-    # Server Operator (S11) minimum: its own account (home outside /home), its action-log folder, the launcher, the policy (with its recorded hash) and the prompt,
-    # and the generated sudoers whitelist. No credential, budget or operator.toml is made: the Operator stays inactive until the owner supplies them.
-    id "$SYSOP_USER" >/dev/null 2>&1 || plan_add useradd --system --user-group --home-dir "$(sysop_home)" --no-create-home --shell /usr/sbin/nologin "$SYSOP_USER"
-    plan_add install -d -m 700 -o "$SYSOP_USER" -g "$SYSOP_USER" "$(sysop_home)" "$(sysop_home)/.config" "$(sysop_home)/.config/server-operator"
-    plan_add install -d -m 750 -o "$SYSOP_USER" -g "$SYSOP_USER" "$FD_HOME/logs" "$FD_HOME/logs/operator" "$FD_HOME/logs/operator/reports"
-    plan_add install -d -m 755 "$LIBDIR/operator"
-    plan_fn "install -m 644 deploy/operator/policy.py, policy.toml (+ policy.toml.sha256) and agents/server-operator.md into $LIBDIR/operator; install -m 755 bin/server-operator /usr/local/bin/server-operator" ud_s11_files
-    plan_fn "generate the sudoers whitelist from policy.toml, check it with visudo -cf, then install -m 440 -o root -g root it as ${SUDOERS_DIR:-/etc/sudoers.d}/finndaemon-sysop (exact argv, no wildcard; Setup's privileged commands are not in it)" ud_s11_sudoers
-  fi
-  if [ $SKIP_DK -eq 0 ]; then id "$DESK_USER" >/dev/null 2>&1 || plan_add useradd --system --user-group --home-dir "$(desk_home)" --no-create-home --shell /usr/sbin/nologin "$DESK_USER"; fi
-  for p in datafeeder newsfeeder eventhub screener registrar-hub proxy analysts registrar; do
-    case "$p" in screener) [ $SKIP_SC -eq 1 ] && continue ;; registrar-hub) [ $SKIP_HB -eq 1 ] && continue ;; proxy) [ $SKIP_PX -eq 1 ] && continue ;; datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
-      eventhub) [ $SKIP_EH -eq 1 ] && continue ;; analysts) [ $SKIP_AN -eq 1 ] && continue ;; registrar) [ $SKIP_RG -eq 1 ] && continue ;; esac
-    plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p"
-    plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p/secrets"
-  done
-  if [ $SKIP_DK -eq 0 ]; then
-    # the run job's own account and home (its model credential lives here: owner-made, mode 600), and the shared Desk folders:
-    # secrets 710 group $DESK_USER (it can open its own pg_run.dsn by name, never list the folder or read the intake's file), outbox owned by the run job
-    # and readable by the service group, receipts owned by the service user (the Hub's ingest writes them)
-    plan_add install -d -m 700 -o "$DESK_USER" -g "$DESK_USER" "$(desk_home)"
-    plan_add install -d -m 755 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/desk"
-    plan_add install -d -m 710 -o "$SVC_USER" -g "$DESK_USER" "$FD_HOME/desk/secrets"
-    plan_add install -d -m 750 -o "$DESK_USER" -g "$SVC_USER" "$FD_HOME/desk/outbox"
-    plan_add install -d -m 755 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/desk/receipts"
-  fi
-  plan_add install -d -m 755 -o "$me" -g "$grp" "$FEEDERS_DIR"
-  plan_add install -d -m 755 "$LIBDIR"
-  for p in backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py pgrun.py mkdsn.py; do
-    plan_add install -m 755 "$DEPLOY_DIR/$p" "$LIBDIR/$p"
-  done
-  sudoize_plan
-  plan_run "service account and folders"
-}
-
 # step D: roles with the projects' DBA scripts, run by the PostgreSQL superuser; DSN files in each secrets dir (mode 600)
 dba_script() { printf '%s/%s/scripts/create_pg_role.sql' "$FEEDERS_DIR" "$1"; }
 pg_read_pw() {   # asks twice-free: psql asked for it already; we need it once more to write the DSN file; verified by connecting
@@ -338,6 +292,20 @@ pg_registrar_local() {   # non-server path: the same five roles, made by a Postg
   ( umask 077; mkdir -p "$sec" )
   rg_write_dsns "$sec" "$db"
 }
+pg_make_desk() {   # the Desk's database and its three roles (script in this repository); DSN files for desk_owner and desk_run only
+  local db=desk script="$DEPLOY_DIR/desk_create_pg_roles.sql" sec="$PFX/etc/secrets/desk" r
+  [ -f "$script" ] || die "$script not found"
+  note "Desk: psql will now ask you for the passwords of THREE roles (hidden, each typed twice)"
+  sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f - < "$script" || die "the Desk DBA script failed"
+  sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -f - < "$script" || die "the Desk DBA script failed for ${db}_test"
+  for r in owner:desk_owner run:desk_run; do
+    pg_read_pw "${r#*:}" "$db" || die "could not confirm the password for ${r#*:}; re-run: it will ask again"
+    printf '%s' "$PG_PASS" | sudo -u "$DESK_USER" "$LIBDIR/mkdsn.py" --role "${r#*:}" --out "$sec/pg_${r%%:*}.dsn:$db" >/dev/null || die "could not write pg_${r%%:*}.dsn"
+    PG_PASS=""
+  done
+  note "Desk: pg_owner.dsn and pg_run.dsn written (mode 600, not shown) in $sec. The Desk's tables are made by its own DDL (src/desk/ddl.py): not run here (no migrate command exists)"
+  note "Desk: pg_intake.dsn NOT written: the intake daemon runs as $SVC_USER and the folder is 700 for $DESK_USER (design.md 4.10): QUESTION to the owner, the intake stays off until it is answered"
+}
 server_roles() {
   step "D. PostgreSQL roles (least privilege: one per feeder, five for the Registrar)"
   plan_reset
@@ -348,17 +316,17 @@ server_roles() {
   [ $SKIP_SC -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_SC -v dbname=$PG_DB_SC -v set_password=1 -f Screener/scripts/create_pg_role.sql   (then the same for ${PG_DB_SC}_test)" "pg_make_role Screener $PG_DB_SC screener"
   [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
   [ $SKIP_HB -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_HB -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (Registrar-Hub: the same script and role names, database $PG_DB_HB; hidden password prompts; then the same for ${PG_DB_HB}_test)" "pg_make_registrar $PG_DB_HB $FD_HOME/registrar-hub/secrets"
-  [ $SKIP_DK -eq 0 ] && note "Desk (S12): database and roles NOT BUILT: the Desk repository has no DBA script and no migrate command; they are the owner's step"
-  if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
+  [ $SKIP_PR -eq 0 ] && plan_fn "sudo -u postgres psql -v role=predictor -v dbname=predictor -v set_password=1 -f Predictor/scripts/create_pg_role.sql   (the sibling pattern: the Predictor repository is expected to carry it; then the same for predictor_test)" "pg_make_role Predictor predictor predictor"
+  [ $SKIP_DK -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=desk -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f deploy/desk_create_pg_roles.sql   (database desk and the three roles, no table; three hidden password prompts; then the same for desk_test); then the passwords of desk_owner and desk_run once more into $PFX/etc/secrets/desk/pg_owner.dsn and $PFX/etc/secrets/desk/pg_run.dsn (mode 600, owned by $DESK_USER). pg_intake.dsn is NOT written: the intake runs as $SVC_USER and cannot read that 700 folder (open question to the owner)" pg_make_desk
+  if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ] && [ "${#PLAN_DESC[@]}" -gt 0 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
 }
 
 # ---------------------------------------------------------------------------------------------------------------
 # systemd
-UNITS_SVC="eventhub datafeeder newsfeeder screener registrar-hub registrar-hub-relay desk proxy waker"
-desk_home() { printf '%s' "${DESK_HOME_DIR:-${FD_HOME}-desk}"; }   # the run job user's home (outside /home: the units use ProtectHome)
+UNITS_SVC="eventhub datafeeder newsfeeder screener predictor registrar-hub registrar-hub-relay desk proxy waker"
 render_unit() {   # render_unit TEMPLATE DEST
-  sed -e "s#@FINNDAEMON_HOME@#$FD_HOME#g" -e "s#@CODE_DIR@#$FEEDERS_DIR#g" -e "s#@USER@#$SVC_USER#g" \
+  sed -e "s#@ANALYSTS_HOME@#$UNIT_AN_HOME#g" -e "s#@FINNDAEMON_HOME@#$UNIT_HOME#g" -e "s#@CODE_DIR@#$UNIT_CODE#g" -e "s#@USER@#$SVC_USER#g" \
       -e "s#@BACKUP_DIR@#$BACKUP_DIR#g" -e "s#@BACKUP_CALENDAR@#$BACKUP_CAL#g" -e "s#@SCAN_CALENDAR@#$SCAN_CAL#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
       -e "s#@DESK_USER@#$DESK_USER#g" -e "s#@HUB_INGEST_CALENDAR@#$HB_ING_CAL#g" -e "s#@HUB_TRACK_CALENDAR@#$HB_TRK_CAL#g" -e "s#@DESK_RUN_CALENDAR@#$DK_RUN_CAL#g" -e "s#@PROXY_ALLOW_NETWORKS@#$PX_NETS#g" \
@@ -366,7 +334,7 @@ render_unit() {   # render_unit TEMPLATE DEST
 }
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
-    eventhub) [ $SKIP_EH -eq 0 ] ;; datafeeder) [ $SKIP_DF -eq 0 ] ;; newsfeeder) [ $SKIP_NF -eq 0 ] ;; screener) [ $SKIP_SC -eq 0 ] ;;
+    eventhub) [ $SKIP_EH -eq 0 ] ;; datafeeder) [ $SKIP_DF -eq 0 ] ;; newsfeeder) [ $SKIP_NF -eq 0 ] ;; screener) [ $SKIP_SC -eq 0 ] ;; predictor) [ $SKIP_PR -eq 0 ] ;;
     registrar-hub|registrar-hub-relay) [ $SKIP_HB -eq 0 ] ;; desk) [ $SKIP_DK -eq 0 ] ;; proxy) [ $SKIP_PX -eq 0 ] ;;
     waker) [ $SKIP_AN -eq 0 ] && [ $SKIP_EH -eq 0 ] ;;
   esac
@@ -379,9 +347,10 @@ unit_ready() {   # units that exist but are enabled only when the owner's prereq
     *) return 0 ;;
   esac
 }
-unit_why() { case "$1" in registrar-hub-relay) echo "the EventHub publish token file $FD_HOME/registrar-hub/secrets/eventhub-publish.token (the owner makes it after registering the kinds)" ;; desk) echo "$FD_HOME/desk/secrets/pg_intake.dsn (the Desk's database setup is the owner's)" ;; proxy) echo "$FD_HOME/proxy/proxy.toml (the owner writes it)" ;; esac; }
+unit_why() { case "$1" in registrar-hub-relay) echo "the EventHub publish token file $FD_HOME/registrar-hub/secrets/eventhub-publish.token (the owner makes it after registering the kinds)" ;; desk) echo "$FD_HOME/desk/secrets/pg_intake.dsn: it would sit in $PFX/etc/secrets/desk (700, finndaemon-desk), which the intake daemon (finndaemon) cannot read: open question to the owner, see the notes of the Desk step" ;; proxy) echo "$FD_HOME/proxy/proxy.toml (the owner writes it)" ;; esac; }
 server_systemd() {
-  step "E. systemd units"
+  step "E. systemd units (kept in $PFX/share/systemd, registered with systemctl link)"
+  modes_unit_vars
   plan_reset
   local u files="" f
   case "$FEEDERS_DIR" in /home/*|/root/*) die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/FinnDaemon/lib), not $FEEDERS_DIR" ;; esac
@@ -392,11 +361,10 @@ server_systemd() {
   if [ -n "$BACKUP_DIR" ]; then
     for f in finndaemon-backup.service finndaemon-backup.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR"
-    plan_add install -d -m 755 /opt/FinnDaemon/etc
     if [ -n "$OFFBOX_CMD" ]; then
       printf '%s\n' "$OFFBOX_CMD" > "$WORK/offbox.cmd"; chmod 600 "$WORK/offbox.cmd"
-      plan_add install -m 640 -o root -g "$SVC_USER" "$WORK/offbox.cmd" /opt/FinnDaemon/etc/offbox.cmd
-      note "off-box command: stored in /opt/FinnDaemon/etc/offbox.cmd (root:$SVC_USER, mode 640), not in any unit, not shown here"
+      plan_add install -m 640 -o root -g "$SVC_USER" "$WORK/offbox.cmd" "$PFX/etc/offbox.cmd"
+      note "off-box command: stored in $PFX/etc/offbox.cmd (root:$SVC_USER, mode 640), not in any unit, not shown here"
     fi
   fi
   if [ -n "$SCAN_CAL" ] && unit_wanted waker; then
@@ -420,7 +388,8 @@ server_systemd() {
   if [ -n "$TOKEN_DAYS" ]; then
     for f in finndaemon-tokencheck.service finndaemon-tokencheck.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
-  for f in $files; do plan_add install -m 644 -o root -g root "$WORK/units/$f" "$UNIT_DIR/$f"; done
+  for f in $files; do plan_add install -m 644 -o root -g root "$WORK/units/$f" "$PFX/share/systemd/$f"; done
+  for f in $files; do plan_add systemctl link "$SRV_LINK/share/systemd/$f"; done   # the units stay in the prefix; only the link is outside
   plan_add systemctl daemon-reload
   local en="finndaemon.target"
   for u in $UNITS_SVC; do

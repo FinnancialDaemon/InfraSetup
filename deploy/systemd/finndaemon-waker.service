@@ -18,7 +18,7 @@ WorkingDirectory=@FINNDAEMON_HOME@
 Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=@CODE_DIR@/Analysts/.venv/bin/analysts --home @FINNDAEMON_HOME@/analysts --instance default waker run --token-file @FINNDAEMON_HOME@/analysts/secrets/waker.token
+ExecStart=@CODE_DIR@/Analysts/.venv/bin/analysts --home @ANALYSTS_HOME@ --instance default waker run --token-file @ANALYSTS_HOME@/secrets/waker.token
 
 # Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
 # `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.

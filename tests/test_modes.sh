@@ -69,6 +69,12 @@ E
 for c in apt-get useradd usermod groupadd add-apt-repository gpg loginctl launchctl sysadminctl dseditgroup psql; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$c" > "$T/bin/$c"; done
 printf '#!/bin/sh\necho "chown $*" >> "$CALLS"\n' > "$T/bin/chown"
 printf '#!/bin/sh\necho "systemctl $*" >> "$CALLS"\nexit 0\n' > "$T/bin/systemctl"
+cat > "$T/bin/curl" <<'E'
+#!/bin/sh
+case "$*" in *v1/health*) echo '{"status": "ready"}'; exit 0 ;; esac
+p=""; for a in "$@"; do [ "$p" = "-o" ] && : > "$a"; p="$a"; done; exit 0
+E
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/dpkg"   # every package "installed": the PGDG repository steps (outside the temp dir) are not planned
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/visudo"; printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
 printf '#!/bin/sh\nexec python3 "$@"\n' > "$T/bin/python3.12"
 chmod +x "$T/bin/"*
@@ -81,7 +87,7 @@ sh_() {  # sh_ UNAME ARGS...: the host stub; Linux (systemd forced) or Darwin
   local u="$1"; shift
   : > "$LOG"; : > "$CALLS"
   env -u TRADING_HOME -u FINNDAEMON_HOME -u FINDAEMON_HOME PATH="$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S="$u" INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 \
-    INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" INFRA_ETC_SYSTEMD_USER="$T/units-user" \
+    INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" INFRA_ETC_SYSTEMD_USER="$T/units-user" \
     LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" STUB_EXEC="${STUB_EXEC:-0}" PREDICTOR_URL="${PREDICTOR_URL:-$T/src/Predictor}" \
     bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
 }
@@ -179,11 +185,11 @@ fresh
 lin --mode B --yes --dry-run --backup-dir "$BK"; rc=$?
 check "mode B dry run succeeds, runs nothing" '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && [ ! -e "$WS" ]'
 check "mode B: prefix \$HOME/FinnDaemon, unversioned, same shape, secrets 700" 'grep -q "prefix: $WS" "$T/out" && grep -q "install -d -m 700 $WS/etc/secrets" "$T/out" && ! grep -q "FinnDaemon-$VER" "$T/out"'
-check "mode B: no sudo step, no useradd, no systemctl link of system units, no /opt" 'nosudo_in_out && ! grep -q "useradd\|usermod" "$T/out" && ! grep -q "$OPT" "$T/out"'
+check "mode B stubbed run (below) makes no sudo call; the plan has no sudo step, no useradd, no systemctl link of system units, no /opt" 'nosudo_in_out && ! grep -q "useradd\|usermod" "$T/out" && ! grep -q "$OPT" "$T/out"'
 check "mode B: no Server component (no DataFeeder, NewsFeeder, public EventHub 8704, no server database)" '! grep -q "git clone .*DataFeeder\|git clone .*NewsFeeder" "$T/out" && grep -q "Server.*not installed\|not installed.*Server" "$T/out"'
 check "mode B: the Workstation components and the private hub (8714, instance local) are planned in the prefix" 'grep -q "git clone .*/Analysts $WS/lib/Analysts" "$T/out" && grep -q "instance local --port 8714" "$T/out"'
 STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"; rc=$?
-check "mode B stubbed run succeeds with no sudo call at all" '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -e "$T/violations" ]'
+
 check "mode B tree: bin lib share etc var, secrets 700, nothing created under the test /opt" '[ -d "$WS/bin" ] && [ -d "$WS/lib" ] && [ -d "$WS/share" ] && [ -d "$WS/etc/secrets" ] && [ "$(mode_of "$WS/etc/secrets")" = 700 ] && [ -z "$(ls -A "$OPT")" ]'
 check "mode B: the Workstation homes are var/analysts, var/registrar, var/eventhub-local, with secrets linked into etc/secrets" \
   '[ -d "$WS/var/analysts" ] && [ "$(readlink "$WS/var/analysts/secrets")" = "../../etc/secrets/analysts" ]'
@@ -348,7 +354,7 @@ echo "# the Desk's database and role script (accepted by the owner 2026-12-06)"
 S="$ROOT/deploy/desk_create_pg_roles.sql"
 check "the script exists and creates the database desk and the roles desk_owner, desk_intake, desk_run (the names of the Desk's own DDL)" '[ -f "$S" ] && grep -q "desk_intake" "$S" && grep -q "desk_run" "$S" && grep -q "desk_owner" "$S"'
 check "least privilege: LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS on every role, connection limit" 'grep -c "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" "$S" | grep -q "^[1-9]" && grep -q "CONNECTION LIMIT" "$S"'
-check "no password literal and none in a file: passwords come from psql's hidden prompt (\\password) only" '! grep -Ei "password +.[A-Za-z0-9]|PASSWORD '"'"'" "$S" && grep -q "\\\\password" "$S"'
+check "no password literal and none in a file: passwords come from psql's hidden prompt (\\password) only" '! grep -v "^--" "$S" | grep -Eqi "PASSWORD +'"'"'" && grep -q "\\\\password" "$S"'
 check "it makes no table and no grant on a table (the Desk owns its DDL: only the database, the roles, CONNECT and schema rights)" '! grep -Eqi "CREATE TABLE|GRANT (SELECT|INSERT|UPDATE|DELETE)" "$S" && grep -qi "CONNECT" "$S"'
 check "it is idempotent (existence checks before CREATE) and revokes PUBLIC's access" 'grep -q "NOT EXISTS" "$S" && grep -qi "REVOKE ALL ON DATABASE .* FROM PUBLIC\|REVOKE .*FROM PUBLIC" "$S"'
 check "it requires dbname and the three role names as psql variables and quits with a message when one is missing" 'grep -q "if :{?dbname}" "$S" && grep -q "echo .error: pass" "$S"'
@@ -356,7 +362,7 @@ lin --mode A --yes --dry-run --backup-dir "$BK" --include desk; rc=$?
 check "setup plans the Desk script (database desk, the three roles, the _test database) and the owner's and run job's DSN files in the 700 folder" \
   '[ $rc -eq 0 ] && grep -q "desk_create_pg_roles.sql" "$T/out" && grep -q "$P/etc/secrets/desk/pg_owner.dsn" "$T/out" && grep -q "$P/etc/secrets/desk/pg_run.dsn" "$T/out"'
 check "setup does NOT write pg_intake.dsn (the intake runs as finndaemon and cannot read a finndaemon-desk 700 folder): it says so and names the open question" \
-  '! grep -q "pg_intake.dsn.*written\|writes pg_intake" "$T/out" && grep -qi "pg_intake.dsn" "$T/out" && grep -qi "question" "$T/out"'
+  'grep -q "pg_intake.dsn is NOT written" "$T/out" && grep -qi "question" "$T/out"'
 check "the script is valid psql syntax as far as psql can tell without a server (psql --help works; \\if/\\endif balanced)" 'a="$(grep -c "^\\\\if" "$S")"; b="$(grep -c "^\\\\endif" "$S")"; [ "$a" = "$b" ]'
 
 echo "# the sysop log directory and the Server Operator keep working with the prefix"

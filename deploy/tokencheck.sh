@@ -5,6 +5,8 @@
 #
 #   deploy/tokencheck.sh --within-days N [--home DIR] [--code-dir DIR]     (N is yours: no default)
 set -u
+# compat (D43): the pre-2.1 variable names are read for one release; FINNDAEMON_* wins when both are set
+for _v in HOME CODE_DIR USER BACKUP_DIR BACKUP_ROOT OFFBOX_CMD_FILE; do eval "[ -n \"\${FINNDAEMON_$_v:-}\" ] || [ -z \"\${FINDAEMON_$_v:-}\" ] || export FINNDAEMON_$_v=\"\$FINDAEMON_$_v\""; done   # compat
 WITHIN=""; HOME_DIR="${FINNDAEMON_HOME:-/opt/FinnDaemon/var}"; CODE="/opt/FinnDaemon/lib"; PY="${PYTHON:-python3}"
 while [ $# -gt 0 ]; do
   case "$1" in

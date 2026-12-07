@@ -11,7 +11,7 @@
 #   bin/finndaemon pg start|stop|status|wait|init|detect   PostgreSQL ON DEMAND (deploy/pgdemand.sh; never at boot, never started by a job);
 #                                         start/stop use sudo where the backend needs it and say so first (`bin/finndaemon pg --help`)
 #
-#   SERVICE: events, data, news (alias feeds), screener, registrar-hub, desk, proxy, waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
+#   SERVICE: events, data, news (alias feeds), screener, predictor (S14, 8708), registrar-hub, desk, proxy, waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
 #   (this system predicts and analyses; real orders are placed by hand). Name `engine` explicitly to start it.
 #
 # Two modes, chosen automatically (override with --mode):
@@ -52,11 +52,13 @@
 #   ANALYSTS_HOME (default ~/.analysts; the old $FINNDAEMON_HOME/analysts when that is where it is), REGISTRAR_HOME (default ~/.registrar; the old
 #   $FINNDAEMON_HOME/registrar likewise), plus the ports EVENTS_PORT 8704, DATA_PORT 8703, NEWS_PORT 8701 (add 100 for an instance named live).
 # Never prints a token or a connection string. Bash 3.2 compatible.
+# compat (D43): the pre-2.1 variable names are read for one release; FINNDAEMON_* wins when both are set
+for _v in HOME CODE_DIR USER BACKUP_DIR BACKUP_ROOT OFFBOX_CMD_FILE; do eval "[ -n \"\${FINNDAEMON_$_v:-}\" ] || [ -z \"\${FINDAEMON_$_v:-}\" ] || export FINNDAEMON_$_v=\"\$FINDAEMON_$_v\""; done   # compat
 set -u
 TRADING_DIR="${TRADING_DIR:-$HOME/agentic_trading}"
 FEEDERS_DIR="${FEEDERS_DIR:-$HOME/FinnancialDaemon}"
 FH="${FINNDAEMON_HOME:-$HOME/.findaemon}"
-EVENTS_PORT="${EVENTS_PORT:-8704}"; DATA_PORT="${DATA_PORT:-8703}"; NEWS_PORT="${NEWS_PORT:-8701}"; SCREENER_PORT="${SCREENER_PORT:-8705}"; HUB_PORT="${HUB_PORT:-8707}"; DESK_PORT="${DESK_PORT:-8706}"
+EVENTS_PORT="${EVENTS_PORT:-8704}"; DATA_PORT="${DATA_PORT:-8703}"; NEWS_PORT="${NEWS_PORT:-8701}"; SCREENER_PORT="${SCREENER_PORT:-8705}"; HUB_PORT="${HUB_PORT:-8707}"; DESK_PORT="${DESK_PORT:-8706}"; PREDICTOR_PORT="${PREDICTOR_PORT:-8708}"
 PY="${PYTHON:-python3}"
 # where this script really lives, through any chain of symlinks (a readlink loop: `readlink -f` is GNU only)
 SELF="$0"
@@ -92,7 +94,7 @@ while [ $# -gt 0 ]; do
     --instance) INST_ARG="${2:-}"; shift ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
-    events|data|news|screener|registrar-hub|desk|proxy|waker|engine|all) SERVICES="$SERVICES $1" ;;
+    events|data|news|screener|predictor|registrar-hub|desk|proxy|waker|engine|all) SERVICES="$SERVICES $1" ;;
     feeds) SERVICES="$SERVICES news" ;;
     registrar) NAMED_RG=1 ;;
     *) die "unknown argument: $1 (try --help)" ;;
@@ -107,11 +109,11 @@ if [ -z "$MODE" ]; then
 fi
 
 # the services, in start order; "all" expands to these
-ALL="events data news screener registrar-hub desk proxy waker"
+ALL="events data news screener predictor registrar-hub desk proxy waker"
 # v2.0 (design.md S8): the Waker is a Workstation component and the Server target does not want it. On a Server it is managed only where
 # its unit was installed on purpose (setup.sh --include analysts); otherwise "all" leaves it out and `check` says SKIP.
 WAKER_UNIT_ON=1
-if [ "$MODE" = server ] && ! systemctl cat finndaemon-waker.service >/dev/null 2>&1; then WAKER_UNIT_ON=0; ALL="events data news screener registrar-hub desk proxy"; fi
+if [ "$MODE" = server ] && ! systemctl cat finndaemon-waker.service >/dev/null 2>&1; then WAKER_UNIT_ON=0; ALL="events data news screener predictor registrar-hub desk proxy"; fi
 case " $SERVICES " in
   *" all "*|"  ") if [ -z "${SERVICES// /}" ] && [ "$NAMED_RG" = 1 ]; then SERVICES=""; else SERVICES="$ALL"; RG_ON=1; ALL_REQ=1; fi ;;
 esac
@@ -135,7 +137,7 @@ else
 fi
 RG_USER="${FINNDAEMON_USER:-finndaemon}"
 SC_BIN="$CODE_DIR/Screener/.venv/bin/screener"
-DK_BIN="$CODE_DIR/Desk/.venv/bin/desk"; PX_BIN="$CODE_DIR/Proxy/.venv/bin/finnproxy"
+PR_BIN="$CODE_DIR/Predictor/.venv/bin/predictor"; DK_BIN="$CODE_DIR/Desk/.venv/bin/desk"; PX_BIN="$CODE_DIR/Proxy/.venv/bin/finnproxy"
 HUB_HOME="$DATA_HOME/registrar-hub"
 unit_exists() { [ -n "$(systemctl cat "$1.service" 2>/dev/null)" ]; }
 inst_ok() {   # inst_ok SERVICE: is this optional service installed here? (server mode: its unit exists; workstation: its program and home)
@@ -143,6 +145,7 @@ inst_ok() {   # inst_ok SERVICE: is this optional service installed here? (serve
     screener) [ -x "$SC_BIN" ] ;;
     registrar-hub) if [ "$MODE" = server ]; then unit_exists finndaemon-registrar-hub; else [ -x "$RG_BIN" ] && [ -d "$HUB_HOME" ]; fi ;;
     desk) if [ "$MODE" = server ]; then unit_exists finndaemon-desk; else [ -x "$DK_BIN" ] && [ -d "$DATA_HOME/desk" ]; fi ;;
+    predictor) if [ "$MODE" = server ]; then unit_exists finndaemon-predictor; else [ -x "$PR_BIN" ] && [ -d "$DATA_HOME/predictor" ]; fi ;;
     proxy) if [ "$MODE" = server ]; then unit_exists finndaemon-proxy; else [ -x "$PX_BIN" ]; fi ;;
     *) return 0 ;;
   esac
@@ -150,9 +153,9 @@ inst_ok() {   # inst_ok SERVICE: is this optional service installed here? (serve
 hub_q() { svc_run env REGISTRAR_HOME="$HUB_HOME" "$RG_BIN" --plane hub "$@" 2>/dev/null; }
 TRADING="$TRADING_DIR/bin/trading"
 ANALYSTS="$FEEDERS_DIR/Analysts/.venv/bin/analysts"
-port_of() { case "$1" in events) echo "$EVENTS_PORT" ;; data) echo "$DATA_PORT" ;; news) echo "$NEWS_PORT" ;; screener) echo "$SCREENER_PORT" ;; registrar-hub) echo "$HUB_PORT" ;; desk) echo "$DESK_PORT" ;; engine) echo 8700 ;; *) echo "" ;; esac; }
+port_of() { case "$1" in events) echo "$EVENTS_PORT" ;; data) echo "$DATA_PORT" ;; news) echo "$NEWS_PORT" ;; screener) echo "$SCREENER_PORT" ;; registrar-hub) echo "$HUB_PORT" ;; predictor) echo "$PREDICTOR_PORT" ;; desk) echo "$DESK_PORT" ;; engine) echo 8700 ;; *) echo "" ;; esac; }
 trading_name() { case "$1" in news) echo feeds ;; *) echo "$1" ;; esac; }
-unit_of() { case "$1" in events) echo finndaemon-eventhub ;; data) echo finndaemon-datafeeder ;; news) echo finndaemon-newsfeeder ;; screener) echo finndaemon-screener ;; registrar-hub) echo finndaemon-registrar-hub ;; desk) echo finndaemon-desk ;; proxy) echo finndaemon-proxy ;; waker) echo finndaemon-waker ;; esac; }
+unit_of() { case "$1" in events) echo finndaemon-eventhub ;; data) echo finndaemon-datafeeder ;; news) echo finndaemon-newsfeeder ;; screener) echo finndaemon-screener ;; registrar-hub) echo finndaemon-registrar-hub ;; predictor) echo finndaemon-predictor ;; desk) echo finndaemon-desk ;; proxy) echo finndaemon-proxy ;; waker) echo finndaemon-waker ;; esac; }
 
 run() {  # run COMMAND... : print it, run it unless --dry-run
   echo "+ $*"
@@ -340,10 +343,10 @@ op_check() {
   echo; echo "operational check"
   printf '%-5s %-14s %s\n' result item detail
   # services
-  for s in events data news screener registrar-hub desk; do
+  for s in events data news screener predictor registrar-hub desk; do
     h="$(health "$s")"; p="$(port_of "$s")"; ri="$(running_instance "$s")"; bin="$(cli_path "$s")"
     if [ "$s" = screener ] && [ ! -x "$bin" ]; then row SKIP screener "not installed (optional S5)"
-    elif [ "$s" = registrar-hub ] || [ "$s" = desk ]; then
+    elif [ "$s" = registrar-hub ] || [ "$s" = desk ] || [ "$s" = predictor ]; then
       if ! inst_ok "$s"; then row SKIP "$s" "not installed (optional)"
       elif [ "$h" = ready ]; then row PASS "$s" "ready on port $p"
       else row FAIL "$s" "not healthy on port $p (health: $h); bin/finndaemon start $s"; fi
@@ -470,12 +473,13 @@ do_start() {
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of screener)" || FAILED=1
       elif [ "$DRY" -eq 0 ] && [ "$(health screener)" != "-" ]; then echo "screener: already running on port $(port_of screener): left as is (restart to replace it)"
       else run "$SC_BIN" --home "$DATA_HOME/screener" ${INST_ARG:+--instance "$INST_ARG"} start || FAILED=1; fi ;;
-    registrar-hub|desk)
+    registrar-hub|desk|predictor)
       if ! inst_ok "$s"; then echo "$s: not installed: nothing to start"; return; fi
       if [ "$MODE" = server ]; then
         run sudo systemctl start "$(unit_of "$s")" || FAILED=1
         [ "$s" = registrar-hub ] && unit_exists finndaemon-registrar-hub-relay && { run sudo systemctl start finndaemon-registrar-hub-relay || FAILED=1; }
       elif [ "$s" = registrar-hub ]; then echo "registrar-hub: no daemon manager outside systemd, nothing started: run it in a terminal: registrar --plane hub serve (REGISTRAR_HOME=$HUB_HOME)"
+      elif [ "$s" = predictor ]; then echo "predictor: no daemon manager outside systemd, nothing started: run it in a terminal: predictor --home $DATA_HOME/predictor serve"
       else echo "desk: no daemon manager outside systemd, nothing started: run it in a terminal: desk --home $DATA_HOME/desk serve"; fi ;;
     proxy)
       if ! inst_ok proxy; then echo "proxy: not installed: nothing to start"; return; fi
@@ -508,7 +512,7 @@ do_stop() {
       [ -x "$SC_BIN" ] || { echo "screener: not installed: nothing to stop"; return; }
       if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of screener)" || FAILED=1
       else run "$SC_BIN" --home "$DATA_HOME/screener" ${INST_ARG:+--instance "$INST_ARG"} stop || true; fi ;;
-    registrar-hub|desk)
+    registrar-hub|desk|predictor)
       if ! inst_ok "$s"; then echo "$s: not installed: nothing to stop"; return; fi
       if [ "$MODE" = server ]; then
         [ "$s" = registrar-hub ] && unit_exists finndaemon-registrar-hub-relay && { run sudo systemctl stop finndaemon-registrar-hub-relay || FAILED=1; }
@@ -534,7 +538,7 @@ do_status() {
     case "$s" in
       screener)
         if [ ! -x "$SC_BIN" ]; then printf '%-13s %-14s %-8s %-6s %s\n' screener "not installed" "-" "-" "-"; continue; fi ;;
-      registrar-hub|desk)
+      registrar-hub|desk|predictor)
         if ! inst_ok "$s"; then printf '%-13s %-14s %-8s %-6s %s\n' "$s" "not installed" "-" "-" "-"; continue; fi ;;
       proxy)
         if ! inst_ok proxy; then printf '%-13s %-14s %-8s %-6s %s\n' proxy "not installed" "-" "-" "-"; continue; fi
