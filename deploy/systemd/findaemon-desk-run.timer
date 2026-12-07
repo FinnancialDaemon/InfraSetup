@@ -1,0 +1,10 @@
+[Unit]
+Description=FinnancialDaemon Desk run schedule (set by you)
+
+[Timer]
+# Supplied by YOU at install time; there is no default and the template is not installed without it. See `man systemd.time`.
+OnCalendar=@DESK_RUN_CALENDAR@
+Persistent=false
+
+[Install]
+WantedBy=timers.target

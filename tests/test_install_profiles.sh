@@ -85,8 +85,8 @@ check "server: DataFeeder, NewsFeeder and EventHub are cloned" 'for p in DataFee
 check "server: no Analysts, Registrar or agentic_trading step (they are Workstation components)" '! grep -q "git clone .*Analysts\|git clone .*Registrar\|git clone .*agentic_trading" "$T/out" && ! grep -q "Registrar/scripts\|registrar/secrets" "$T/out"'
 check "server: PostgreSQL, systemd, backups and the final verify are in the plan" 'grep -q "apt-get install -y postgresql-16" "$T/out" && grep -q "findaemon-backup.timer" "$T/out" && grep -q "verify.sh --home" "$T/out" && grep -q -- "--skip registrar" "$T/out"'
 check "server: it does not touch the private hub (no port 8714, no instance local)" '! grep -q "8714\|--instance local" "$T/out"'
-check "server: the plan names the not-yet-built components as NOT BUILT (Proxy, Server Operator) and Screener as opt-in" \
-  'grep -q "install profile: server" "$T/out" && grep -q "Screener.*NOT installed by default" "$T/out" && grep -q "Proxy.*NOT BUILT" "$T/out" && grep -q "S11.*NOT BUILT" "$T/out"'
+check "server: the plan names the not-yet-built components as NOT BUILT (Server Operator) and Proxy, Desk, Registrar-Hub as opt-in and Screener as opt-in" \
+  'grep -q "install profile: server" "$T/out" && grep -q "Screener.*NOT installed by default" "$T/out" && grep -q "Proxy.*NOT installed by default" "$T/out" && grep -q "S11.*NOT BUILT" "$T/out"'
 check "server: the plan tells what each missing piece blocks" 'grep -q "Remote mode" "$T/out" && grep -qi "onboarding" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include analysts --include registrar --include trading; rc=$?
 check "server --include re-adds the old bundle parts the person names, and says it is outside design.md 4.3" \

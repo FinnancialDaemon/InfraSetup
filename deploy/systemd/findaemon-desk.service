@@ -1,0 +1,55 @@
+# FinnancialDaemon Desk intake (S12: submissions, 127.0.0.1:8706; no model credential, no outbound call)
+# Template: InfraSetup's setup.sh (--include desk) fills the placeholders and installs it as /etc/systemd/system/findaemon-desk.service.
+# No secrets in this file: the program reads its connection strings and tokens from mode-600 files under @FINDAEMON_HOME@/desk/secrets/.
+[Unit]
+Description=FinnancialDaemon Desk intake (S12: submissions, 127.0.0.1:8706; no model credential, no outbound call)
+After=network-online.target postgresql.service 
+Wants=network-online.target
+PartOf=findaemon.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@FINDAEMON_HOME@
+Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@CODE_DIR@/Desk/.venv/bin/desk --home @FINDAEMON_HOME@/desk serve
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=findaemon-desk
+
+# network: loopback only
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# hardening (test with `systemd-analyze security UNIT`)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINDAEMON_HOME@/desk
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=findaemon.target

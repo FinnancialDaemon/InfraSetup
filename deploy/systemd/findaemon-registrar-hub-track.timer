@@ -1,0 +1,10 @@
+[Unit]
+Description=FinnancialDaemon Registrar-Hub track schedule (set by you)
+
+[Timer]
+# Supplied by YOU at install time; there is no default and the template is not installed without it. See `man systemd.time`.
+OnCalendar=@HUB_TRACK_CALENDAR@
+Persistent=false
+
+[Install]
+WantedBy=timers.target

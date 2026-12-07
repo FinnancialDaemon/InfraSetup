@@ -1,7 +1,7 @@
 # Groups the FinnancialDaemon services: systemctl start|stop|restart findaemon.target
 [Unit]
-Description=FinnancialDaemon services (EventHub, DataFeeder, NewsFeeder, Screener; the Workstation waker joins only where its unit is installed)
-Wants=findaemon-eventhub.service findaemon-datafeeder.service findaemon-newsfeeder.service findaemon-screener.service
+Description=FinnancialDaemon services (EventHub, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Desk; the Workstation waker joins only where its unit is installed)
+Wants=findaemon-eventhub.service findaemon-datafeeder.service findaemon-newsfeeder.service findaemon-screener.service findaemon-registrar-hub.service findaemon-registrar-hub-relay.service findaemon-desk.service
 
 [Install]
 WantedBy=multi-user.target

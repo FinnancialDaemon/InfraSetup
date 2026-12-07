@@ -11,7 +11,7 @@
 #   bin/findaemon pg start|stop|status|wait|init|detect   PostgreSQL ON DEMAND (deploy/pgdemand.sh; never at boot, never started by a job);
 #                                         start/stop use sudo where the backend needs it and say so first (`bin/findaemon pg --help`)
 #
-#   SERVICE: events, data, news (alias feeds), screener, waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
+#   SERVICE: events, data, news (alias feeds), screener, registrar-hub, desk, proxy, waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
 #   (this system predicts and analyses; real orders are placed by hand). Name `engine` explicitly to start it.
 #
 # Two modes, chosen automatically (override with --mode):
@@ -24,6 +24,11 @@
 # there only prints a note. `status` adds a row with the result of `registrar doctor` (ok, WARN or FAIL; only FAIL makes the exit
 # code 1) when the Registrar is installed, and `bin/findaemon status registrar` shows that row alone. On a server the doctor runs
 # through `sudo -n -u findaemon` (env FINDAEMON_USER, FINDAEMON_CODE_DIR, FINDAEMON_HOME); without passwordless sudo it says "unknown".
+#
+# Registrar-Hub (S13, 8707), Desk (S12, intake 8706) and the Proxy (S6) are optional like the Screener: not installed is "not installed", never a failure.
+# Server mode: findaemon-registrar-hub (+ its relay unit when installed), findaemon-desk and findaemon-proxy through systemctl (the Desk's run job and the
+# Hub's ingest/track jobs are timers: never started here). Workstation mode: the Hub and the Desk have no daemon manager (their `serve` runs in the
+# foreground), so start/stop only say how; the Proxy uses `finnproxy start|stop`. The Desk's run job and its dry run are the owner's: never run here.
 #
 # The Screener (S5, port 8705, `screener serve`) is optional: where its program is not installed it is reported as "not installed" (never a failure)
 # and nothing is started for it. Server mode uses findaemon-screener.service; workstation mode runs `screener start|stop`. The operational check adds
@@ -51,7 +56,7 @@ set -u
 TRADING_DIR="${TRADING_DIR:-$HOME/agentic_trading}"
 FEEDERS_DIR="${FEEDERS_DIR:-$HOME/FinnancialDaemon}"
 FH="${FINDAEMON_HOME:-$HOME/.findaemon}"
-EVENTS_PORT="${EVENTS_PORT:-8704}"; DATA_PORT="${DATA_PORT:-8703}"; NEWS_PORT="${NEWS_PORT:-8701}"; SCREENER_PORT="${SCREENER_PORT:-8705}"
+EVENTS_PORT="${EVENTS_PORT:-8704}"; DATA_PORT="${DATA_PORT:-8703}"; NEWS_PORT="${NEWS_PORT:-8701}"; SCREENER_PORT="${SCREENER_PORT:-8705}"; HUB_PORT="${HUB_PORT:-8707}"; DESK_PORT="${DESK_PORT:-8706}"
 PY="${PYTHON:-python3}"
 # where this script really lives, through any chain of symlinks (a readlink loop: `readlink -f` is GNU only)
 SELF="$0"
@@ -77,7 +82,7 @@ while [ "$PGI" -lt "$PGN" ]; do
 done
 MODE=""; DRY=0; CMD=""; SERVICES=""; NAMED_RG=0; RG_ON=0; ALL_REQ=0; INST_ARG=""; OPF=0; OPW=0; OPP=0; OPS=0
 
-usage() { sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "findaemon: $*" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
@@ -87,7 +92,7 @@ while [ $# -gt 0 ]; do
     --instance) INST_ARG="${2:-}"; shift ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
-    events|data|news|screener|waker|engine|all) SERVICES="$SERVICES $1" ;;
+    events|data|news|screener|registrar-hub|desk|proxy|waker|engine|all) SERVICES="$SERVICES $1" ;;
     feeds) SERVICES="$SERVICES news" ;;
     registrar) NAMED_RG=1 ;;
     *) die "unknown argument: $1 (try --help)" ;;
@@ -102,11 +107,11 @@ if [ -z "$MODE" ]; then
 fi
 
 # the services, in start order; "all" expands to these
-ALL="events data news screener waker"
+ALL="events data news screener registrar-hub desk proxy waker"
 # v2.0 (design.md S8): the Waker is a Workstation component and the Server target does not want it. On a Server it is managed only where
 # its unit was installed on purpose (setup.sh --include analysts); otherwise "all" leaves it out and `check` says SKIP.
 WAKER_UNIT_ON=1
-if [ "$MODE" = server ] && ! systemctl cat findaemon-waker.service >/dev/null 2>&1; then WAKER_UNIT_ON=0; ALL="events data news screener"; fi
+if [ "$MODE" = server ] && ! systemctl cat findaemon-waker.service >/dev/null 2>&1; then WAKER_UNIT_ON=0; ALL="events data news screener registrar-hub desk proxy"; fi
 case " $SERVICES " in
   *" all "*|"  ") if [ -z "${SERVICES// /}" ] && [ "$NAMED_RG" = 1 ]; then SERVICES=""; else SERVICES="$ALL"; RG_ON=1; ALL_REQ=1; fi ;;
 esac
@@ -130,11 +135,24 @@ else
 fi
 RG_USER="${FINDAEMON_USER:-findaemon}"
 SC_BIN="$CODE_DIR/Screener/.venv/bin/screener"
+DK_BIN="$CODE_DIR/Desk/.venv/bin/desk"; PX_BIN="$CODE_DIR/Proxy/.venv/bin/finnproxy"
+HUB_HOME="$DATA_HOME/registrar-hub"
+unit_exists() { [ -n "$(systemctl cat "$1.service" 2>/dev/null)" ]; }
+inst_ok() {   # inst_ok SERVICE: is this optional service installed here? (server mode: its unit exists; workstation: its program and home)
+  case "$1" in
+    screener) [ -x "$SC_BIN" ] ;;
+    registrar-hub) if [ "$MODE" = server ]; then unit_exists findaemon-registrar-hub; else [ -x "$RG_BIN" ] && [ -d "$HUB_HOME" ]; fi ;;
+    desk) if [ "$MODE" = server ]; then unit_exists findaemon-desk; else [ -x "$DK_BIN" ] && [ -d "$DATA_HOME/desk" ]; fi ;;
+    proxy) if [ "$MODE" = server ]; then unit_exists findaemon-proxy; else [ -x "$PX_BIN" ]; fi ;;
+    *) return 0 ;;
+  esac
+}
+hub_q() { svc_run env REGISTRAR_HOME="$HUB_HOME" "$RG_BIN" --plane hub "$@" 2>/dev/null; }
 TRADING="$TRADING_DIR/bin/trading"
 ANALYSTS="$FEEDERS_DIR/Analysts/.venv/bin/analysts"
-port_of() { case "$1" in events) echo "$EVENTS_PORT" ;; data) echo "$DATA_PORT" ;; news) echo "$NEWS_PORT" ;; screener) echo "$SCREENER_PORT" ;; engine) echo 8700 ;; *) echo "" ;; esac; }
+port_of() { case "$1" in events) echo "$EVENTS_PORT" ;; data) echo "$DATA_PORT" ;; news) echo "$NEWS_PORT" ;; screener) echo "$SCREENER_PORT" ;; registrar-hub) echo "$HUB_PORT" ;; desk) echo "$DESK_PORT" ;; engine) echo 8700 ;; *) echo "" ;; esac; }
 trading_name() { case "$1" in news) echo feeds ;; *) echo "$1" ;; esac; }
-unit_of() { case "$1" in events) echo findaemon-eventhub ;; data) echo findaemon-datafeeder ;; news) echo findaemon-newsfeeder ;; screener) echo findaemon-screener ;; waker) echo findaemon-waker ;; esac; }
+unit_of() { case "$1" in events) echo findaemon-eventhub ;; data) echo findaemon-datafeeder ;; news) echo findaemon-newsfeeder ;; screener) echo findaemon-screener ;; registrar-hub) echo findaemon-registrar-hub ;; desk) echo findaemon-desk ;; proxy) echo findaemon-proxy ;; waker) echo findaemon-waker ;; esac; }
 
 run() {  # run COMMAND... : print it, run it unless --dry-run
   echo "+ $*"
@@ -322,9 +340,13 @@ op_check() {
   echo; echo "operational check"
   printf '%-5s %-14s %s\n' result item detail
   # services
-  for s in events data news screener; do
+  for s in events data news screener registrar-hub desk; do
     h="$(health "$s")"; p="$(port_of "$s")"; ri="$(running_instance "$s")"; bin="$(cli_path "$s")"
     if [ "$s" = screener ] && [ ! -x "$bin" ]; then row SKIP screener "not installed (optional S5)"
+    elif [ "$s" = registrar-hub ] || [ "$s" = desk ]; then
+      if ! inst_ok "$s"; then row SKIP "$s" "not installed (optional)"
+      elif [ "$h" = ready ]; then row PASS "$s" "ready on port $p"
+      else row FAIL "$s" "not healthy on port $p (health: $h); bin/findaemon start $s"; fi
     elif [ "$h" = ready ]; then row PASS "$s" "ready on port $p, instance ${ri:-?}"
     elif [ -x "$bin" ] || [ "$MODE" = server ]; then row FAIL "$s" "not healthy on port $p (health: $h); bin/findaemon start $s"
     else row SKIP "$s" "not installed"; fi
@@ -364,6 +386,24 @@ op_check() {
     elif printf '%s\n' "$out" | grep -q '^FAIL'; then row FAIL screener-doctor "doctor FAIL (screener doctor)"
     elif printf '%s\n' "$out" | grep -q '^WARN'; then row WARN screener-doctor "doctor reports warnings (screener doctor)"
     else row PASS screener-doctor "doctor ok"; fi
+  fi
+  # registrar-hub doctor (read-only; only FAIL counts), proxy rows
+  if inst_ok registrar-hub; then
+    out="$(hub_q doctor)"
+    if [ -z "$out" ]; then row WARN registrar-hub-doctor "could not run (no passwordless sudo, or its DSNs are missing)"
+    elif printf '%s\n' "$out" | grep -q '^FAIL'; then row FAIL registrar-hub-doctor "doctor FAIL (registrar --plane hub doctor)"
+    elif printf '%s\n' "$out" | grep -q '^WARN'; then row WARN registrar-hub-doctor "doctor reports warnings (registrar --plane hub doctor)"
+    else row PASS registrar-hub-doctor "doctor ok"; fi
+  fi
+  if ! inst_ok proxy; then row SKIP proxy "not installed (optional S6, Remote mode)"
+  else
+    if [ "$MODE" = server ]; then out="$(systemctl is-active findaemon-proxy 2>/dev/null || true)"; [ "$out" = active ] && rc=0 || rc=3
+    else svc_run "$PX_BIN" --home "$DATA_HOME/proxy" status >/dev/null 2>&1; rc=$?; fi
+    if [ "$rc" -eq 0 ]; then row PASS proxy "running"; else row FAIL proxy "not running; bin/findaemon start proxy"; fi
+    if [ "$rc" -eq 0 ]; then
+      if svc_run "$PX_BIN" --home "$DATA_HOME/proxy" config check >/dev/null 2>&1; then row PASS proxy-config "config check passes"
+      else row WARN proxy-config "config check reports a problem (finnproxy config check; its output is not shown here)"; fi
+    fi
   fi
   # waker
   if [ "$MODE" = server ] && [ "$WAKER_UNIT_ON" = 0 ]; then row SKIP waker "not a Server component (Workstation, design.md v2.0): no findaemon-waker unit installed"
@@ -430,6 +470,17 @@ do_start() {
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of screener)" || FAILED=1
       elif [ "$DRY" -eq 0 ] && [ "$(health screener)" != "-" ]; then echo "screener: already running on port $(port_of screener): left as is (restart to replace it)"
       else run "$SC_BIN" --home "$DATA_HOME/screener" ${INST_ARG:+--instance "$INST_ARG"} start || FAILED=1; fi ;;
+    registrar-hub|desk)
+      if ! inst_ok "$s"; then echo "$s: not installed: nothing to start"; return; fi
+      if [ "$MODE" = server ]; then
+        run sudo systemctl start "$(unit_of "$s")" || FAILED=1
+        [ "$s" = registrar-hub ] && unit_exists findaemon-registrar-hub-relay && { run sudo systemctl start findaemon-registrar-hub-relay || FAILED=1; }
+      elif [ "$s" = registrar-hub ]; then echo "registrar-hub: no daemon manager outside systemd, nothing started: run it in a terminal: registrar --plane hub serve (REGISTRAR_HOME=$HUB_HOME)"
+      else echo "desk: no daemon manager outside systemd, nothing started: run it in a terminal: desk --home $DATA_HOME/desk serve"; fi ;;
+    proxy)
+      if ! inst_ok proxy; then echo "proxy: not installed: nothing to start"; return; fi
+      if [ "$MODE" = server ]; then run sudo systemctl start findaemon-proxy || FAILED=1
+      else run "$PX_BIN" --home "$DATA_HOME/proxy" start || FAILED=1; fi ;;
     waker)
       if [ "$MODE" = server ]; then run sudo systemctl start "$(unit_of waker)" || FAILED=1; return; fi
       if [ ! -x "$ANALYSTS" ]; then echo "waker: not installed ($ANALYSTS)"; return; fi
@@ -457,6 +508,16 @@ do_stop() {
       [ -x "$SC_BIN" ] || { echo "screener: not installed: nothing to stop"; return; }
       if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of screener)" || FAILED=1
       else run "$SC_BIN" --home "$DATA_HOME/screener" ${INST_ARG:+--instance "$INST_ARG"} stop || true; fi ;;
+    registrar-hub|desk)
+      if ! inst_ok "$s"; then echo "$s: not installed: nothing to stop"; return; fi
+      if [ "$MODE" = server ]; then
+        [ "$s" = registrar-hub ] && unit_exists findaemon-registrar-hub-relay && { run sudo systemctl stop findaemon-registrar-hub-relay || FAILED=1; }
+        run sudo systemctl stop "$(unit_of "$s")" || FAILED=1
+      else echo "$s: not stopped by findaemon outside systemd (it runs in the foreground of the terminal that started it; managed by systemd on a Server install)"; fi ;;
+    proxy)
+      if ! inst_ok proxy; then echo "proxy: not installed: nothing to stop"; return; fi
+      if [ "$MODE" = server ]; then run sudo systemctl stop findaemon-proxy || FAILED=1
+      else run "$PX_BIN" --home "$DATA_HOME/proxy" stop || true; fi ;;
     waker)
       if [ "$MODE" = server ]; then run sudo systemctl stop "$(unit_of waker)" || FAILED=1; return; fi
       [ -x "$ANALYSTS" ] && { run "$ANALYSTS" --home "$AN_HOME" waker stop || true; } ;;
@@ -468,11 +529,20 @@ do_stop() {
 
 do_status() {
   local s state h
-  printf '%-8s %-14s %-8s %-6s %s\n' service state health port instance
+  printf '%-13s %-14s %-8s %-6s %s\n' service state health port instance
   for s in $ORDERED; do
     case "$s" in
       screener)
-        if [ ! -x "$SC_BIN" ]; then printf '%-8s %-14s %-8s %-6s %s\n' screener "not installed" "-" "-" "-"; continue; fi ;;
+        if [ ! -x "$SC_BIN" ]; then printf '%-13s %-14s %-8s %-6s %s\n' screener "not installed" "-" "-" "-"; continue; fi ;;
+      registrar-hub|desk)
+        if ! inst_ok "$s"; then printf '%-13s %-14s %-8s %-6s %s\n' "$s" "not installed" "-" "-" "-"; continue; fi ;;
+      proxy)
+        if ! inst_ok proxy; then printf '%-13s %-14s %-8s %-6s %s\n' proxy "not installed" "-" "-" "-"; continue; fi
+        if [ "$MODE" = server ]; then state="$(systemctl is-active findaemon-proxy 2>/dev/null || true)"; state="${state:-unknown}"; [ "$state" = active ] || FAILED=1
+        elif svc_run "$PX_BIN" --home "$DATA_HOME/proxy" status >/dev/null 2>&1; then state=running
+        else state=down; FAILED=1; fi
+        printf '%-13s %-14s %-8s %-6s %s\n' proxy "$state" "-" "-" "-"
+        continue ;;
       waker)
         if [ "$MODE" = server ]; then state="$(systemctl is-active "$(unit_of waker)" 2>/dev/null || true)"; h="-"
         elif [ ! -x "$ANALYSTS" ]; then state="not installed"; h="-"
@@ -483,20 +553,20 @@ do_status() {
           if [ "$state" != "not configured" ] && waker_paused; then state="$state, paused"; fi
           h="-"
         fi
-        printf '%-8s %-14s %-8s %-6s %s\n' "$s" "${state:-unknown}" "$h" "-" "-"
+        printf '%-13s %-14s %-8s %-6s %s\n' "$s" "${state:-unknown}" "$h" "-" "-"
         continue ;;
     esac
     h="$(health "$s")"
     if [ "$MODE" = server ]; then state="$(systemctl is-active "$(unit_of "$s")" 2>/dev/null || true)"; state="${state:-unknown}"
     elif [ "$h" != "-" ]; then state="running"; else state="down"; fi
     if [ "$h" != "ready" ] && [ "$s" != engine ]; then FAILED=1; fi
-    printf '%-8s %-14s %-8s %-6s %s\n' "$s" "$state" "$h" "$(port_of "$s")" "$(running_instance "$s" | grep . || echo -)"
+    printf '%-13s %-14s %-8s %-6s %s\n' "$s" "$state" "$h" "$(port_of "$s")" "$(running_instance "$s" | grep . || echo -)"
   done
   if [ "$RG_ON" = 1 ]; then   # no daemon: the row is the doctor's verdict; only FAIL counts as down
     state="$(rg_state)"
     case "$state" in FAIL) FAILED=1 ;; esac
     case "$state" in ok|WARN|FAIL) state="doctor $state" ;; esac
-    printf '%-8s %-14s %-8s %-6s %s\n' registrar "$state" "-" "-" "-"
+    printf '%-13s %-14s %-8s %-6s %s\n' registrar "$state" "-" "-" "-"
   fi
   instance_warnings
 }

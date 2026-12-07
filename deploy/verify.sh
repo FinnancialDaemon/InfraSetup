@@ -7,7 +7,8 @@
 #     --code-dir   where the checkouts are (default /opt/findaemon)
 #     --user       the service user that owns the secrets; commands that read them run as it with sudo (default findaemon;
 #                  empty string = run as the current user, for a single-user setup)
-#     --skip NAME  datafeeder, newsfeeder, eventhub, screener, analysts or registrar (screener is skipped on its own when <home>/screener does not exist)
+#     --skip NAME  datafeeder, newsfeeder, eventhub, screener, registrar-hub, desk, proxy, analysts or registrar (screener, registrar-hub, desk and proxy are
+#                  skipped on their own when <home>/<name> does not exist)
 #     --no-tests   skip the test suites (they take a minute)
 #   The test DSNs are read from <home>/<feeder>/secrets/pg-test.dsn (mode 600, made by setup.sh from the DBA role script with
 #   dbname <db>_test) and handed to pytest through the environment (DATAFEEDER_TEST_PG_DSN / NEWSFEEDER_TEST_PG_DSN) by
@@ -43,9 +44,10 @@ skipped() { case "$SKIP" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 as_svc() { if [ -z "$SVC" ] || [ "$(id -un)" = "$SVC" ]; then "$@"; else sudo -u "$SVC" "$@"; fi; }
 scrub() { sed -E 's#postgres(ql)?://[^[:space:]"'"'"']*#postgresql://***#g'; }
 as_svc test -d "$HOME_DIR/screener" 2>/dev/null || SKIP="${SKIP}screener "
+for o in registrar-hub desk proxy; do as_svc test -d "$HOME_DIR/$o" 2>/dev/null || SKIP="${SKIP}$o "; done
 
 echo "== services"
-for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:screener waker:analysts; do
+for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:screener registrar-hub:registrar-hub desk:desk proxy:proxy waker:analysts; do
   unit="${u%%:*}"; proj="${u##*:}"
   skipped "$proj" && { skp "findaemon-$unit (skipped)"; continue; }
   if command -v systemctl >/dev/null 2>&1; then
@@ -55,7 +57,7 @@ for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:
 done
 
 echo "== health (must say ready)"
-for e in eventhub:8704 newsfeeder:8701 datafeeder:8703 screener:8705; do
+for e in eventhub:8704 newsfeeder:8701 datafeeder:8703 screener:8705 registrar-hub:8707 desk:8706; do
   proj="${e%%:*}"; port="${e##*:}"
   skipped "$proj" && { skp "$proj health (skipped)"; continue; }
   body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/v1/health" 2>/dev/null || true)"
@@ -92,6 +94,34 @@ for e in datafeeder:DATAFEEDER:DataFeeder newsfeeder:NEWSFEEDER:NewsFeeder scree
   fi
   rm -f "$out"
 done
+
+echo "== Registrar-Hub, Desk and Proxy (PostgreSQL files, doctor, config check; read-only)"
+if skipped registrar-hub; then skp "registrar-hub PostgreSQL (skipped)"
+else
+  hsec="$HOME_DIR/registrar-hub/secrets"; hbin="$CODE/Registrar/.venv/bin"
+  if ! as_svc test -f "$hsec/db.env" 2>/dev/null; then skp "registrar-hub: no $hsec/db.env"
+  else
+    who="$(as_svc "$PY" "$TOOLS/pgrun.py" --pg-env --var REGISTRAR_DSN "$hsec/db.env" -- psql -X -At --no-password -c 'select current_user' 2>/dev/null)"
+    if [ -n "$who" ]; then ok "registrar-hub: role $who connects to its database"; else bad "registrar-hub: the role cannot connect (pg_isready; journalctl -u postgresql)"; fi
+    if [ -x "$hbin/registrar" ]; then
+      dout="$(as_svc env REGISTRAR_HOME="$HOME_DIR/registrar-hub" "$hbin/registrar" --plane hub doctor 2>&1 | scrub)"
+      dfail="$(printf '%s\n' "$dout" | grep -c '^FAIL')"
+      if [ "$dfail" -eq 0 ] && [ -n "$dout" ]; then ok "registrar-hub doctor: no FAIL"; else bad "registrar-hub doctor: $dfail FAIL"; fi
+      printf '%s\n' "$dout" | grep -E '^(FAIL|WARN)' | head -n 20 | sed 's/^/      /'
+    fi
+  fi
+fi
+if skipped desk; then skp "desk PostgreSQL (skipped)"
+else
+  if as_svc test -f "$HOME_DIR/desk/secrets/pg_intake.dsn" 2>/dev/null; then
+    who="$(as_svc "$PY" "$TOOLS/pgrun.py" --pg-env "$HOME_DIR/desk/secrets/pg_intake.dsn" -- psql -X -At --no-password -c 'select current_user' 2>/dev/null)"
+    if [ -n "$who" ]; then ok "desk: role $who connects to its database"; else bad "desk: the intake role cannot connect (pg_isready; journalctl -u postgresql)"; fi
+  else skp "desk: no PostgreSQL connection file (the Desk's database setup is not built here): the owner provides pg_intake.dsn"; fi
+fi
+if skipped proxy; then skp "proxy config check (skipped)"
+elif [ -x "$CODE/Proxy/.venv/bin/finnproxy" ]; then
+  if as_svc "$CODE/Proxy/.venv/bin/finnproxy" --home "$HOME_DIR/proxy" config check >/dev/null 2>&1; then ok "proxy: finnproxy config check passes"; else bad "proxy: finnproxy config check failed (run it by hand: finnproxy --home $HOME_DIR/proxy config check)"; fi
+else skp "proxy: finnproxy not found under $CODE/Proxy"; fi
 
 echo "== Registrar (PostgreSQL only; no daemon, no health endpoint)"
 if skipped registrar; then skp "registrar (skipped)"

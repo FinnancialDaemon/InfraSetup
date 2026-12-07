@@ -183,12 +183,23 @@ server_account() {
     plan_add useradd --system --user-group --home-dir "$FD_HOME" --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
   fi
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"
-  for p in datafeeder newsfeeder eventhub screener analysts registrar; do
-    case "$p" in screener) [ $SKIP_SC -eq 1 ] && continue ;; datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
+  if [ $SKIP_DK -eq 0 ]; then id "$DESK_USER" >/dev/null 2>&1 || plan_add useradd --system --user-group --home-dir "$(desk_home)" --no-create-home --shell /usr/sbin/nologin "$DESK_USER"; fi
+  for p in datafeeder newsfeeder eventhub screener registrar-hub proxy analysts registrar; do
+    case "$p" in screener) [ $SKIP_SC -eq 1 ] && continue ;; registrar-hub) [ $SKIP_HB -eq 1 ] && continue ;; proxy) [ $SKIP_PX -eq 1 ] && continue ;; datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
       eventhub) [ $SKIP_EH -eq 1 ] && continue ;; analysts) [ $SKIP_AN -eq 1 ] && continue ;; registrar) [ $SKIP_RG -eq 1 ] && continue ;; esac
     plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p"
     plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$p/secrets"
   done
+  if [ $SKIP_DK -eq 0 ]; then
+    # the run job's own account and home (its model credential lives here: owner-made, mode 600), and the shared Desk folders:
+    # secrets 710 group $DESK_USER (it can open its own pg_run.dsn by name, never list the folder or read the intake's file), outbox owned by the run job
+    # and readable by the service group, receipts owned by the service user (the Hub's ingest writes them)
+    plan_add install -d -m 700 -o "$DESK_USER" -g "$DESK_USER" "$(desk_home)"
+    plan_add install -d -m 755 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/desk"
+    plan_add install -d -m 710 -o "$SVC_USER" -g "$DESK_USER" "$FD_HOME/desk/secrets"
+    plan_add install -d -m 750 -o "$DESK_USER" -g "$SVC_USER" "$FD_HOME/desk/outbox"
+    plan_add install -d -m 755 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/desk/receipts"
+  fi
   plan_add install -d -m 755 -o "$me" -g "$grp" "$FEEDERS_DIR"
   plan_add install -d -m 755 "$LIBDIR"
   for p in backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py pgrun.py mkdsn.py; do
@@ -260,9 +271,9 @@ rg_write_release() {   # an install that predates the fifth role: its password i
   rg_write_one "$1" "$2" registrar_release REGISTRAR_RELEASE_DSN release.env REGISTRAR_TEST_RELEASE_DSN
   note "Registrar: release.env written (mode 600, not shown) in $1; REGISTRAR_TEST_RELEASE_DSN added to test.env"
 }
-pg_make_registrar() {   # server path: pg_make_registrar DBNAME
+pg_make_registrar() {   # server path: pg_make_registrar DBNAME [SECRETS_DIR]  (the Hub passes its own)
   local db="$1" script sec have=0 pwflag=()
-  script="$(dba_script Registrar)"; sec="$FD_HOME/registrar/secrets"
+  script="$(dba_script Registrar)"; sec="${2:-$FD_HOME/registrar/secrets}"
   [ -f "$script" ] || die "$script not found: the Registrar checkout must exist before its roles are made"
   svc_test -f "$sec/db.env" && have=1
   [ "$have" = 0 ] && pwflag=(-v set_password=1)
@@ -310,25 +321,39 @@ server_roles() {
   [ $SKIP_NF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_NF -v dbname=$PG_DB_NF -v set_password=1 -f NewsFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_NF}_test)" "pg_make_role NewsFeeder $PG_DB_NF newsfeeder"
   [ $SKIP_SC -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_SC -v dbname=$PG_DB_SC -v set_password=1 -f Screener/scripts/create_pg_role.sql   (then the same for ${PG_DB_SC}_test)" "pg_make_role Screener $PG_DB_SC screener"
   [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
+  [ $SKIP_HB -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_HB -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (Registrar-Hub: the same script and role names, database $PG_DB_HB; hidden password prompts; then the same for ${PG_DB_HB}_test)" "pg_make_registrar $PG_DB_HB $FD_HOME/registrar-hub/secrets"
+  [ $SKIP_DK -eq 0 ] && note "Desk (S12): database and roles NOT BUILT: the Desk repository has no DBA script and no migrate command; they are the owner's step"
   if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
 }
 
 # ---------------------------------------------------------------------------------------------------------------
 # systemd
-UNITS_SVC="eventhub datafeeder newsfeeder screener waker"
+UNITS_SVC="eventhub datafeeder newsfeeder screener registrar-hub registrar-hub-relay desk proxy waker"
+desk_home() { printf '%s' "${DESK_HOME_DIR:-${FD_HOME}-desk}"; }   # the run job user's home (outside /home: the units use ProtectHome)
 render_unit() {   # render_unit TEMPLATE DEST
   sed -e "s#@FINDAEMON_HOME@#$FD_HOME#g" -e "s#@CODE_DIR@#$FEEDERS_DIR#g" -e "s#@USER@#$SVC_USER#g" \
       -e "s#@BACKUP_DIR@#$BACKUP_DIR#g" -e "s#@BACKUP_CALENDAR@#$BACKUP_CAL#g" -e "s#@SCAN_CALENDAR@#$SCAN_CAL#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
+      -e "s#@DESK_USER@#$DESK_USER#g" -e "s#@HUB_INGEST_CALENDAR@#$HB_ING_CAL#g" -e "s#@HUB_TRACK_CALENDAR@#$HB_TRK_CAL#g" -e "s#@DESK_RUN_CALENDAR@#$DK_RUN_CAL#g" -e "s#@PROXY_ALLOW_NETWORKS@#$PX_NETS#g" \
       -e "s#@SCREENER_RUN_CALENDAR@#$SC_RUN_CAL#g" -e "s#@SCREENER_GRADE_CALENDAR@#$SC_GRADE_CAL#g" -e "s#@SCREENER_DROP_CALENDAR@#$SC_DROP_CAL#g" "$1" > "$2"
 }
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
     eventhub) [ $SKIP_EH -eq 0 ] ;; datafeeder) [ $SKIP_DF -eq 0 ] ;; newsfeeder) [ $SKIP_NF -eq 0 ] ;; screener) [ $SKIP_SC -eq 0 ] ;;
+    registrar-hub|registrar-hub-relay) [ $SKIP_HB -eq 0 ] ;; desk) [ $SKIP_DK -eq 0 ] ;; proxy) [ $SKIP_PX -eq 0 ] ;;
     waker) [ $SKIP_AN -eq 0 ] && [ $SKIP_EH -eq 0 ] ;;
   esac
 }
+unit_ready() {   # units that exist but are enabled only when the owner's prerequisite file exists (never a failing unit by our own doing)
+  case "$1" in
+    registrar-hub-relay) svc_test -f "$FD_HOME/registrar-hub/secrets/eventhub-publish.token" ;;
+    desk) svc_test -f "$FD_HOME/desk/secrets/pg_intake.dsn" ;;
+    proxy) svc_test -f "$FD_HOME/proxy/proxy.toml" ;;
+    *) return 0 ;;
+  esac
+}
+unit_why() { case "$1" in registrar-hub-relay) echo "the EventHub publish token file $FD_HOME/registrar-hub/secrets/eventhub-publish.token (the owner makes it after registering the kinds)" ;; desk) echo "$FD_HOME/desk/secrets/pg_intake.dsn (the Desk's database setup is the owner's)" ;; proxy) echo "$FD_HOME/proxy/proxy.toml (the owner writes it)" ;; esac; }
 server_systemd() {
   step "E. systemd units"
   plan_reset
@@ -358,13 +383,25 @@ server_systemd() {
       for f in findaemon-screener-$j.service findaemon-screener-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     fi
   done
+  # Hub ingest/track and Desk run: only for a calendar the owner gave (no default schedule); the job service comes with its timer
+  for j in "registrar-hub-ingest|$HB_ING_CAL|hub" "registrar-hub-track|$HB_TRK_CAL|hub" "desk-run|$DK_RUN_CAL|desk"; do   # | cannot occur in a calendar (validated)
+    jn="${j%%|*}"; jr="${j#*|}"; jcal="${jr%|*}"; jown="${jr##*|}"
+    if [ -n "$jcal" ]; then
+      case "$jown" in hub) [ $SKIP_HB -eq 0 ] || continue ;; desk) [ $SKIP_DK -eq 0 ] || continue ;; esac
+      for f in findaemon-$jn.service findaemon-$jn.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+    fi
+  done
   if [ -n "$TOKEN_DAYS" ]; then
     for f in findaemon-tokencheck.service findaemon-tokencheck.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
   for f in $files; do plan_add install -m 644 -o root -g root "$WORK/units/$f" "$UNIT_DIR/$f"; done
   plan_add systemctl daemon-reload
   local en="findaemon.target"
-  for u in $UNITS_SVC; do unit_wanted "$u" && en="$en findaemon-$u.service"; done
+  for u in $UNITS_SVC; do
+    unit_wanted "$u" || continue
+    if unit_ready "$u"; then en="$en findaemon-$u.service"; else note "findaemon-$u.service is installed but NOT enabled: it waits for $(unit_why "$u")"; fi
+  done
+  for j in registrar-hub-ingest registrar-hub-track desk-run; do case "$files" in *findaemon-$j.timer*) en="$en findaemon-$j.timer" ;; esac; done
   case "$files" in *findaemon-backup.timer*) en="$en findaemon-backup.timer" ;; esac
   case "$files" in *findaemon-scan.timer*) en="$en findaemon-scan.timer" ;; esac
   for j in run grade drop; do case "$files" in *findaemon-screener-$j.timer*) en="$en findaemon-screener-$j.timer" ;; esac; done
@@ -382,10 +419,13 @@ server_systemd() {
   if [ -z "$BACKUP_DIR" ]; then note "no backup timer: pass --backup-dir DIR to get one (no default)"; fi
   for j in run grade drop; do case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
     if [ $SKIP_SC -eq 0 ] && [ -z "$cal" ]; then note "no Screener $j timer: pass --screener-$j-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; the job exits 4 until its profile and settings exist anyway)"; fi; done
+  [ $SKIP_HB -eq 0 ] && [ -z "$HB_ING_CAL" ] && note "no Hub ingest timer: pass --hub-ingest-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; ingest refuses until max_filing_lag_sessions is set)"
+  [ $SKIP_HB -eq 0 ] && [ -z "$HB_TRK_CAL" ] && note "no Hub track timer: pass --hub-track-calendar 'EXPR' when you want one (no default)"
+  [ $SKIP_DK -eq 0 ] && [ -z "$DK_RUN_CAL" ] && note "no Desk run timer: pass --desk-run-calendar 'EXPR' when you want one (no default; the run job refuses until the owner's settings, profile and a dry run exist; a dry run is never scheduled)"
   if [ -z "$SCAN_CAL" ]; then note "no scan timer: pass --scan-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"; fi
 }
 
-ALL_UNITS="findaemon-screener-run.timer findaemon-screener-grade.timer findaemon-screener-drop.timer findaemon-screener.service findaemon-screener-run.service findaemon-screener-grade.service findaemon-screener-drop.service findaemon-backup.timer findaemon-scan.timer findaemon-tokencheck.timer findaemon.target findaemon-waker.service findaemon-newsfeeder.service findaemon-datafeeder.service findaemon-eventhub.service findaemon-backup.service findaemon-scan.service findaemon-tokencheck.service"
+ALL_UNITS="findaemon-registrar-hub-ingest.timer findaemon-registrar-hub-track.timer findaemon-desk-run.timer findaemon-registrar-hub.service findaemon-registrar-hub-relay.service findaemon-registrar-hub-ingest.service findaemon-registrar-hub-track.service findaemon-desk.service findaemon-desk-run.service findaemon-proxy.service findaemon-screener-run.timer findaemon-screener-grade.timer findaemon-screener-drop.timer findaemon-screener.service findaemon-screener-run.service findaemon-screener-grade.service findaemon-screener-drop.service findaemon-backup.timer findaemon-scan.timer findaemon-tokencheck.timer findaemon.target findaemon-waker.service findaemon-newsfeeder.service findaemon-datafeeder.service findaemon-eventhub.service findaemon-backup.service findaemon-scan.service findaemon-tokencheck.service"
 server_remove() {
   step "Remove the systemd units (data, users, backups and secrets are NOT touched)"
   plan_reset
@@ -395,7 +435,7 @@ server_remove() {
   done
   [ -n "$present" ] || { note "no findaemon units are installed"; return 0; }
   for u in $present; do
-    case "$u" in *.service) case "$u" in findaemon-backup.service|findaemon-scan.service|findaemon-tokencheck.service|findaemon-screener-run.service|findaemon-screener-grade.service|findaemon-screener-drop.service) continue ;; esac ;; esac
+    case "$u" in *.service) case "$u" in findaemon-backup.service|findaemon-scan.service|findaemon-tokencheck.service|findaemon-screener-run.service|findaemon-screener-grade.service|findaemon-screener-drop.service|findaemon-registrar-hub-ingest.service|findaemon-registrar-hub-track.service|findaemon-desk-run.service) continue ;; esac ;; esac
     plan_add systemctl disable --now "$u"
   done
   for u in $present; do plan_add rm -f "$UNIT_DIR/$u"; done

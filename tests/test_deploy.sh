@@ -23,12 +23,13 @@ echo "# systemd templates"
 render() {  # render TEMPLATE -> stdout, with test values
   sed -e 's#@FINDAEMON_HOME@#/var/lib/findaemon#g' -e 's#@CODE_DIR@#/opt/findaemon#g' -e 's#@USER@#findaemon#g' -e 's#@BACKUP_DIR@#/srv/findaemon-backup#g' \
       -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' \
-      -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' "$1"
+      -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' \
+      -e 's#@DESK_USER@#findaemon-desk#g' -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#*-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#*-*-* 23:00:00#g' -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"
 }
 mkdir -p "$T/units"
 for f in "$D"/systemd/*; do render "$f" > "$T/units/$(basename "$f")"; done
 nunits="$(ls "$D"/systemd | wc -l | tr -d ' ')"
-check "all 18 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop: service + timer)" '[ "$nunits" -eq 18 ]'
+check "all 28 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop, Hub daemon/relay/ingest/track, Desk intake/run, Proxy)" '[ "$nunits" -eq 28 ]'
 check "no placeholder is left after rendering" '! grep -l "@[A-Z_]*@" "$T"/units/* >/dev/null 2>&1'
 check "every non-comment line is a section header or Key=Value" \
   '! grep -vE "^\s*(#.*)?$|^\[[A-Za-z]+\]$|^[A-Za-z0-9]+=" "$T"/units/* | grep -q .'
@@ -58,7 +59,7 @@ check "timers: backup has OnCalendar from the install, scan has NO default calen
   'grep -q "^OnCalendar=\*-\*-\* 03:15:00" "$T/units/findaemon-backup.timer" && grep -q "^OnCalendar=@SCAN_CALENDAR@" "$D/systemd/findaemon-scan.timer" && grep -q "^OnCalendar=daily" "$T/units/findaemon-tokencheck.timer"'
 check "the scan unit runs 'waker scan', loopback only" 'grep -q "waker scan$" "$T/units/findaemon-scan.service" && grep -qx "IPAddressAllow=localhost" "$T/units/findaemon-scan.service"'
 check "the Registrar has NO daemon: no unit template, not in the target, not in the unit lists of ubuntu.sh" \
-  '[ -z "$(ls "$D"/systemd | grep -i registrar)" ] && ! grep -qi registrar "$D"/systemd/* && ! grep -E "^(UNITS_SVC|ALL_UNITS)=" "$D/ubuntu.sh" | grep -qi registrar'
+  '[ -z "$(ls "$D"/systemd | grep -i registrar | grep -v "registrar-hub")" ] && ! grep -qi registrar $(ls "$D"/systemd/* | grep -v "registrar-hub\|findaemon-proxy\|findaemon-desk\|findaemon.target") && ! grep -E "^(UNITS_SVC|ALL_UNITS)=" "$D/ubuntu.sh" | grep -i registrar | grep -qv "registrar-hub"'
 check "the target wants the four Server services (EventHub, DataFeeder, NewsFeeder, Screener) and not the Workstation waker" '! grep -q "^Wants=.*findaemon-waker" "$T/units/findaemon.target" || exit 1; for u in eventhub datafeeder newsfeeder screener; do grep -q "^Wants=.*findaemon-$u.service" "$T/units/findaemon.target" || exit 1; done'
 if command -v systemd-analyze >/dev/null 2>&1; then
   # verify wants the ExecStart binaries to exist: point them at /bin/true for the lint
@@ -401,7 +402,7 @@ rvrun() { PATH="$V/bin:$PATH" bash "$D/verify.sh" --user "" --home "$V/home" --c
 rvrun; rc=$?
 check "verify: the Registrar's role connects, the doctor has no FAIL (warnings shown), the test suite runs on _test with the counts, exit 0, and no production DSN reached pytest" \
   '[ $rc -eq 0 ] && grep -q "registrar: role registrar_app connects" "$out" && grep -q "registrar doctor: no FAIL (1 warning(s))" "$out" && grep -q "WARN rules: no rules" "$out" && grep -q "registrar tests on its <db>_test database: 120 passed, 0 failed, 3 skipped" "$out" && ! grep -q "WRONG DB\|LEAKED" "$out"'
-check "verify: the Registrar section needs no service and no health endpoint, and prints no DSN or password" '! grep -q "findaemon-registrar" "$out" && ! grep -q "S3cr3t" "$out" && ! grep -qE "postgres(ql)?://[a-z]" "$out"'
+check "verify: the Registrar section needs no service and no health endpoint, and prints no DSN or password" '! grep -v "registrar-hub" "$out" | grep -q "findaemon-registrar" && ! grep -q "S3cr3t" "$out" && ! grep -qE "postgres(ql)?://[a-z]" "$out"'
 DOCTOR_FAIL=1 rvrun --no-tests; rc=$?
 check "verify: a doctor FAIL fails the verify, and a DSN inside its output is scrubbed" \
   '[ $rc -ne 0 ] && grep -q "registrar doctor: 1 FAIL" "$out" && grep -q "FAIL append-only" "$out" && ! grep -q "S3cr3t" "$out" && grep -q "postgresql://\*\*\*" "$out"'
@@ -491,7 +492,7 @@ check "Registrar install: venv, editable pip install WITH the test extra on the 
 check "Registrar has no unit and nothing is scheduled: no registrar unit, timer or cron line in the plan, and the cron/timer pointer is printed" \
   '! grep -qi "findaemon-registrar" "$S/out" && ! grep -qi "crontab\|OnCalendar.*registrar" "$S/out" && grep -q "nothing is scheduled" "$S/out"'
 check "the dry run lists the Registrar plan lines without any password, DSN or token value" '! grep -q "S3cr3t\|postgresql://" "$S/out" && ! grep -qE "df_[0-9a-f]{8}|eh_[0-9a-f]{8}" "$S/out"'
-check "the final verify is asked to cover the Registrar (not skipped)" 'grep "verify.sh --home" "$S/out" | grep -vq -- "--skip registrar"'
+check "the final verify is asked to cover the Registrar (not skipped)" 'grep "verify.sh --home" "$S/out" | grep -Evq -- "--skip registrar( |$)"'
 check "with --register-opencode the feeders and EventHub get a read-only mcp token for the generated MCP servers" 'grep -q "datafeeder --home .*/datafeeder tokens create mcp --file .*/datafeeder/secrets/mcp.token" "$S/out" && grep -q "newsfeeder --home .*/newsfeeder tokens create mcp --file" "$S/out" && grep -q "eventhub --home .*/eventhub tokens create mcp --scopes read --file" "$S/out"'
 check "the OpenCode hook passes the three required values through and the layout (--code-dir, --data-home), no defaults of its own" 'grep -q "gen_opencode_config.sh --endpoint-url https://llm.example/v1 --key-file /srv/llm.key --model-operator m-op --code-dir .*/opt/findaemon --data-home .*/var/lib/findaemon" "$S/out"'
 check "the off-box command and no token/DSN/password is printed anywhere" '! grep -q "SECRETREMOTE" "$S/out" && ! grep -qE "eh_[0-9a-f]{8}|postgres(ql)?://[a-z]+:" "$S/out"'
@@ -540,7 +541,7 @@ check "server path without PostgreSQL: the Registrar (PostgreSQL only) is skippe
 
 # stubbed REAL run on the server path, no postgres (so no password prompt): sudo is a logging stub, project scripts are stubs
 sr --server --systemd --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --backup-dir "$S/root/srv/bk" --offbox-cmd 'rclone copy SECRETREMOTE' --scan-calendar '*-*-* 21:30:00' --token-check-days 7 --start; rc=$?
-check "stubbed run: succeeds" '[ $rc -eq 0 ]'
+check "stubbed run: succeeds" '[ $rc -eq 0 ] || { tail -n 6 "$S/out" >&2; false; }'
 check "stubbed run: apt and account steps were issued through sudo, in order (prereqs before the account)" \
   '[ "$(grep -n "^sudo apt-get install" "$CALLS" | head -n1 | cut -d: -f1)" -lt "$(grep -n "^sudo useradd" "$CALLS" | head -n1 | cut -d: -f1)" ]'
 check "stubbed run: project scripts ran as the service user (data steps), checkouts as the caller" \

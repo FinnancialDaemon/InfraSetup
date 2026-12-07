@@ -76,7 +76,7 @@ check "start registrar: a note, no command, nothing started" '[ "$(echo "$out" |
 out="$(run --dry-run stop registrar)"
 check "stop registrar: a note and no command" '[ "$(echo "$out" | grep -c "^+ ")" -eq 0 ] && echo "$out" | grep -q "nothing to stop"'
 out="$(run --dry-run start)"
-check "start all never starts the Registrar (still exactly events, data, feeds)" '[ "$(echo "$out" | grep -c "^+ ")" -eq 3 ] && ! echo "$out" | grep -qi "registrar"'
+check "start all never starts the Registrar (still exactly events, data, feeds)" '[ "$(echo "$out" | grep -c "^+ ")" -eq 3 ] && ! echo "$out" | grep -v "registrar-hub: not installed" | grep -qi "registrar"'
 out="$(run --dry-run restart data registrar)"
 check "restart data registrar: only data is restarted" '[ "$(echo "$out" | grep -c "^+ ")" -eq 2 ] && echo "$out" | grep -q "no daemon"'
 

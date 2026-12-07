@@ -123,6 +123,16 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
   --screener-run-calendar EXPR | --screener-grade-calendar EXPR | --screener-drop-calendar EXPR
                         systemd OnCalendar of the Screener's run, grade and drop jobs (no defaults: no calendar, no timer; needs --include screener)
   --pg-db-screener NAME database and role name of the Screener (default: screener)
+  --include hub         Registrar-Hub (S13, 8707, database registrar_hub; the Registrar checkout in plane hub): unit findaemon-registrar-hub, relay unit,
+                        backup, findaemon entries. Cannot be combined with --include registrar (same cluster-wide registrar_* roles)
+  --hub-ingest-calendar EXPR | --hub-track-calendar EXPR   systemd OnCalendar of the Hub's ingest and track jobs (no defaults: no calendar, no timer; needs --include hub)
+  --pg-db-hub NAME      database of the Registrar-Hub (default: registrar_hub)
+  --include desk        Desk (S12, intake 8706 as the service user; run job as its own OS user --desk-user). Its database and roles are NOT BUILT (the Desk
+                        repository has no DBA script or migrate command): the units are installed, the intake unit is enabled only when its DSN file exists
+  --desk-run-calendar EXPR   systemd OnCalendar of `desk run` (never `--dry-run`; no default; needs --include desk)
+  --desk-user NAME      the Desk run job's OS user (default: findaemon-desk); no model credential is ever written by this script
+  --include proxy       Proxy (S6, Remote mode): needs --proxy-allow-networks 'CIDR [CIDR...]' (the owner's private networks, no default); the unit is enabled
+                        only when <home>/proxy/proxy.toml exists; no certificate or number is made here
   --token-check-days N  daily check that no token expires within N days (no default; empty = no check)
   --register-opencode   run deploy/opencode/gen_opencode_config.sh (OpenCode config; server path). It needs your endpoint, key file and
                         operator model: --oc endpoint-url URL --oc key-file FILE --oc model-operator NAME (asked when missing; no defaults).
@@ -158,6 +168,8 @@ GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BE
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
 SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""
+SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
+HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="findaemon-desk"
 YES=0; DRY=0
 INCLUDES=""; IP_WS=0; LH_HOME_OPT=""; LH_HOME=""; IP_RG_WHY=""; TOKEN_INST=""
 PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="findaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
@@ -176,6 +188,8 @@ URL_DF="${DATAFEEDER_URL:-https://github.com/FinnancialDaemon/DataFeeder.git}"
 URL_NF="${NEWSFEEDER_URL:-https://github.com/FinnancialDaemon/NewsFeeder.git}"
 URL_EH="${EVENTHUB_URL:-https://github.com/FinnancialDaemon/EventHub.git}"
 URL_SC="${SCREENER_URL:-https://github.com/FinnancialDaemon/Screener.git}"   # placeholder by the sibling pattern: the Screener has no remote yet; set SCREENER_URL
+URL_DK="${DESK_URL:-https://github.com/FinnancialDaemon/Desk.git}"   # placeholder: the Desk has no remote yet; set DESK_URL
+URL_PX="${PROXY_URL:-https://github.com/FinnancialDaemon/Proxy.git}"   # placeholder: the Proxy has no remote yet; set PROXY_URL
 URL_TR="${TRADING_URL:-https://github.com/bsdero/agentic_trading.git}"
 
 uname_s() { printf '%s' "${INFRA_UNAME_S:-$(uname -s)}"; }   # INFRA_UNAME_S: for the tests only
@@ -210,7 +224,7 @@ while [ $# -gt 0 ]; do
     --findaemon-home) need "$@"; FD_HOME="$2"; HOME_SET=1; shift ;;
     --trading-home) need "$@"; TRADING_HOME_DIR="$2"; TRHOME_SET=1; shift ;;
     --profile) need "$@"; case "$2" in server|workstation|full|wsl) PROFILE="$2" ;; *) die "--profile takes: server, workstation, full or wsl" ;; esac; shift ;;
-    --include) need "$@"; case "$2" in screener|analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes screener, analysts, registrar or trading" ;; esac; shift ;;
+    --include) need "$@"; case "$2" in screener|hub|desk|proxy|analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes screener, hub, desk, proxy, analysts, registrar or trading" ;; esac; shift ;;
     --local-hub-home) need "$@"; LH_HOME_OPT="$2"; shift ;;
     --analysts-home) need "$@"; AN_HOME_OPT="$2"; shift ;;
     --pg-version) need "$@"; PG_VERSION_OPT="$2"; shift ;;
@@ -241,6 +255,12 @@ while [ $# -gt 0 ]; do
     --screener-grade-calendar) need "$@"; SC_GRADE_CAL="$2"; shift ;;
     --screener-drop-calendar) need "$@"; SC_DROP_CAL="$2"; shift ;;
     --pg-db-screener) need "$@"; PG_DB_SC="$2"; shift ;;
+    --hub-ingest-calendar) need "$@"; HB_ING_CAL="$2"; shift ;;
+    --hub-track-calendar) need "$@"; HB_TRK_CAL="$2"; shift ;;
+    --desk-run-calendar) need "$@"; DK_RUN_CAL="$2"; shift ;;
+    --proxy-allow-networks) need "$@"; PX_NETS="$2"; shift ;;
+    --pg-db-hub) need "$@"; PG_DB_HB="$2"; shift ;;
+    --desk-user) need "$@"; DESK_USER="$2"; shift ;;
     --register-opencode) REGOC=1 ;;
     --oc) [ $# -ge 3 ] || die "--oc takes FLAG VALUE (e.g. --oc endpoint-url https://host/v1)"
       case "$2" in endpoint-url|key-file|provider-id|model-operator|model-coder|model-reviewer|model-tester|model-researcher|model-analyst|analyst-prompt|model-counsel|counsel-prompt|provider2-id|endpoint2-url|key2-file|instance|out-dir) ;;
@@ -341,6 +361,9 @@ if [ "$PROFILE" = server ]; then
   [ "$PG_MODE" = install ] || die "--profile server installs PostgreSQL here: drop --postgres $PG_MODE"
   # design.md 4.3: the Server profile is the Server's components; the Workstation's (Analysts W4/W5, Registrar W7, trading) stay off it unless named
   case " $INCLUDES " in *" screener "*) SKIP_SC=0 ;; esac
+  case " $INCLUDES " in *" hub "*) SKIP_HB=0 ;; esac
+  case " $INCLUDES " in *" desk "*) SKIP_DK=0 ;; esac
+  case " $INCLUDES " in *" proxy "*) SKIP_PX=0 ;; esac
   for p in analysts registrar trading; do
     case " $INCLUDES " in *" $p "*) ;; *) case "$p" in analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;; trading) SKIP_TR=1 ;; esac ;; esac
   done
@@ -348,6 +371,18 @@ if [ "$PROFILE" = server ]; then
   [ "$SKIP_SC" = 1 ] && [ -n "$SC_RUN_CAL$SC_GRADE_CAL$SC_DROP_CAL" ] && die "--screener-*-calendar needs --include screener"
   [ "$SKIP_AN" = 1 ] && [ -n "$SCAN_CAL" ] && die "--scan-calendar requests the Analysts' daily scan: the Analysts are a Workstation component, not in the Server profile (add --include analysts)"
 fi
+[ "$PROFILE" = server ] || case " $INCLUDES " in *" hub "*|*" desk "*|*" proxy "*) die "--include hub, desk and proxy are for --profile server only (Server components)" ;; esac
+[ "$SKIP_HB" = 1 ] && [ -n "$HB_ING_CAL$HB_TRK_CAL" ] && die "--hub-*-calendar needs --include hub"
+[ "$SKIP_DK" = 1 ] && [ -n "$DK_RUN_CAL" ] && die "--desk-run-calendar needs --include desk"
+[ "$SKIP_PX" = 1 ] && [ -n "$PX_NETS" ] && die "--proxy-allow-networks needs --include proxy"
+if [ "$SKIP_HB" = 0 ] && [ "$SKIP_RG" = 0 ]; then die "--include hub and --include registrar cannot be combined: both would own the same registrar_owner, registrar_app ... roles of the one PostgreSQL cluster (the Server installs no Workstation Registrar, design.md 4.3)"; fi
+if [ "$SKIP_PX" = 0 ]; then
+  [ -n "$PX_NETS" ] || die "--include proxy needs --proxy-allow-networks 'CIDR [CIDR...]' (the private networks that may reach the Proxy; there is no default)"
+  printf '%s' "$PX_NETS" | grep -qE '^[0-9A-Fa-f:./ ]+$' || die "--proxy-allow-networks: CIDR ranges separated by spaces (hex digits, . : / only)"
+fi
+printf '%s' "$DESK_USER" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$' || die "--desk-user: a plain lowercase account name"
+[ "$SKIP_DK" = 1 ] || [ "$DESK_USER" != "$SVC_USER" ] || die "--desk-user must differ from the service user (the model credential never sits in the service user's reach)"
+[ "$SKIP_HB" = 1 ] || [ "$PG_MODE" != no ] || die "the Registrar-Hub is PostgreSQL only: do not combine --include hub with --postgres no"
 [ "$SKIP_SC" = 1 ] || [ "$PG_MODE" != no ] || die "the Screener is PostgreSQL only: do not combine --include screener with --postgres no"
 if [ "$PG_MODE" = install ]; then   # on Linux the installed server comes with the service account and the DBA-script roles; the wsl profile is user-level
   [ "$(uname_s)" = Linux ] && [ "$PROFILE" != wsl ] && [ "$IP_WS" = 0 ] && SERVER=1
@@ -366,7 +401,7 @@ case "$HIST_DAYS" in ''|*[!0-9]*) die "--history-days takes a number of days" ;;
 DF_SYMBOLS="$(printf '%s' "$DF_SYMBOLS" | tr -s ' ' | sed 's/^ //; s/ $//')"
 for v in $DF_SYMBOLS "$BENCH"; do printf '%s' "$v" | grep -qE '^[A-Z0-9^_][A-Z0-9.^_-]{0,14}$' || die "--symbols/--benchmark: a ticker (letters, digits, . ^ -); got '$v'"; done
 [ -z "$FEEDER_INSTANCE" ] || printf '%s' "$FEEDER_INSTANCE" | grep -qE '^[a-z][a-z0-9_-]{0,19}$' || die "--feeder-instance: a lowercase letter, then letters, digits, - or _ (at most 20)"
-for v in "$BACKUP_CAL" "$SCAN_CAL" "$SC_RUN_CAL" "$SC_GRADE_CAL" "$SC_DROP_CAL"; do
+for v in "$BACKUP_CAL" "$SCAN_CAL" "$SC_RUN_CAL" "$SC_GRADE_CAL" "$SC_DROP_CAL" "$HB_ING_CAL" "$HB_TRK_CAL" "$DK_RUN_CAL"; do
   [ -z "$v" ] || printf '%s' "$v" | grep -qE '^[-A-Za-z0-9 :*,./~]*$' || die "calendar expressions: letters, digits, space and : * , . / ~ - only"
 done
 case "$TOKEN_DAYS" in ''|*[!0-9]*) [ -z "$TOKEN_DAYS" ] || die "--token-check-days takes a number" ;; esac
@@ -451,7 +486,7 @@ fi
 if [ "$MODE" = verify ]; then
   va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER")
   [ $SKIP_DF -eq 1 ] && va+=(--skip datafeeder); [ $SKIP_NF -eq 1 ] && va+=(--skip newsfeeder)
-  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar); [ $SKIP_SC -eq 1 ] && va+=(--skip screener)
+  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar); [ $SKIP_SC -eq 1 ] && va+=(--skip screener); [ $SKIP_HB -eq 1 ] && va+=(--skip registrar-hub); [ $SKIP_DK -eq 1 ] && va+=(--skip desk); [ $SKIP_PX -eq 1 ] && va+=(--skip proxy)
   echo "+ $DEPLOY_DIR/verify.sh ${va[*]}"
   [ "$DRY" -eq 1 ] && exit 0
   exec "$DEPLOY_DIR/verify.sh" "${va[@]}"
@@ -713,7 +748,7 @@ EOG
   if [ $SKIP_RG -eq 1 ] && { [ "$SEED_EX" = 1 ] || [ "$FIRST_RUN" = 1 ]; }; then note "--registrar-seed-examples / --first-run ignored: the Registrar is skipped"; SEED_EX=0; FIRST_RUN=0; fi
   if [ "$PG_MODE" != no ]; then
     local v
-    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"} $([ $SKIP_SC -eq 1 ] || echo "$PG_DB_SC"); do
+    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"} $([ $SKIP_SC -eq 1 ] || echo "$PG_DB_SC") $([ $SKIP_HB -eq 1 ] || echo "$PG_DB_HB"); do
       printf '%s' "$v" | grep -qE '^[a-z_][a-z0-9_]{0,62}$' || die "PostgreSQL role and database names: lowercase letters, digits and _ only (got '$v')"
     done
     printf '%s' "$PG_PORT" | grep -qE '^[0-9]+$' || die "PostgreSQL port must be a number"
@@ -730,6 +765,9 @@ summary() {
   else note "EventHub      $([ $SKIP_EH -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/EventHub   data: $FD_HOME/eventhub   port 8704 (SQLite only)")"; fi
   [ "$IP_WS" = 1 ] && note "EventHub      PRIVATE hub: $FEEDERS_DIR/EventHub   home: $LH_HOME   instance $LH_INSTANCE   127.0.0.1:$LH_PORT (SQLite only; never the Server's 8704/8804)"
   [ $SKIP_SC -eq 0 ] && note "Screener      $FEEDERS_DIR/Screener   data: $FD_HOME/screener   127.0.0.1:8705 (PostgreSQL only: database $PG_DB_SC + ${PG_DB_SC}_test; timers only for the calendars you give)"
+  [ $SKIP_HB -eq 0 ] && note "Registrar-Hub (S13, 127.0.0.1:8707)  $FEEDERS_DIR/Registrar (plane hub)   data: $FD_HOME/registrar-hub   PostgreSQL only: database $PG_DB_HB + ${PG_DB_HB}_test; ingest/track timers only for the calendars you give; no owner number is set"
+  [ $SKIP_DK -eq 0 ] && note "Desk (S12, intake 127.0.0.1:8706)  $FEEDERS_DIR/Desk   data: $FD_HOME/desk   run job as OS user $DESK_USER; its database and roles are NOT BUILT (no DBA script or migrate command in the Desk repository); the run timer only for a calendar you give; no model credential is written"
+  [ $SKIP_PX -eq 0 ] && note "Proxy (S6, Remote mode)  $FEEDERS_DIR/Proxy   data: $FD_HOME/proxy   allowed networks: $PX_NETS; enabled only when proxy.toml exists (yours); no certificate is made here"
   note "Analysts      $([ $SKIP_AN -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/Analysts   data: $AN_HOME   waker (needs rules, limits and a launcher from you before it wakes anything)")"
   if [ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ]; then
     note "  launchers     $([ $SKIP_LA -eq 1 ] && echo skipped || echo "-> $AN_HOME/bin, config $AN_HOME/config/launchers.env (paths filled; the S7_* politics keys stay empty unless you pass --analyst-model --counsel-model --analyst-budget-usd --timeout-s)")"
@@ -912,6 +950,9 @@ preclone() {  # server path: every checkout first, because the DBA scripts live 
   [ $SKIP_NF -eq 0 ] && clone_if_missing NewsFeeder "$URL_NF" "$FEEDERS_DIR/NewsFeeder"
   [ $SKIP_EH -eq 0 ] && clone_if_missing EventHub "$URL_EH" "$FEEDERS_DIR/EventHub"
   [ $SKIP_SC -eq 0 ] && clone_if_missing Screener "$URL_SC" "$FEEDERS_DIR/Screener"
+  [ $SKIP_HB -eq 0 ] && clone_if_missing Registrar "$URL_RG" "$FEEDERS_DIR/Registrar"
+  [ $SKIP_DK -eq 0 ] && clone_if_missing Desk "$URL_DK" "$FEEDERS_DIR/Desk"
+  [ $SKIP_PX -eq 0 ] && clone_if_missing Proxy "$URL_PX" "$FEEDERS_DIR/Proxy"
   [ $SKIP_AN -eq 0 ] && clone_if_missing Analysts "$URL_AN" "$FEEDERS_DIR/Analysts"
   [ $SKIP_RG -eq 0 ] && clone_if_missing Registrar "$URL_RG" "$FEEDERS_DIR/Registrar"
   [ $SKIP_TR -eq 0 ] && clone_if_missing agentic_trading "$URL_TR" "$TRADING_DIR"
@@ -1089,6 +1130,54 @@ setup_screener() {
   if [ $SKIP_DF -eq 0 ]; then mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" screener "$home/secrets/datafeeder.token" ""; fi
   if [ $SKIP_NF -eq 0 ]; then mk_token "$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder" "$FD_HOME/newsfeeder" screener "$home/secrets/newsfeeder.token" ""; fi
   note "Screener: NOT created here (your steps): the EventHub publish token after its four kinds are registered, the settings, the profile and any timer calendar (see the commands above)"
+  return 0
+}
+
+setup_hub() {
+  # Registrar-Hub (S13): the Registrar checkout run with --plane hub; its own home, database and secrets. Sets no owner number and creates no
+  # EventHub token (the kinds come first), no read-API token and no settings: the owner's steps are printed.
+  local dir="$FEEDERS_DIR/Registrar" home="$FD_HOME/registrar-hub"
+  local sec="$home/secrets" bin="$FEEDERS_DIR/Registrar/.venv/bin/registrar"
+  step "Registrar-Hub (S13, 127.0.0.1:8707, PostgreSQL only, plane hub)"
+  clone_if_missing Registrar "$URL_RG" "$dir"
+  must_have "$dir/pyproject.toml"
+  if [ -x "$dir/.venv/bin/python" ]; then note "Registrar-Hub: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
+  run "$dir/.venv/bin/pip" install --quiet -e "$dir[test]"
+  asvc mkdir -p -m 750 "$home"
+  asvc mkdir -p -m 700 "$sec"
+  if [ "$DRY" -eq 0 ] && ! svc_test -f "$sec/db.env"; then die "$sec/db.env is missing: the Hub's roles were not created (re-run without --yes so the passwords can be typed)"; fi
+  must_have "$bin"
+  asvc env REGISTRAR_HOME="$home" "$bin" --plane hub migrate
+  asvc env REGISTRAR_HOME="$home" "$bin" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set): read them above"
+  if [ $SKIP_DF -eq 0 ]; then mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar-hub "$sec/datafeeder.token" ""; fi
+  note "Registrar-Hub: NOT done here (the owner's steps, nothing is defaulted):"
+  note "  - numbers: REGISTRAR_HOME=$home $bin --plane hub settings set max_filing_lag_sessions N   (and calendar_symbol, min_sample_size, confidence_level, bootstrap_seed, bootstrap_resamples, gate_*; owner role only; unset means ingest refuses)"
+  note "  - EventHub kinds thesis_published and thesis_updated, then the publish token: $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $FD_HOME/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --file $sec/eventhub-publish.token   (the relay unit is enabled only once that file exists)"
+  note "  - read-API tokens: REGISTRAR_HOME=$home $bin --plane hub token create NAME"
+  return 0
+}
+
+setup_desk() {
+  local dir="$FEEDERS_DIR/Desk" home="$FD_HOME/desk"
+  step "Desk (S12, intake 127.0.0.1:8706; run job as $DESK_USER)"
+  clone_if_missing Desk "$URL_DK" "$dir"
+  must_have "$dir/pyproject.toml"
+  if [ -x "$dir/.venv/bin/python" ]; then note "Desk: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
+  run "$dir/.venv/bin/pip" install --quiet -e "$dir[test]"
+  note "Desk database and roles: NOT BUILT (the Desk repository has no DBA script and no migrate command; this installer invents no role or DDL)."
+  note "Desk: NOT done here (the owner's steps): the database, roles and the files $home/secrets/pg_owner.dsn, pg_intake.dsn (service user) and pg_run.dsn ($DESK_USER), all mode 600; the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create); the first dry run (the owner's, started at the shell before any scheduled run)"
+  return 0
+}
+
+setup_proxy() {
+  local dir="$FEEDERS_DIR/Proxy" home="$FD_HOME/proxy"
+  step "Proxy (S6, Remote mode)"
+  clone_if_missing Proxy "$URL_PX" "$dir"
+  must_have "$dir/install.sh"
+  run "$dir/install.sh" --with-tests
+  must_have "$dir/setup.sh"
+  asvc "$dir/setup.sh" --home "$home"
+  note "Proxy: NOT done here (yours): $home/proxy.toml (every limit, address and port), the certificate and key (mode 600, owned by the service user); the unit findaemon-proxy is installed with your networks but enabled only when proxy.toml exists"
   return 0
 }
 
@@ -1330,7 +1419,7 @@ verify_end() {
   step "Verify"
   local va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER") x
   [ $SKIP_DF -eq 1 ] && va+=(--skip datafeeder); [ $SKIP_NF -eq 1 ] && va+=(--skip newsfeeder)
-  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar); [ $SKIP_SC -eq 1 ] && va+=(--skip screener)
+  [ $SKIP_EH -eq 1 ] && va+=(--skip eventhub); [ $SKIP_AN -eq 1 ] && va+=(--skip analysts); [ $SKIP_RG -eq 1 ] && va+=(--skip registrar); [ $SKIP_SC -eq 1 ] && va+=(--skip screener); [ $SKIP_HB -eq 1 ] && va+=(--skip registrar-hub); [ $SKIP_DK -eq 1 ] && va+=(--skip desk); [ $SKIP_PX -eq 1 ] && va+=(--skip proxy)
   [ "$DRY" -eq 0 ] && [ "$START" = 1 ] && sleep 5
   run "$LIBDIR/verify.sh" "${va[@]}" || { say "   verify reported failures: read them above; docs/deploy_ubuntu.md, Troubleshooting"; VERIFY_FAILED=1; }
 }
@@ -1423,6 +1512,9 @@ fi
 [ $SKIP_NF -eq 0 ] && setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news
 [ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && setup_eventhub
 [ $SKIP_SC -eq 0 ] && [ "$SERVER" = 1 ] && setup_screener
+[ $SKIP_HB -eq 0 ] && [ "$SERVER" = 1 ] && setup_hub
+[ $SKIP_DK -eq 0 ] && [ "$SERVER" = 1 ] && setup_desk
+[ $SKIP_PX -eq 0 ] && [ "$SERVER" = 1 ] && setup_proxy
 [ "$IP_WS" = 1 ] && setup_private_hub
 [ $SKIP_AN -eq 0 ] && setup_analysts
 [ $SKIP_RG -eq 0 ] && setup_registrar

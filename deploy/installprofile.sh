@@ -36,7 +36,12 @@ ip_plan() {   # printed inside the plan of --dry-run and of a real run
     note "  Components that exist and are installed: PostgreSQL (S1), DataFeeder (S2, 8703), NewsFeeder (S3, 8701), EventHub (S4, 8704), findaemon (S8) and the systemd units, backup (S9)"
     case " $INCLUDES " in *" screener "*) note "  Screener (S5, 8705)  installed (--include screener): unit findaemon-screener, database $PG_DB_SC, backup; its profile, settings and job calendars stay yours" ;;
     *) note "  Screener (S5, 8705)  NOT installed by default (opt-in until its repository has a remote): add --include screener (--screener-run-calendar|grade|drop for timers)" ;; esac
-    note "  Proxy (S6)           NOT BUILT: blocks Remote mode (other machines and users); the Server stays on loopback"
+    case " $INCLUDES " in *" hub "*) note "  Registrar-Hub (S13, 8707)  installed (--include hub): unit findaemon-registrar-hub and relay, database $PG_DB_HB, backup; its numbers, tokens and job calendars stay yours" ;;
+    *) note "  Registrar-Hub (S13, 8707)  NOT installed by default (opt-in: built, never run live): add --include hub (--hub-ingest-calendar|--hub-track-calendar for timers)" ;; esac
+    case " $INCLUDES " in *" desk "*) note "  Desk (S12, 8706)     installed (--include desk): intake unit, run job as $DESK_USER; its database and roles are NOT BUILT (owner step); settings, profile, budget and credential stay yours" ;;
+    *) note "  Desk (S12, 8706)     NOT installed by default (opt-in: built, never run live): add --include desk (--desk-run-calendar for the run timer)" ;; esac
+    case " $INCLUDES " in *" proxy "*) note "  Proxy (S6)           installed (--include proxy): unit with your networks, enabled only when proxy.toml exists; certificate and limits stay yours" ;;
+    *) note "  Proxy (S6)           NOT installed by default (opt-in: built, never run live): add --include proxy --proxy-allow-networks 'CIDR ...'; without it the Server stays on loopback (no Remote mode)" ;; esac
     note "  S11 Server Operator and runbook S10  NOT BUILT: the Server is operated by hand; the user onboarding script is also not built, so a second user's tokens are made by hand"
     case " $INCLUDES " in *" analysts "*|*" registrar "*|*" trading "*)
       note "  --include: ${INCLUDES# } installed on the Server although they are not part of the Server profile (design.md 4.3, C1: Workstation components do not belong here)" ;;

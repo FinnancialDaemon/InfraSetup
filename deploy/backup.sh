@@ -51,16 +51,24 @@ DSNS=""
 for p in datafeeder newsfeeder screener; do   # screener: its own least-privilege role, from <home>/screener/secrets/pg.dsn (no secret is copied)
   [ -f "$HOME_DIR/$p/secrets/pg.dsn" ] && DSNS="$DSNS $HOME_DIR/$p/secrets/pg.dsn"
 done
-RGENV="$HOME_DIR/registrar/secrets/db.env"; RGVAR=REGISTRAR_OWNER_DSN
+RGVAR=REGISTRAR_OWNER_DSN
+# Registrar-Hub (S13, append-only shared record, its own database registrar_hub): dumped as registrar_owner like the Registrar, FIRST
+HBENV="$HOME_DIR/registrar-hub/secrets/db.env"
+if [ -f "$HBENV" ] && ! grep -q "^$RGVAR=" "$HBENV"; then die "$HBENV has no $RGVAR (the Registrar-Hub dump runs as registrar_owner)"; fi
+[ -f "$HBENV" ] || HBENV=""
+RGENV="$HOME_DIR/registrar/secrets/db.env"
 if [ -f "$RGENV" ] && ! grep -q "^$RGVAR=" "$RGENV"; then die "$RGENV has no $RGVAR (the Registrar dump runs as registrar_owner)"; fi
 [ -f "$RGENV" ] || RGENV=""
 RGFILES="$HOME_DIR/registrar/filings"
-[ -n "$DBS$DSNS$RGENV" ] || die "no database found under $HOME_DIR"
+# Desk (S12): its database `desk`, dumped with its owner DSN (secrets/pg_owner.dsn, mode 600). The Desk's LLM credential, outbox and receipts are never copied.
+DKDSN=""; [ -f "$HOME_DIR/desk/secrets/pg_owner.dsn" ] && DKDSN="$HOME_DIR/desk/secrets/pg_owner.dsn" && DSNS="$DSNS $DKDSN"
+[ -n "$DBS$DSNS$RGENV$HBENV" ] || die "no database found under $HOME_DIR"
 
 echo "backup: snapshot $SNAP"
 if [ "$DRY" -eq 1 ]; then
   echo "backup: dry run, nothing is written. It would copy:"
   [ -n "$RGENV" ] && echo "  pg_dump $("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$RGENV")   (Registrar, FIRST; whole database, registrar_owner; connection from $RGENV, not shown)"
+  [ -n "$HBENV" ] && echo "  pg_dump $("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$HBENV")   (Registrar-Hub, FIRST; whole database, registrar_owner; connection from $HBENV, not shown)"
   [ -n "$RGENV" ] && [ -d "$RGFILES" ] && echo "  files   $RGFILES   (Registrar filings archive)"
   for f in $DBS; do echo "  sqlite  $f"; done
   for d in $DSNS; do echo "  pg_dump $("$PY" "$HERE/pgrun.py" --print-dbname "$d")   (connection from $d, not shown)"; done
@@ -75,9 +83,19 @@ chmod 700 "$PART"
 mkdir -m 700 "$PART/sqlite"
 
 m=0
+if [ -n "$HBENV" ]; then
+  command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found but the Registrar-Hub is installed (apt install postgresql-client-16)"
+  mkdir -m 700 "$PART/postgres"
+  name="$("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$HBENV")"
+  "$PY" "$HERE/pgrun.py" --pg-env --var "$RGVAR" "$HBENV" -- pg_dump --format=custom --no-password --file "$PART/postgres/$name.dump" \
+    || die "pg_dump failed for the Registrar-Hub database $name (the partial snapshot $PART was kept)"
+  chmod 600 "$PART/postgres/$name.dump"
+  echo "backup: postgres ok  $name  (Registrar-Hub, priority)"
+  m=$((m + 1))
+fi
 if [ -n "$RGENV" ]; then
   command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found but the Registrar is installed (apt install postgresql-client-16)"
-  mkdir -m 700 "$PART/postgres"
+  [ -d "$PART/postgres" ] || mkdir -m 700 "$PART/postgres"
   name="$("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$RGENV")"
   "$PY" "$HERE/pgrun.py" --pg-env --var "$RGVAR" "$RGENV" -- pg_dump --format=custom --no-password --file "$PART/postgres/$name.dump" \
     || die "pg_dump failed for the Registrar database $name (the partial snapshot $PART was kept)"
