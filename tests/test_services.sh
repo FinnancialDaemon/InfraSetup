@@ -226,7 +226,7 @@ srv() {
 BASE="--profile server --yes --dry-run $SF --backup-dir /srv/b"
 srv $BASE; rc=$?
 check "server default: no Hub, Desk or Proxy (opt-in): nothing cloned, no unit, verify told to skip them" \
-  '[ $rc -eq 0 ] && ! grep -q "git clone .*/Desk\|git clone .*/Proxy\|git clone .*/Registrar" "$T/out" && ! grep -q "finndaemon-registrar-hub\|finndaemon-desk\|finndaemon-proxy\|finndaemon-desk-run" "$T/out" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip registrar-hub" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip desk" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip proxy"'
+  '[ $rc -eq 0 ] && ! grep -q "git clone .*/Desk\|git clone .*/Proxy\|git clone .*/Registrar" "$T/out" && ! grep -q "finndaemon-registrar-hub\|finndaemon-desk\.service\|finndaemon-proxy\|finndaemon-desk-run" "$T/out" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip registrar-hub" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip desk" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip proxy"'
 srv $BASE --include hub; rc=$?
 check "--include hub: clone of Registrar, the DBA script for registrar_hub, units (daemon, relay), hub home and secrets; executes nothing" \
   '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Registrar" "$T/out" && grep -q "Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "registrar_hub" "$T/out" && grep -q "finndaemon-registrar-hub.service" "$T/out" && grep -q "finndaemon-registrar-hub-relay.service" "$T/out" && grep -q "registrar-hub/secrets" "$T/out"'
@@ -268,7 +268,7 @@ check "--include hub is for the server profile only" '[ $rc -ne 0 ]'
 srv $BASE --include hub --include desk --include proxy --proxy-allow-networks '10.0.0.0/24' --hub-ingest-calendar '*-*-* 20:00:00' --desk-run-calendar 'Mon..Fri *-*-* 23:00:00'; rc=$?
 check "all three together: the plan lists S13, S12, S6 as installed opt-ins; no secret, no password in the output" \
   '[ $rc -eq 0 ] && ! grep -q "S3cr3t\|postgresql://[a-z]" "$T/out" && grep -q "Registrar-Hub (S13" "$T/out" && grep -q "Desk (S12" "$T/out" && grep -q "Proxy (S6" "$T/out"'
-check "the Desk's OS user gets no group of the service user and no sudo" '! grep -q "usermod\|sudoers" "$T/out"'
+check "the Desk's OS user gets no group of the service user and no sudo (the only usermod printed is the owner's own, never run)" '! grep "usermod\|visudo\|sudoers\.d" "$T/out" | grep -v "owner access" | grep -q . && ! grep -q "useradd.*-G" "$T/out"'
 srv --remove-systemd --yes --dry-run $SF --approve-sudo; rc=$?
 check "removal lists the new units too" '[ $rc -eq 0 ] && for u in finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk.service finndaemon-desk-run.timer finndaemon-proxy.service; do grep -q "$u" "$T/out" || { echo "no $u" >&2; exit 1; }; done'
 

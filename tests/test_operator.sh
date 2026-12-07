@@ -68,7 +68,7 @@ echo "# sudoers generator (design section 14 item 9)"
 "$PY" -I "$POL" sudoers --policy "$OPD/policy.toml" --user finndaemon-sysop > "$T/sudoers" 2>"$T/err"; rc=$?
 check "sudoers: generated, header comment only plus rule lines" '[ $rc -eq 0 ] && ! grep -vE "^(#.*|finndaemon-sysop ALL=\(root\) NOPASSWD: /usr/bin/(systemctl (start|stop|restart) finndaemon-[a-z-]+\.service|journalctl -u finndaemon-[a-z-]+\.service -n 200 --no-pager))?$" "$T/sudoers" | grep -q .'
 check "sudoers: exactly one start, stop and restart line per daemon unit, one journalctl line per daemon unit, no wildcard, no ALL command, no desk run/settings/tokens" \
-  'n=$(grep -c "^finndaemon-sysop" "$T/sudoers"); d=$(grep -c "WantedBy=finndaemon.target" "$ROOT"/deploy/systemd/finndaemon-{eventhub,datafeeder,newsfeeder,screener,registrar-hub,registrar-hub-relay,desk,proxy}.service | awk -F: "{s+=\$2} END{print s}"); [ "$d" = 8 ] && [ "$n" = $((d * 4)) ] && ! grep -q "[*?]" <(grep "^finndaemon-sysop" "$T/sudoers") && ! grep -q "NOPASSWD: ALL" "$T/sudoers" && ! grep -Eqi "desk run|settings|tokens|registrar --plane|psql|/bin/sh|bash" "$T/sudoers"'
+  'n=$(grep -c "^finndaemon-sysop" "$T/sudoers"); d=$(grep -c "WantedBy=finndaemon.target" "$ROOT"/deploy/systemd/finndaemon-{eventhub,datafeeder,newsfeeder,screener,predictor,registrar-hub,registrar-hub-relay,desk,proxy}.service | awk -F: "{s+=\$2} END{print s}"); [ "$d" = 9 ] && [ "$n" = $((d * 4)) ] && ! grep -q "[*?]" <(grep "^finndaemon-sysop" "$T/sudoers") && ! grep -q "NOPASSWD: ALL" "$T/sudoers" && ! grep -Eqi "desk run|settings|tokens|registrar --plane|psql|/bin/sh|bash" "$T/sudoers"'
 check "sudoers: passes visudo -cf where visudo exists (else NOT verified)" 'if command -v visudo >/dev/null 2>&1; then visudo -cf "$T/sudoers" >/dev/null 2>&1; else echo "   (visudo not found: not verified)"; true; fi'
 "$PY" -I "$POL" sudoers --policy "$T/policy.new" --user finndaemon-sysop > "$T/sudoers.new"
 check "sudoers: a new daemon unit adds exactly its four lines" '[ "$(diff "$T/sudoers" "$T/sudoers.new" | grep -c "^>")" = 4 ] && diff "$T/sudoers" "$T/sudoers.new" | grep "^>" | grep -vq "finndaemon-newcomp" && exit 1; true'
@@ -242,13 +242,13 @@ srv() { : > "$T/calls"; env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/sbin:$PA
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" bash "$ROOT/setup.sh" "$@" </dev/null > "$T/out" 2>&1; }
 BASE="--profile server --yes --dry-run $SF --backup-dir /srv/b"
 srv $BASE; rc=$?
-check "server default: no S11 step (opt-in; no sudoers file, no user)" '[ $rc -eq 0 ] && ! grep -q "finndaemon-sysop\|sudoers" "$T/out"'
+check "server default: no S11 step (opt-in; no sudoers file, no user)" '[ $rc -eq 0 ] && ! grep -q "useradd .*finndaemon-sysop\|sudoers\.d\|visudo" "$T/out"'
 srv $BASE --include operator; rc=$?
 check "--include operator: the user finndaemon-sysop, the generated sudoers file validated by visudo then installed 0440 root, the launcher and policy; executes nothing" \
-  '[ $rc -eq 0 ] && [ ! -s "$T/calls" ] && grep -q "useradd .*finndaemon-sysop" "$T/out" && grep -q "visudo -cf" "$T/out" && grep -q "install -m 440 -o root -g root .* /etc/sudoers.d/finndaemon-sysop\|install -m 440 -o root -g root .*sudoers.d/finndaemon-sysop" "$T/out" && grep -q "server-operator" "$T/out" && grep -q "policy.toml" "$T/out"'
+  '[ $rc -eq 0 ] && [ ! -s "$T/calls" ] && grep -q "useradd .*finndaemon-sysop" "$T/out" && grep -q "visudo -cf" "$T/out" && grep -q "ln -sfn .*/share/sudoers/finndaemon-sysop .*/etc/sudoers.d/finndaemon-sysop" "$T/out" && grep -q "server-operator" "$T/out" && grep -q "policy.toml" "$T/out"'
 check "--include operator: the plan says S11 stays inactive until the owner writes operator.toml, supplies a credential and a budget; none is created or defaulted" \
   'grep -qi "inactive" "$T/out" && grep -q "operator.toml" "$T/out" && ! grep -Eq "^\+ .*(credential|max_turns|max_minutes)" "$T/out" && grep -qi "sysop-exec" "$T/out"'
-check "--include operator: no group is added to the sysop user, and no sudoers line outside the generated whitelist" '! grep -q "usermod\|NOPASSWD: ALL" "$T/out"'
+check "--include operator: no group is added to the sysop user, and no sudoers line outside the generated whitelist" '! grep "usermod\|NOPASSWD: ALL" "$T/out" | grep -v "owner access" | grep -q .'
 srv --profile workstation --yes --dry-run --include operator; rc=$?
 check "--include operator is for the server profile only" '[ $rc -ne 0 ]'
 srv --remove-systemd --yes --dry-run $SF --approve-sudo; rc=$?

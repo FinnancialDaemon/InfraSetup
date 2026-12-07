@@ -129,7 +129,6 @@ modes_users_plan() {
       [ "$u" != "$SVC_USER" ] || plan_add dseditgroup -o create "$SVC_USER"
       plan_add sysadminctl -addUser "$u" -shell /usr/bin/false -home /var/empty
       [ "$u" = "$SVC_USER" ] || plan_add dseditgroup -o edit -a "$u" -t user "$SVC_USER"
-    elif [ -n "$g" ]; then plan_add useradd --system --user-group -G "$g" --home-dir "$h" --no-create-home --shell /usr/sbin/nologin "$u"
     else plan_add useradd --system --user-group --home-dir "$h" --no-create-home --shell /usr/sbin/nologin "$u"; fi
   done
 }
@@ -143,6 +142,7 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   me="$(id -un)"; grp="$(id -gn)"
   [ "$MAC_A" = 1 ] && note "macOS users: sysadminctl/dseditgroup are NOT VERIFIED on a real Mac (built from their manual pages, nothing ran)"
   modes_users_plan
+  [ "$SKIP_DK" -eq 0 ] && note "QUESTION (design.md 4.10): etc/ is root:$SVC_USER 750 and etc/secrets/desk is $DESK_USER 700, but $DESK_USER is not in group $SVC_USER (the model credential must stay out of the service user's reach), so it cannot traverse etc/ to reach its own folder; likewise $SYSOP_USER for var/log. Nothing is widened here: the owner decides (recommended: etc/ mode 751, or an ACL granting traverse only)"
   plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX"
   [ -d "$PFX/lib" ] && plan_add chown -R "$me:$grp" "$PFX/lib"   # unseal for this run; sealed again at the end
   plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX/bin"

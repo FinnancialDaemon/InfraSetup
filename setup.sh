@@ -1506,7 +1506,7 @@ opencode_register() {
   if [ "$DRY" -eq 0 ] && [ ! -x "$gen" ]; then die "$gen not found or not executable: deploy/opencode/ is not installed in this checkout"; fi
   # The layout flags mirror deploy/ubuntu.sh. The generator writes under the data home (service-user owned), so it runs as the service
   # user: the InfraSetup checkout must be readable by that account (e.g. not under a 750 home directory).
-  local args=(${OC_ARGS[@]+"${OC_ARGS[@]}"} --code-dir "$FEEDERS_DIR" --data-home "$FD_HOME")
+  local args=(${OC_ARGS[@]+"${OC_ARGS[@]}"} --code-dir "$UNIT_CODE" --data-home "$UNIT_HOME")
   asvc "$gen" "${args[@]}"
   note "the analyst launcher line (the person sets it): analysts waker launcher set -- $FD_HOME/opencode/run-analyst.sh   (only when an analyst model and prompt were given)"
 }

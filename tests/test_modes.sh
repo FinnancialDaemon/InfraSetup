@@ -190,6 +190,7 @@ check "mode B: no Server component (no DataFeeder, NewsFeeder, public EventHub 8
 check "mode B: the Workstation components and the private hub (8714, instance local) are planned in the prefix" 'grep -q "git clone .*/Analysts $WS/lib/Analysts" "$T/out" && grep -q "instance local --port 8714" "$T/out"'
 STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"; rc=$?
 
+check "mode B stubbed run succeeds with no sudo call at all (only the user-level systemctl --user link)" '[ $rc -eq 0 ] && ! grep -q "^sudo" "$CALLS" && [ ! -e "$T/violations" ]'
 check "mode B tree: bin lib share etc var, secrets 700, nothing created under the test /opt" '[ -d "$WS/bin" ] && [ -d "$WS/lib" ] && [ -d "$WS/share" ] && [ -d "$WS/etc/secrets" ] && [ "$(mode_of "$WS/etc/secrets")" = 700 ] && [ -z "$(ls -A "$OPT")" ]'
 check "mode B: the Workstation homes are var/analysts, var/registrar, var/eventhub-local, with secrets linked into etc/secrets" \
   '[ -d "$WS/var/analysts" ] && [ "$(readlink "$WS/var/analysts/secrets")" = "../../etc/secrets/analysts" ]'

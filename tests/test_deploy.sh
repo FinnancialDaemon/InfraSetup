@@ -21,7 +21,7 @@ PY="${PYTHON:-python3}"
 # ---------------------------------------------------------------------------------------------------------------
 echo "# systemd templates"
 render() {  # render TEMPLATE -> stdout, with test values
-  sed -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@BACKUP_DIR@#/srv/finndaemon-backup#g' \
+  sed -e 's#@ANALYSTS_HOME@#/opt/FinnDaemon/var/analysts#g' -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@BACKUP_DIR@#/srv/finndaemon-backup#g' \
       -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' \
       -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' \
       -e 's#@DESK_USER@#finndaemon-desk#g' -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#*-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#*-*-* 23:00:00#g' -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"
@@ -29,7 +29,7 @@ render() {  # render TEMPLATE -> stdout, with test values
 mkdir -p "$T/units"
 for f in "$D"/systemd/*; do render "$f" > "$T/units/$(basename "$f")"; done
 nunits="$(ls "$D"/systemd | wc -l | tr -d ' ')"
-check "all 28 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop, Hub daemon/relay/ingest/track, Desk intake/run, Proxy)" '[ "$nunits" -eq 28 ]'
+check "all 29 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop, Hub daemon/relay/ingest/track, Desk intake/run, Proxy, Predictor)" '[ "$nunits" -eq 29 ]'
 check "no placeholder is left after rendering" '! grep -l "@[A-Z_]*@" "$T"/units/* >/dev/null 2>&1'
 check "every non-comment line is a section header or Key=Value" \
   '! grep -vE "^\s*(#.*)?$|^\[[A-Za-z]+\]$|^[A-Za-z0-9]+=" "$T"/units/* | grep -q .'
@@ -464,12 +464,13 @@ export STUB_ROOT="$S/root"
 sr() {  # sr ARGS...: a server-path run with every stub; HOME is a temp dir; stdin closed
   : > "$CALLS"; : > "$LOG"
   env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$S/bin:$PATH" HOME="$S/home" TMPDIR="$S" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="${OSREL:-$S/os-release}" \
-    INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$S/root/etc/systemd/system" CALLS="$CALLS" LOG="$LOG" STUB_ROOT="$STUB_ROOT" \
+    INFRA_FORCE_SYSTEMD=1 INFRA_OPT_ROOT="$S/root/opt" INFRA_NO_OWNER=1 INFRA_UNIT_DIR="$S/root/etc/systemd/system" CALLS="$CALLS" LOG="$LOG" STUB_ROOT="$STUB_ROOT" \
     DATAFEEDER_URL="$S/src/DataFeeder" NEWSFEEDER_URL="$S/src/NewsFeeder" EVENTHUB_URL="$S/src/EventHub" ANALYSTS_URL="$S/src/Analysts" REGISTRAR_URL="$S/src/Registrar" TRADING_URL="$S/src/agentic_trading" \
     bash "$SU" "$@" < /dev/null > "$S/out" 2>&1
 }
 LEG="--include analysts --include registrar --include trading"   # the old bundle: Workstation parts on the Server only when named (see tests/test_install_profiles.sh for the narrow profile)
-SF="--finndaemon-home $S/root/opt/FinnDaemon/var --feeders-dir $S/root/opt/FinnDaemon/lib"
+VER="$(head -n 1 "$ROOT/share/VERSION")"; PFXD="$S/root/opt/FinnDaemon-$VER"
+SF="--finndaemon-home $PFXD/var --feeders-dir $PFXD/lib"   # v2.1: the one prefix; the units name the /opt/FinnDaemon symlink
 sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/finndaemon-backup --scan-calendar '*-*-* 21:30:00' --token-check-days 10 --offbox-cmd 'rclone copy SECRETREMOTE' --oc endpoint-url https://llm.example/v1 --oc key-file /srv/llm.key --oc model-operator m-op; rc=$?
 check "dry run succeeds and executes NOTHING (no sudo/apt/systemctl call, no project script, no clone)" \
   '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && [ ! -e "$S/root/opt/FinnDaemon/lib/DataFeeder" ]'
@@ -481,12 +482,12 @@ check "server profile: PostgreSQL is ON DEMAND by default: restarted for the rol
 check "dry run shows the roles via the DBA scripts (set_password, with_timescaledb on DataFeeder only) and the _test databases" \
   'grep -q "role=datafeeder -v dbname=datafeeder -v set_password=1 -v with_timescaledb=1 -f DataFeeder/scripts/create_pg_role.sql" "$S/out" && grep -q "role=newsfeeder -v dbname=newsfeeder -v set_password=1 -f NewsFeeder" "$S/out" && grep -q "datafeeder_test" "$S/out" && grep -q "newsfeeder_test" "$S/out"'
 check "dry run shows the service account, the folders with modes 700 for secrets, and the systemd steps" \
-  'grep -q "sudo useradd --system --user-group" "$S/out" && grep -q "install -d -m 700 -o finndaemon -g finndaemon .*/datafeeder/secrets" "$S/out" && grep -q "sudo systemctl daemon-reload" "$S/out" && grep -q "sudo systemctl enable finndaemon.target" "$S/out" && grep -q "finndaemon-tokencheck.timer" "$S/out" && grep -q "finndaemon-scan.timer" "$S/out" && grep -q "finndaemon-backup.timer" "$S/out"'
+  'grep -q "sudo useradd --system --user-group" "$S/out" && grep -q "install -d -m 710 -o finndaemon -g finndaemon .*/etc/secrets/datafeeder" "$S/out" && grep -q "sudo systemctl daemon-reload" "$S/out" && grep -q "sudo systemctl enable finndaemon.target" "$S/out" && grep -q "finndaemon-tokencheck.timer" "$S/out" && grep -q "finndaemon-scan.timer" "$S/out" && grep -q "finndaemon-backup.timer" "$S/out"'
 check "the profile starts the target (profile choice) and runs verify at the end" 'grep -q "sudo systemctl start finndaemon.target" "$S/out" && grep -q "verify.sh --home" "$S/out"'
 check "the profile covers all six projects, Registrar included, and no Claude Code step appears" \
   'for p in DataFeeder NewsFeeder EventHub Analysts Registrar agentic_trading; do grep -q "git clone .*/$p" "$S/out" || exit 1; done; ! grep -q "claude mcp\|register-mcp-run" "$S/out" && grep -q "Claude Code: never used" "$S/out"'
 check "Registrar roles: its own DBA script with five hidden password prompts (no role/timescale flags), then the _test database; secrets dir mode 700" \
-  'grep -q "dbname=registrar -v set_password=1 -f Registrar/scripts/create_pg_role.sql" "$S/out" && grep -q "five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts" "$S/out" && grep -q "registrar_test" "$S/out" && ! grep "Registrar/scripts" "$S/out" | grep -q "role=\|with_timescaledb" && grep -q "install -d -m 700 -o finndaemon -g finndaemon .*/registrar/secrets" "$S/out"'
+  'grep -q "dbname=registrar -v set_password=1 -f Registrar/scripts/create_pg_role.sql" "$S/out" && grep -q "five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts" "$S/out" && grep -q "registrar_test" "$S/out" && ! grep "Registrar/scripts" "$S/out" | grep -q "role=\|with_timescaledb" && grep -q "install -d -m 710 -o finndaemon -g finndaemon .*/etc/secrets/registrar" "$S/out"'
 check "Registrar install: venv, editable pip install WITH the test extra on the server, migrate and doctor as the service user, DataFeeder token by DataFeeder's CLI" \
   'grep -q -- "-m venv .*/Registrar/.venv" "$S/out" && grep -q "pip install --quiet -e .*/Registrar\[test\]" "$S/out" && grep -q "sudo -u finndaemon -H env REGISTRAR_HOME=.*/registrar .*/Registrar/.venv/bin/registrar migrate" "$S/out" && grep -q "sudo -u finndaemon -H env REGISTRAR_HOME=.*/registrar .*/Registrar/.venv/bin/registrar doctor" "$S/out" && grep -q "datafeeder --home .*/datafeeder tokens create registrar --file .*/registrar/secrets/datafeeder.token" "$S/out"'
 check "Registrar has no unit and nothing is scheduled: no registrar unit, timer or cron line in the plan, and the cron/timer pointer is printed" \
@@ -549,8 +550,8 @@ check "stubbed run: project scripts ran as the service user (data steps), checko
 check "stubbed run: Analysts installed without the MCP extra (no MCP registration chosen) and tokens made as the service user" \
   'grep -q "^install.sh --no-mcp" "$LOG" && grep -q "tokens create waker --scopes read,ack" "$LOG" && grep -q "tokens create analysts --scopes read --file .*/eventhub.token" "$LOG"'
 check "stubbed run: units installed into the unit dir, rendered with the chosen paths, no placeholder, no secret" \
-  'ls "$S"/root/etc/systemd/system/finndaemon-eventhub.service "$S"/root/etc/systemd/system/finndaemon-waker.service "$S"/root/etc/systemd/system/finndaemon-backup.timer >/dev/null && ! grep -l "@[A-Z_]*@" "$S"/root/etc/systemd/system/* >/dev/null 2>&1 && grep -q "ReadWritePaths=$S/root/opt/FinnDaemon/var" "$S/root/etc/systemd/system/finndaemon-eventhub.service" && ! grep -rq "SECRETREMOTE" "$S/root/etc/systemd/system/"'
-check "stubbed run: only the units of installed projects (no DataFeeder/NewsFeeder unit when skipped)" '[ ! -e "$S/root/etc/systemd/system/finndaemon-datafeeder.service" ] && [ -e "$S/root/etc/systemd/system/finndaemon-scan.timer" ] && [ -e "$S/root/etc/systemd/system/finndaemon-tokencheck.timer" ]'
+  'U="$PFXD/share/systemd"; ls "$U"/finndaemon-eventhub.service "$U"/finndaemon-waker.service "$U"/finndaemon-backup.timer >/dev/null && ! grep -l "@[A-Z_]*@" "$U"/* >/dev/null 2>&1 && grep -q "ReadWritePaths=$S/root/opt/FinnDaemon/var" "$U/finndaemon-eventhub.service" && ! grep -rq "SECRETREMOTE" "$U" && grep -q "^sudo systemctl link $S/root/opt/FinnDaemon/share/systemd/finndaemon-eventhub.service" "$CALLS"'
+check "stubbed run: only the units of installed projects (no DataFeeder/NewsFeeder unit when skipped)" '[ ! -e "$PFXD/share/systemd/finndaemon-datafeeder.service" ] && [ -e "$PFXD/share/systemd/finndaemon-scan.timer" ] && [ -e "$PFXD/share/systemd/finndaemon-tokencheck.timer" ]'
 check "stubbed run: units are enabled and, because --start was given, started; the off-box command went to a file, not a unit" \
   'grep -q "^sudo systemctl enable finndaemon.target" "$CALLS" && grep -q "^sudo systemctl start finndaemon.target" "$CALLS" && grep -q "offbox.cmd" "$CALLS" && ! grep -q "SECRETREMOTE" "$CALLS" "$S/out"'
 check "stubbed run: no 'claude' anywhere, no project got --start (systemd starts them)" '! grep -i claude "$S/out" | grep -vq "never" && ! grep -qi claude "$LOG" "$CALLS" && ! grep -q -- "--start" "$LOG"'
@@ -560,7 +561,7 @@ check "stubbed run WITHOUT --start: units enabled, not started" '[ $rc -eq 0 ] &
 # uninstall / --remove-systemd
 sr uninstall --dry-run --server; rc=$?
 check "uninstall dry run shows disable --now and unit-file removal, runs nothing" '[ $rc -eq 0 ] && grep -q "sudo systemctl disable --now finndaemon-waker.service" "$S/out" && grep -q "sudo systemctl daemon-reload" "$S/out" && [ ! -s "$CALLS" ]'
-mkdir -p "$S/root/opt/FinnDaemon/var/eventhub"; echo data > "$S/root/opt/FinnDaemon/var/eventhub/events.db"
+mkdir -p "$S/root/opt/FinnDaemon/var/eventhub" "$S/root/etc/systemd/system"; echo data > "$S/root/opt/FinnDaemon/var/eventhub/events.db"; : > "$S/root/etc/systemd/system/finndaemon-eventhub.service"   # the link systemctl link made (the stub makes none)
 sr --remove-systemd --yes --approve-sudo; rc=$?
 check "uninstall stops/disables first, then removes only unit files; data, secrets and backups are untouched" \
   '[ $rc -eq 0 ] && grep -q "^sudo systemctl disable --now finndaemon-eventhub.service" "$CALLS" && [ ! -e "$S/root/etc/systemd/system/finndaemon-eventhub.service" ] && [ -f "$S/root/opt/FinnDaemon/var/eventhub/events.db" ] && ! grep -q "rm .*var/lib\|userdel\|rm .*/srv" "$CALLS"'
@@ -572,16 +573,16 @@ cat > "$S/gen.sh" <<'EOS'
 echo "gen $*" >> "$LOG"
 EOS
 chmod +x "$S/gen.sh"
-INFRA_OPENCODE_GEN="$S/gen.sh" sr --server --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading $OC --oc model-coder m-co --oc analyst-prompt /p/a.md --oc model-analyst m-an; rc=$?
+INFRA_OPENCODE_GEN="$S/gen.sh" sr --server --backup-dir "$S/root/srv/bkx" --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading $OC --oc model-coder m-co --oc analyst-prompt /p/a.md --oc model-analyst m-an; rc=$?
 check "--register-opencode runs the generator as the service user with the three required flags, the pass-through options, and the layout; Analysts gets its MCP extra and the mcp token" \
   '[ $rc -eq 0 ] && grep -q "^gen --endpoint-url https://llm.example/v1 --key-file /srv/llm.key --model-operator m-op --model-coder m-co --analyst-prompt /p/a.md --model-analyst m-an --code-dir .* --data-home " "$LOG" && grep -q "^sudo -u finndaemon -H $S/gen.sh" "$CALLS" && grep -q "^install.sh $" "$LOG" && grep -q "tokens create mcp --scopes read" "$LOG"'
-INFRA_OPENCODE_GEN="$S/gen.sh" sr --server --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --register-opencode; rc=$?
+INFRA_OPENCODE_GEN="$S/gen.sh" sr --server --backup-dir "$S/root/srv/bkx" --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --register-opencode; rc=$?
 check "--register-opencode without endpoint, key file and operator model is refused under --yes (no defaults), nothing is generated" '[ $rc -ne 0 ] && grep -q "needs --oc endpoint-url" "$S/out" && ! grep -q "^gen " "$LOG"'
-INFRA_OPENCODE_GEN="$S/missing.sh" sr --server --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading $OC; rc=$?
+INFRA_OPENCODE_GEN="$S/missing.sh" sr --server --backup-dir "$S/root/srv/bkx" --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading $OC; rc=$?
 check "the generator missing fails with a clear message" '[ $rc -ne 0 ] && grep -q "not found or not executable" "$S/out"'
 sr --server --yes --dry-run $SF --oc bogus x; rc=$?
 check "--oc with an unknown generator option is refused" '[ $rc -ne 0 ]'
-sr --server --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --register-mcp; rc=$?
+sr --server --backup-dir "$S/root/srv/bkx" --yes --approve-sudo $SF --skip datafeeder --skip newsfeeder --skip trading --register-mcp; rc=$?
 check "--register-mcp is ignored on the server path (no claude step, no --register-mcp-run)" '[ $rc -eq 0 ] && ! grep -q -- "--register-mcp-run" "$LOG" && ! grep -i claude "$S/out" | grep -vq "never"'
 
 # --verify mode

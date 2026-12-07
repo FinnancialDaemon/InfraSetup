@@ -557,7 +557,7 @@ check "systemd running on WSL is detected properly (not assumed absent)" 'grep -
 wsrun --yes --dry-run --skip registrar
 check "the cron caveat (VM stops) and the Windows Task Scheduler alternative are printed" 'grep -q "wsl.exe -d Ubuntu --" "$T/sout"'
 check "WSL checks run in the plan: systemd=true fix is printed, wsl.conf is not edited" 'grep -q "systemd=true" "$T/sout" && [ ! -e /etc/wsl.conf.infra-test ]'
-wsrun --yes --dry-run --skip registrar --server
+wsrun --yes --dry-run --skip registrar --server --backup-dir /srv/b
 check "--server on WSL stays the person's explicit choice (the old server path), not forced by the wsl profile" 'grep -qi "SERVER path" "$T/sout"'
 
 echo "# setup.sh wsl: the SUPERUSER role named after you is announced as permanent, with the commands to narrow or drop it"

@@ -11,6 +11,7 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/ipt.XXXXXX")"
 trap 'rm -rf "${T:?}"' EXIT
 export LOG="$T/log" CALLS="$T/calls"
 pass=0; fail=0
+VER="$(head -n 1 "$ROOT/share/VERSION")"   # v2.1: the Server part of mode C is /opt/FinnDaemon-<version> (here under the test root); the Workstation part is $HOME/FinnDaemon
 ok()   { pass=$((pass + 1)); echo "ok   - $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL - $1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
@@ -47,9 +48,9 @@ printf 'ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' > "$T/os-releas
 run() {  # run ARGS... (user-level, macOS-like): fresh HOME unless HOME_KEEP=1; stdin closed
   [ "${HOME_KEEP:-0}" = 1 ] || { rm -rf "${T:?}/home"; mkdir -p "$T/home"; }
   : > "$LOG"; : > "$CALLS"
-  env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" INFRA_PG_PASSWORD="${INFRA_PG_PASSWORD:-}" INFRA_UNAME_S="${UNAME_T:-Darwin}" LOG="$LOG" CALLS="$CALLS" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" INFRA_PG_PASSWORD="${INFRA_PG_PASSWORD:-}" INFRA_OPT_ROOT="$T/opt" INFRA_UNAME_S="${UNAME_T:-Darwin}" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
+    bash "$SETUP" "$@" --backup-dir "$T/backups" </dev/null > "$T/out" 2>&1   # v2.1: --backup-dir is required in every mode (outside the prefix)
 }
 srv() {  # srv ARGS...: the server path with stubs (Linux, systemd forced); every sudo is a logging stub
   : > "$LOG"; : > "$CALLS"
@@ -127,22 +128,22 @@ check "workstation without PostgreSQL: the Registrar is skipped with the reason,
 run --profile workstation --yes --contact me@example.com; rc=$?
 check "workstation stubbed run succeeds" '[ $rc -eq 0 ]'
 check "workstation run: the private hub's own setup.sh ran with instance local and port 8714 (and no --start)" \
-  'grep -q "^setup.sh --non-interactive --home $T/home/.eventhub-local --instance local --port 8714$" "$LOG"'
+  'grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714$" "$LOG"'
 check "workstation run: Analysts private tokens came from the LOCAL hub instance (read, read+ack, publish manual)" \
-  'grep -q "^eventhub --home $T/home/.eventhub-local --instance local tokens create analysts --scopes read --file $T/home/.analysts/secrets/eventhub.token" "$LOG" && grep -q "tokens create waker --scopes read,ack --file $T/home/.analysts/secrets/waker.token" "$LOG" && grep -q "tokens create eventhub-manual --scopes publish --source manual --file $T/home/.analysts/secrets/eventhub-manual.token" "$LOG"'
-check "workstation run: no feeder was set up and no feeder or Server-hub token was created" '! grep -q "^datafeeder \|^newsfeeder " "$LOG" && ! grep -q "DataFeeder/setup.sh\|NewsFeeder/setup.sh" "$LOG" && ! grep -q "eventhub --home $T/home/.findaemon" "$LOG"'
+  'grep -q "^eventhub --home $T/home/FinnDaemon/var/eventhub-local --instance local tokens create analysts --scopes read --file $T/home/FinnDaemon/var/analysts/secrets/eventhub.token" "$LOG" && grep -q "tokens create waker --scopes read,ack --file $T/home/FinnDaemon/var/analysts/secrets/waker.token" "$LOG" && grep -q "tokens create eventhub-manual --scopes publish --source manual --file $T/home/FinnDaemon/var/analysts/secrets/eventhub-manual.token" "$LOG"'
+check "workstation run: no feeder was set up and no feeder or Server-hub token was created" '! grep -q "^datafeeder \|^newsfeeder " "$LOG" && ! grep -q "DataFeeder/setup.sh\|NewsFeeder/setup.sh" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var" "$LOG"'
 check "workstation run: the private hub got no consumer token for trading" '! grep -q "tokens create trading" "$LOG"'
 check "workstation run: nothing started without --start" '! grep -q -- "--start" "$LOG"'
 check "workstation run: the verification stage ran and passed on the token files (mode 600)" 'grep -q "Verification" "$T/out" && grep -q "PASS.*private hub token files" "$T/out" && ! grep -q "FAIL" "$T/out"'
 check "workstation run: no secret-looking text in the output" '! grep -q "stub-not-a-token" "$T/out"'
 run --profile workstation --yes --start; rc=$?
-check "workstation --start: the private hub is started by its own setup.sh on its instance" '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $T/home/.eventhub-local --instance local --port 8714 --start$" "$LOG"'
+check "workstation --start: the private hub is started by its own setup.sh on its instance" '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714 --start$" "$LOG"'
 HOME_KEEP=1 run --profile workstation --yes; rc=$?
 check "workstation re-run is idempotent: existing token files are kept, no second creation" '[ $rc -eq 0 ] && ! grep -q "tokens create" "$LOG" && grep -q "already exists" "$T/out"'
-chmod 644 "$T/home/.analysts/secrets/waker.token"
+chmod 644 "$T/home/FinnDaemon/var/analysts/secrets/waker.token"
 HOME_KEEP=1 run --profile workstation --yes --verify; rc=$?
-check "--verify on the workstation profile FAILS on a token file that is not mode 600, and changes nothing" '[ $rc -ne 0 ] && grep -q "FAIL.*private hub token files" "$T/out" && [ "$(mode_of "$T/home/.analysts/secrets/waker.token")" = 644 ]'
-chmod 600 "$T/home/.analysts/secrets/waker.token"
+check "--verify on the workstation profile FAILS on a token file that is not mode 600, and changes nothing" '[ $rc -ne 0 ] && grep -q "FAIL.*private hub token files" "$T/out" && [ "$(mode_of "$T/home/FinnDaemon/var/analysts/secrets/waker.token")" = 644 ]'
+chmod 600 "$T/home/FinnDaemon/var/analysts/secrets/waker.token"
 HOME_KEEP=1 run --profile workstation --yes --verify; rc=$?
 check "--verify on the workstation profile passes when the files are right" '[ $rc -eq 0 ] && grep -q "PASS.*private hub token files" "$T/out"'
 HOME_KEEP=1 run --profile workstation --yes --verify --dry-run; rc=$?
@@ -155,15 +156,15 @@ check "full: Server and Workstation components are all planned (Registrar only n
   'for p in DataFeeder NewsFeeder EventHub Analysts; do grep -q "git clone .*/$p" "$T/out" || exit 1; done; ! grep -q "git clone .*agentic_trading" "$T/out"'
 check "full: two EventHub instances, the public one on 8704 and the private one on 8714, said so" 'grep -q "8704" "$T/out" && grep -q "8714" "$T/out" && grep -q "instance local" "$T/out" && grep -q "Mode L" "$T/out"'
 check "full: no Proxy and no systemd (loopback only), said so" 'grep -q "Proxy.*NOT BUILT" "$T/out" && grep -qi "no Proxy" "$T/out"'
-run --profile full --yes; rc=$?
+run --profile full --yes --approve-sudo; rc=$?   # v2.1: mode C asks for sudo once (the Server prefix); --yes alone never approves it
 check "full stubbed run succeeds" '[ $rc -eq 0 ]'
 check "full run: the public hub (default home) and the private hub (local, 8714) are both set up" \
-  'grep -q "^setup.sh --non-interactive --home $T/home/.findaemon/eventhub" "$LOG" && grep -q "^setup.sh --non-interactive --home $T/home/.eventhub-local --instance local --port 8714" "$LOG"'
+  'grep -q "^setup.sh --non-interactive --home $T/opt/FinnDaemon-$VER/var/eventhub" "$LOG" && grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714" "$LOG"'
 check "full run: the feeders' publish tokens come from the PUBLIC hub, the Analysts' hub tokens from the LOCAL one" \
-  'grep -q "tokens create datafeeder-publish --scopes publish --source datafeeder" "$LOG" && grep -q "instance local tokens create waker --scopes read,ack" "$LOG" && ! grep -q "eventhub --home $T/home/.findaemon/eventhub.* tokens create waker" "$LOG"'
-check "full run: the Analysts get their DataFeeder and NewsFeeder read tokens from the real feeders (loopback)" 'grep -q "tokens create analysts .*--file $T/home/.analysts/secrets/datafeeder.token" "$LOG" && grep -q "tokens create analysts .*--file $T/home/.analysts/secrets/newsfeeder.token" "$LOG"'
+  'grep -q "tokens create datafeeder-publish --scopes publish --source datafeeder" "$LOG" && grep -q "instance local tokens create waker --scopes read,ack" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var/eventhub.* tokens create waker" "$LOG"'
+check "full run: the Analysts get their DataFeeder and NewsFeeder read tokens from the real feeders (loopback)" 'grep -q "tokens create analysts .*--file $T/home/FinnDaemon/var/analysts/secrets/datafeeder.token" "$LOG" && grep -q "tokens create analysts .*--file $T/home/FinnDaemon/var/analysts/secrets/newsfeeder.token" "$LOG"'
 check "full run: the verification stage passed" 'grep -q "PASS.*private hub token files" "$T/out" && ! grep -q "FAIL" "$T/out"'
-check "full run: no private token file is shared with the public hub's secrets folder" '[ ! -e "$T/home/.findaemon/eventhub/secrets/waker.token" ]'
+check "full run: no private token file is shared with the public hub's secrets folder" '[ ! -e "$T/opt/FinnDaemon-$VER/var/eventhub/secrets/waker.token" ]'
 
 echo "# the two meanings of profile are documented and kept apart"
 check "README separates install profiles from the saved-settings profiles/ folder" 'grep -qi "install profile" "$ROOT/README.md" && grep -q "saved settings" "$ROOT/README.md" && grep -q -- "--profile workstation" "$ROOT/README.md"'

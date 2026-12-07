@@ -37,6 +37,10 @@ name = "finndaemon-newsfeeder.service"
 kind = "daemon"
 
 [[unit]]
+name = "finndaemon-predictor.service"
+kind = "daemon"
+
+[[unit]]
 name = "finndaemon-proxy.service"
 kind = "daemon"
 
@@ -265,6 +269,11 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "status", "finndaemon-predictor.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "status", "finndaemon-proxy.service"]
 why = "unit state"
 
@@ -391,6 +400,11 @@ why = "unit state"
 [[command]]
 tier = "A"
 argv = ["systemctl", "is-active", "finndaemon-newsfeeder.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-predictor.service"]
 why = "unit state"
 
 [[command]]
@@ -525,6 +539,11 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-predictor.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "is-enabled", "finndaemon-proxy.service"]
 why = "unit state"
 
@@ -651,6 +670,11 @@ why = "unit state"
 [[command]]
 tier = "A"
 argv = ["systemctl", "show", "finndaemon-newsfeeder.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "show", "finndaemon-predictor.service"]
 why = "unit state"
 
 [[command]]
@@ -785,6 +809,11 @@ why = "unit hardening score"
 
 [[command]]
 tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-predictor.service"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
 argv = ["systemd-analyze", "security", "finndaemon-proxy.service"]
 why = "unit hardening score"
 
@@ -914,6 +943,12 @@ sudo = true
 [[command]]
 tier = "A"
 argv = ["journalctl", "-u", "finndaemon-newsfeeder.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+sudo = true
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-predictor.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
@@ -1169,6 +1204,11 @@ why = "clears a start-limit state"
 [[command]]
 tier = "B"
 argv = ["systemctl", "reset-failed", "finndaemon-newsfeeder.service"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-predictor.service"]
 why = "clears a start-limit state"
 
 [[command]]
