@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline tests for the install side of Registrar-Hub (S13), Desk (S12) and Proxy (S6): the systemd templates in deploy/systemd, setup.sh
-# (--include hub|desk|proxy, calendars, the Proxy networks), deploy/backup.sh, deploy/verify.sh and bin/findaemon.
-# No network, no sudo, no systemd, no installs, no real findaemon state. Run: bash tests/test_services.sh
+# (--include hub|desk|proxy, calendars, the Proxy networks), deploy/backup.sh, deploy/verify.sh and bin/finndaemon.
+# No network, no sudo, no systemd, no installs, no real finndaemon state. Run: bash tests/test_services.sh
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -17,61 +17,61 @@ PW='S3cr3t!pw-Zq9'
 SD="$D/systemd"
 
 echo "# systemd templates"
-HUB_UNITS="findaemon-registrar-hub.service findaemon-registrar-hub-relay.service findaemon-registrar-hub-ingest.service findaemon-registrar-hub-ingest.timer findaemon-registrar-hub-track.service findaemon-registrar-hub-track.timer"
-DESK_UNITS="findaemon-desk.service findaemon-desk-run.service findaemon-desk-run.timer"
-ALLU="$HUB_UNITS $DESK_UNITS findaemon-proxy.service"
-render() { sed -e 's#@FINDAEMON_HOME@#/var/lib/findaemon#g' -e 's#@CODE_DIR@#/opt/findaemon#g' -e 's#@USER@#findaemon#g' -e 's#@DESK_USER@#findaemon-desk#g' \
+HUB_UNITS="finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.service finndaemon-registrar-hub-track.timer"
+DESK_UNITS="finndaemon-desk.service finndaemon-desk-run.service finndaemon-desk-run.timer"
+ALLU="$HUB_UNITS $DESK_UNITS finndaemon-proxy.service"
+render() { sed -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@DESK_USER@#finndaemon-desk#g' \
   -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#Mon..Fri *-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#Mon..Fri *-*-* 23:00:00#g' \
   -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"; }
 mkdir -p "$T/u"
 for f in $ALLU; do check "template exists: $f" '[ -f "$SD/$f" ]'; [ -f "$SD/$f" ] && render "$SD/$f" > "$T/u/$f"; done
 check "no placeholder left after rendering, every line is a header, a comment or Key=Value" \
   '! grep -l "@[A-Z_]*@" "$T"/u/* >/dev/null 2>&1 && ! grep -vE "^\s*(#.*)?$|^\[[A-Za-z]+\]$|^[A-Za-z0-9]+=" "$T"/u/* | grep -q .'
-check "the Proxy template installed here is identical to the Proxy repository's" '[ ! -f "$PX/deploy/systemd/findaemon-proxy.service" ] || cmp -s "$PX/deploy/systemd/findaemon-proxy.service" "$SD/findaemon-proxy.service"'
-for u in findaemon-registrar-hub findaemon-registrar-hub-relay findaemon-registrar-hub-ingest findaemon-registrar-hub-track findaemon-desk findaemon-desk-run findaemon-proxy; do
+check "the Proxy template installed here is identical to the Proxy repository's" '[ ! -f "$PX/deploy/systemd/finndaemon-proxy.service" ] || cmp -s "$PX/deploy/systemd/finndaemon-proxy.service" "$SD/finndaemon-proxy.service"'
+for u in finndaemon-registrar-hub finndaemon-registrar-hub-relay finndaemon-registrar-hub-ingest finndaemon-registrar-hub-track finndaemon-desk finndaemon-desk-run finndaemon-proxy; do
   check "$u: hardening (NoNewPrivileges, ProtectSystem=strict, ProtectHome, PrivateTmp, PrivateDevices, UMask=0077, @system-service, empty capability set)" \
     'g="$T/u/$u.service"; for k in NoNewPrivileges=yes PrivateTmp=yes PrivateDevices=yes ProtectSystem=strict ProtectHome=yes UMask=0077 "SystemCallFilter=@system-service" "CapabilityBoundingSet=" RestrictSUIDSGID=yes LockPersonality=yes ProtectKernelTunables=yes; do grep -qxF "$k" "$g" || { echo "missing $k in $u" >&2; exit 1; }; done; grep -q "^ReadWritePaths=" "$g"'
   check "$u: journald, no secret, DSN or token value in the file" \
     'g="$T/u/$u.service"; grep -q "^StandardOutput=journal" "$g" && ! grep -Eqi "postgres(ql)?://|PASSWORD|Bearer|SECRET=|rg_[0-9a-f]{6}|ds_[0-9a-f]{6}|[A-Za-z]+_TOKEN=" "$g"'
 done
-f="$T/u/findaemon-registrar-hub.service"
+f="$T/u/finndaemon-registrar-hub.service"
 check "hub daemon: 'registrar --plane hub serve' as the service user, home registrar-hub, loopback only, WantedBy+PartOf the target, restart with a pause" \
-  'grep -q "^ExecStart=/opt/findaemon/Registrar/.venv/bin/registrar --plane hub serve$" "$f" && grep -qx "Environment=REGISTRAR_HOME=/var/lib/findaemon/registrar-hub" "$f" && grep -q "^User=findaemon$" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -q "^WantedBy=findaemon.target" "$f" && grep -q "^PartOf=findaemon.target" "$f" && grep -q "^Restart=on-failure" "$f" && grep -q "^RestartSec=" "$f" && grep -q "^After=.*postgresql.service" "$f"'
+  'grep -q "^ExecStart=/opt/FinnDaemon/lib/Registrar/.venv/bin/registrar --plane hub serve$" "$f" && grep -qx "Environment=REGISTRAR_HOME=/opt/FinnDaemon/var/registrar-hub" "$f" && grep -q "^User=finndaemon$" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -q "^WantedBy=finndaemon.target" "$f" && grep -q "^PartOf=finndaemon.target" "$f" && grep -q "^Restart=on-failure" "$f" && grep -q "^RestartSec=" "$f" && grep -q "^After=.*postgresql.service" "$f"'
 check "hub daemon passes no --host or --port (the program's own loopback 8707 stays)" '! grep -E "^ExecStart=" "$f" | grep -q -- "--host\|--port"'
-f="$T/u/findaemon-registrar-hub-relay.service"
+f="$T/u/finndaemon-registrar-hub-relay.service"
 check "hub relay: 'registrar --plane hub relay' (no --once: it is the loop), EventHub URL on loopback, token FILE path only, after EventHub, loopback only" \
-  'grep -q "^ExecStart=/opt/findaemon/Registrar/.venv/bin/registrar --plane hub relay$" "$f" && grep -qx "Environment=EVENTHUB_URL=http://127.0.0.1:8704/v1" "$f" && grep -qx "Environment=EVENTHUB_TOKEN_FILE=/var/lib/findaemon/registrar-hub/secrets/eventhub-publish.token" "$f" && grep -q "^After=.*findaemon-eventhub.service" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -q "^Restart=on-failure" "$f"'
+  'grep -q "^ExecStart=/opt/FinnDaemon/lib/Registrar/.venv/bin/registrar --plane hub relay$" "$f" && grep -qx "Environment=EVENTHUB_URL=http://127.0.0.1:8704/v1" "$f" && grep -qx "Environment=EVENTHUB_TOKEN_FILE=/opt/FinnDaemon/var/registrar-hub/secrets/eventhub-publish.token" "$f" && grep -q "^After=.*finndaemon-eventhub.service" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -q "^Restart=on-failure" "$f"'
 for j in ingest track; do
-  f="$T/u/findaemon-registrar-hub-$j.service"
+  f="$T/u/finndaemon-registrar-hub-$j.service"
   check "hub $j job: oneshot, the plane flag, no loop, loopback only, no [Install] (a timer starts it)" \
-    'grep -q "^Type=oneshot" "$f" && grep -q "^ExecStart=/opt/findaemon/Registrar/.venv/bin/registrar --plane hub '$j'\( \|$\)" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && ! grep -q "^\[Install\]" "$f"'
+    'grep -q "^Type=oneshot" "$f" && grep -q "^ExecStart=/opt/FinnDaemon/lib/Registrar/.venv/bin/registrar --plane hub '$j'\( \|$\)" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && ! grep -q "^\[Install\]" "$f"'
 done
-check "hub ingest reads the Desk outbox at the Desk home (--desk), nothing else" 'grep -q "^ExecStart=.* ingest --desk /var/lib/findaemon/desk$" "$T/u/findaemon-registrar-hub-ingest.service"'
-f="$T/u/findaemon-desk.service"
+check "hub ingest reads the Desk outbox at the Desk home (--desk), nothing else" 'grep -q "^ExecStart=.* ingest --desk /opt/FinnDaemon/var/desk$" "$T/u/finndaemon-registrar-hub-ingest.service"'
+f="$T/u/finndaemon-desk.service"
 check "desk intake: 'desk --home .../desk serve' as the service user, loopback ONLY (no outbound: it has no model credential), target" \
-  'grep -q "^ExecStart=/opt/findaemon/Desk/.venv/bin/desk --home /var/lib/findaemon/desk serve$" "$f" && grep -q "^User=findaemon$" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -q "^WantedBy=findaemon.target" "$f" && grep -q "^PartOf=findaemon.target" "$f"'
-f="$T/u/findaemon-desk-run.service"
+  'grep -q "^ExecStart=/opt/FinnDaemon/lib/Desk/.venv/bin/desk --home /opt/FinnDaemon/var/desk serve$" "$f" && grep -q "^User=finndaemon$" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -q "^WantedBy=finndaemon.target" "$f" && grep -q "^PartOf=finndaemon.target" "$f"'
+f="$T/u/finndaemon-desk-run.service"
 check "desk run job: oneshot as its OWN user, 'desk run' only, marked as scheduler, no loop" \
-  'grep -q "^Type=oneshot" "$f" && grep -q "^User=findaemon-desk$" "$f" && grep -q "^Group=findaemon-desk$" "$f" && grep -q "^ExecStart=/opt/findaemon/Desk/.venv/bin/desk --home /var/lib/findaemon/desk run$" "$f" && grep -qx "Environment=DESK_STARTED_BY=scheduler" "$f" && ! grep -q "^\[Install\]" "$f"'
-check "no desk unit or timer, and no script or findaemon code of this repository, runs 'desk run --dry-run' (the owner's, never the scheduler's)" \
-  '! grep -v "^\s*#" "$SD"/findaemon-desk* | grep -q -- "--dry-run" && ! grep -En "desk.* run .*--dry-run|desk run --dry" "$D"/*.sh "$ROOT/setup.sh" "$ROOT/bin/findaemon" | grep -v "^[^:]*:[0-9]*:\s*#" | grep -q .'
+  'grep -q "^Type=oneshot" "$f" && grep -q "^User=finndaemon-desk$" "$f" && grep -q "^Group=finndaemon-desk$" "$f" && grep -q "^ExecStart=/opt/FinnDaemon/lib/Desk/.venv/bin/desk --home /opt/FinnDaemon/var/desk run$" "$f" && grep -qx "Environment=DESK_STARTED_BY=scheduler" "$f" && ! grep -q "^\[Install\]" "$f"'
+check "no desk unit or timer, and no script or finndaemon code of this repository, runs 'desk run --dry-run' (the owner's, never the scheduler's)" \
+  '! grep -v "^\s*#" "$SD"/finndaemon-desk* | grep -q -- "--dry-run" && ! grep -En "desk.* run .*--dry-run|desk run --dry" "$D"/*.sh "$ROOT/setup.sh" "$ROOT/bin/finndaemon" | grep -v "^[^:]*:[0-9]*:\s*#" | grep -q .'
 check "desk run job may write only the outbox (not the whole home) and holds no database or credential path in the unit" \
-  'grep -qx "ReadWritePaths=/var/lib/findaemon/desk/outbox" "$f" && ! grep -v "^\s*#" "$f" | grep -Eqi "\.dsn|credential"'
+  'grep -qx "ReadWritePaths=/opt/FinnDaemon/var/desk/outbox" "$f" && ! grep -v "^\s*#" "$f" | grep -Eqi "\.dsn|credential"'
 check "desk run job: outbound network is the owner's decision, so it states that and sets no IPAddressDeny it cannot justify" \
   '! grep -q "^IPAddressDeny=" "$f" && grep -qi "provider" "$f"'
 for p in "registrar-hub-ingest:HUB_INGEST" "registrar-hub-track:HUB_TRACK" "desk-run:DESK_RUN"; do
-  n="${p%%:*}"; v="${p##*:}"; t="$SD/findaemon-$n.timer"
+  n="${p%%:*}"; v="${p##*:}"; t="$SD/finndaemon-$n.timer"
   check "$n timer: OnCalendar is the @${v}_CALENDAR@ placeholder (no schedule invented), Persistent=false, WantedBy timers.target" \
     '[ -f "$t" ] && grep -qx "OnCalendar=@${v}_CALENDAR@" "$t" && grep -q "^Persistent=false" "$t" && grep -q "^WantedBy=timers.target" "$t"'
 done
-f="$T/u/findaemon-proxy.service"
+f="$T/u/finndaemon-proxy.service"
 check "proxy: IPAddressAllow carries the owner's networks (placeholder, no default), ExecStart is finnproxy serve" \
-  'grep -qx "IPAddressAllow=localhost 10.0.0.0/24" "$f" && grep -q "^ExecStart=/opt/findaemon/Proxy/.venv/bin/finnproxy --home /var/lib/findaemon/proxy serve$" "$f" && grep -q "@PROXY_ALLOW_NETWORKS@" "$SD/findaemon-proxy.service"'
+  'grep -qx "IPAddressAllow=localhost 10.0.0.0/24" "$f" && grep -q "^ExecStart=/opt/FinnDaemon/lib/Proxy/.venv/bin/finnproxy --home /opt/FinnDaemon/var/proxy serve$" "$f" && grep -q "@PROXY_ALLOW_NETWORKS@" "$SD/finndaemon-proxy.service"'
 check "the target wants the Hub, its relay and the Desk; it does not want the Proxy (Remote mode: enabled on purpose)" \
-  'grep -q "^Wants=.*findaemon-registrar-hub.service" "$SD/findaemon.target" && grep -q "^Wants=.*findaemon-desk.service" "$SD/findaemon.target" && ! grep -q "findaemon-proxy" "$SD/findaemon.target"'
+  'grep -q "^Wants=.*finndaemon-registrar-hub.service" "$SD/finndaemon.target" && grep -q "^Wants=.*finndaemon-desk.service" "$SD/finndaemon.target" && ! grep -q "finndaemon-proxy" "$SD/finndaemon.target"'
 if command -v systemd-analyze >/dev/null 2>&1; then
   mkdir -p "$T/lint"; for g in "$T"/u/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$g" > "$T/lint/$(basename "$g")"; done
-  check "systemd-analyze verify accepts the rendered units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./*.service ./*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable\|user .* not\|network-online\|postgresql.service\|findaemon-.*\.service" )" ]'
+  check "systemd-analyze verify accepts the rendered units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./*.service ./*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable\|user .* not\|network-online\|postgresql.service\|finndaemon-.*\.service" )" ]'
 else echo "skip - systemd-analyze not found: the units were only checked as text (NOT verified by systemd)"; fi
 
 echo "# backup.sh: Registrar-Hub (priority, owner role) and Desk (own owner DSN); no secret copied"
@@ -118,15 +118,15 @@ chmod +x "$T/vh/vbin/"*
 mkdir -p "$T/vh/home/registrar-hub/secrets" "$T/vh/home/desk/secrets"
 vrun() { UP="${UP:-}" PATH="$T/vh/vbin:$PATH" bash "$V" --user "" --home "$T/vh/home" --code-dir "$T/vh/code" --tools-dir "$D" --no-tests --skip eventhub --skip analysts --skip datafeeder --skip newsfeeder --skip registrar --skip screener "$@" > "$T/vh/out" 2>&1; }
 UP="8707 8706" vrun; rc=$?
-check "verify: Hub and Desk units active and healthy count as ok (no PostgreSQL files: skipped, not a failure)" '[ $rc -eq 0 ] && grep -q "ok .*findaemon-registrar-hub.service is active" "$T/vh/out" && grep -q "ok .*findaemon-desk.service is active" "$T/vh/out" && grep -q "registrar-hub on 127.0.0.1:8707 is ready" "$T/vh/out" && grep -q "desk on 127.0.0.1:8706 is ready" "$T/vh/out"'
+check "verify: Hub and Desk units active and healthy count as ok (no PostgreSQL files: skipped, not a failure)" '[ $rc -eq 0 ] && grep -q "ok .*finndaemon-registrar-hub.service is active" "$T/vh/out" && grep -q "ok .*finndaemon-desk.service is active" "$T/vh/out" && grep -q "registrar-hub on 127.0.0.1:8707 is ready" "$T/vh/out" && grep -q "desk on 127.0.0.1:8706 is ready" "$T/vh/out"'
 UP="8706" vrun; rc=$?
 check "verify: a Hub that does not answer ready is a FAIL" '[ $rc -ne 0 ] && grep -q "FAIL.*registrar-hub on 127.0.0.1:8707" "$T/vh/out"'
 rm -rf "$T/vh/home/registrar-hub" "$T/vh/home/desk"
 UP="" vrun; rc=$?
 check "verify: Hub, Desk and Proxy not installed (no folder) are skipped on their own, exit 0" '[ $rc -eq 0 ] && grep -q "skip .*registrar-hub" "$T/vh/out" && grep -q "skip .*desk" "$T/vh/out"'
 
-echo "# bin/findaemon: Hub, Desk and Proxy entries (workstation mode, stubs)"
-F="$ROOT/bin/findaemon"
+echo "# bin/finndaemon: Hub, Desk and Proxy entries (workstation mode, stubs)"
+F="$ROOT/bin/finndaemon"
 mkdir -p "$T/trading/bin" "$T/feeders" "$T/hm" "$T/stubs" "$T/fh"
 printf '#!/bin/sh\necho "trading $*"\n' > "$T/trading/bin/trading"; chmod +x "$T/trading/bin/trading"
 cat > "$T/stubs/curl" <<'EOS'
@@ -136,8 +136,8 @@ p="${url#http://127.0.0.1:}"; p="${p%%/*}"
 case " $UP " in *" $p "*) echo '{"status": "ready"}' ;; *) exit 7 ;; esac
 EOS
 chmod +x "$T/stubs/curl"
-frun() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINDAEMON_HOME="$T/fh" UP="${UP:-}" "$F" --mode workstation "$@"; }
-check "findaemon syntax; help names registrar-hub, desk and proxy" 'bash -n "$F" && "$F" --help | grep -q "registrar-hub" && "$F" --help | grep -q "desk" && "$F" --help | grep -q "proxy"'
+frun() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINNDAEMON_HOME="$T/fh" UP="${UP:-}" "$F" --mode workstation "$@"; }
+check "finndaemon syntax; help names registrar-hub, desk and proxy" 'bash -n "$F" && "$F" --help | grep -q "registrar-hub" && "$F" --help | grep -q "desk" && "$F" --help | grep -q "proxy"'
 UP="8701 8703 8704" frun status > "$T/s0" 2>&1; rc=$?
 check "none installed: three 'not installed' rows, exit 0" '[ $rc -eq 0 ] && grep -q "^registrar-hub *not installed" "$T/s0" && grep -q "^desk *not installed" "$T/s0" && grep -q "^proxy *not installed" "$T/s0"'
 out="$(frun --dry-run start)"
@@ -160,7 +160,7 @@ check "start all, installed, workstation mode: nothing is started for the Hub an
   'echo "$out" | grep -q "registrar-hub: .*registrar --plane hub serve" && echo "$out" | grep -q "desk: .*desk .*serve" && ! echo "$out" | grep "^+ " | grep -q "registrar --plane hub\|desk "'
 check "start all: the Proxy starts through its own CLI" 'echo "$out" | grep "^+ " | tr "\n" " " | grep -q "finnproxy --home .*/proxy start"'
 out="$(frun --dry-run stop)"
-check "stop all: the Proxy is stopped through its own CLI; the Hub and Desk are not stopped by findaemon outside systemd (said)" 'echo "$out" | grep "^+ " | tr "\n" " " | grep -q "finnproxy --home .*/proxy stop" && echo "$out" | grep -q "registrar-hub: .*systemd"'
+check "stop all: the Proxy is stopped through its own CLI; the Hub and Desk are not stopped by finndaemon outside systemd (said)" 'echo "$out" | grep "^+ " | tr "\n" " " | grep -q "finnproxy --home .*/proxy stop" && echo "$out" | grep -q "registrar-hub: .*systemd"'
 UP="8701 8703 8704 8707 8706" frun status > "$T/s1" 2>&1; rc=$?
 check "status with the Hub and Desk up: running, ready, with their ports" 'grep -q "^registrar-hub *running *ready *8707" "$T/s1" && grep -q "^desk *running *ready *8706" "$T/s1"'
 UP="8701 8703 8704" frun status > "$T/s2" 2>&1; rc=$?
@@ -186,15 +186,15 @@ EOS
 chmod +x "$T/stubs/systemctl"
 mkdir -p "$T/code/Registrar/.venv/bin" "$T/code/Desk/.venv/bin" "$T/code/Proxy/.venv/bin"
 for b in Registrar/.venv/bin/registrar Desk/.venv/bin/desk Proxy/.venv/bin/finnproxy; do printf '#!/bin/sh\nexit 0\n' > "$T/code/$b"; chmod +x "$T/code/$b"; done
-srun() { PATH="$T/stubs:$PATH" HOME="$T/hm" FINDAEMON_CODE_DIR="$T/code" FINDAEMON_HOME="$T/nohome" UNITS="${UNITS:-}" UP="${UP:-}" "$F" --mode server --dry-run "$@" 2>&1; }
-UNITS="findaemon-eventhub findaemon-registrar-hub findaemon-registrar-hub-relay findaemon-desk findaemon-proxy" out="$(srun start registrar-hub desk proxy)"
+srun() { PATH="$T/stubs:$PATH" HOME="$T/hm" FINNDAEMON_CODE_DIR="$T/code" FINNDAEMON_HOME="$T/nohome" UNITS="${UNITS:-}" UP="${UP:-}" "$F" --mode server --dry-run "$@" 2>&1; }
+UNITS="finndaemon-eventhub finndaemon-registrar-hub finndaemon-registrar-hub-relay finndaemon-desk finndaemon-proxy" out="$(srun start registrar-hub desk proxy)"
 check "server mode: sudo systemctl start of the Hub, its relay, the Desk and the Proxy units" \
-  'for u in findaemon-registrar-hub findaemon-registrar-hub-relay findaemon-desk findaemon-proxy; do echo "$out" | grep -q "sudo systemctl start $u\$" || { echo "no start of $u" >&2; exit 1; }; done'
-UNITS="findaemon-eventhub findaemon-registrar-hub findaemon-desk" out="$(srun start registrar-hub proxy)"
-check "server mode: a relay unit that was not installed is not started; a Proxy with no unit is 'not installed'" '! echo "$out" | grep -q "hub-relay" && echo "$out" | grep -q "proxy: not installed" && ! echo "$out" | grep -q "systemctl start findaemon-proxy"'
-UNITS="findaemon-eventhub findaemon-registrar-hub findaemon-registrar-hub-relay findaemon-desk" out="$(srun stop registrar-hub desk)"
-check "server mode stop: the Desk, then the relay, then the Hub (reverse start order)" 'echo "$out" | grep "systemctl stop" | tr "\n" " " | grep -q "stop findaemon-desk .*stop findaemon-registrar-hub-relay .*stop findaemon-registrar-hub "'
-UNITS="findaemon-eventhub" out="$(srun start registrar-hub desk)"
+  'for u in finndaemon-registrar-hub finndaemon-registrar-hub-relay finndaemon-desk finndaemon-proxy; do echo "$out" | grep -q "sudo systemctl start $u\$" || { echo "no start of $u" >&2; exit 1; }; done'
+UNITS="finndaemon-eventhub finndaemon-registrar-hub finndaemon-desk" out="$(srun start registrar-hub proxy)"
+check "server mode: a relay unit that was not installed is not started; a Proxy with no unit is 'not installed'" '! echo "$out" | grep -q "hub-relay" && echo "$out" | grep -q "proxy: not installed" && ! echo "$out" | grep -q "systemctl start finndaemon-proxy"'
+UNITS="finndaemon-eventhub finndaemon-registrar-hub finndaemon-registrar-hub-relay finndaemon-desk" out="$(srun stop registrar-hub desk)"
+check "server mode stop: the Desk, then the relay, then the Hub (reverse start order)" 'echo "$out" | grep "systemctl stop" | tr "\n" " " | grep -q "stop finndaemon-desk .*stop finndaemon-registrar-hub-relay .*stop finndaemon-registrar-hub "'
+UNITS="finndaemon-eventhub" out="$(srun start registrar-hub desk)"
 check "server mode with no Hub or Desk unit: a note, no systemctl line" 'echo "$out" | grep -q "registrar-hub: not installed" && echo "$out" | grep -q "desk: not installed" && ! echo "$out" | grep -q "systemctl start"'
 
 echo "# setup.sh: --include hub|desk|proxy (dry run, stubs)"
@@ -215,10 +215,10 @@ printf '#!/bin/sh\necho "sudo $*" >> "$CALLS"\nexit 0\n' > "$T/sbin/sudo"
 for c in apt-get systemctl useradd add-apt-repository gpg; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$c" > "$T/sbin/$c"; done
 printf '#!/bin/sh\nexec python3 "$@"\n' > "$T/sbin/python3.12"; chmod +x "$T/sbin/"*
 printf 'ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' > "$T/os-release"
-SF="--findaemon-home $T/root/var/lib/findaemon --feeders-dir $T/root/opt/findaemon"
+SF="--finndaemon-home $T/root/opt/FinnDaemon/var --feeders-dir $T/root/opt/FinnDaemon/lib"
 srv() {
   : > "$LOG"; : > "$CALLS"
-  env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/sbin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/sbin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" \
     INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$T/root/etc/systemd/system" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" SCREENER_URL="$T/src/Screener" REGISTRAR_URL="$T/src/Registrar" DESK_URL="$T/src/Desk" PROXY_URL="$T/src/Proxy" \
     bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
@@ -226,18 +226,18 @@ srv() {
 BASE="--profile server --yes --dry-run $SF --backup-dir /srv/b"
 srv $BASE; rc=$?
 check "server default: no Hub, Desk or Proxy (opt-in): nothing cloned, no unit, verify told to skip them" \
-  '[ $rc -eq 0 ] && ! grep -q "git clone .*/Desk\|git clone .*/Proxy\|git clone .*/Registrar" "$T/out" && ! grep -q "findaemon-registrar-hub\|findaemon-desk\|findaemon-proxy\|findaemon-desk-run" "$T/out" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip registrar-hub" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip desk" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip proxy"'
+  '[ $rc -eq 0 ] && ! grep -q "git clone .*/Desk\|git clone .*/Proxy\|git clone .*/Registrar" "$T/out" && ! grep -q "finndaemon-registrar-hub\|finndaemon-desk\|finndaemon-proxy\|finndaemon-desk-run" "$T/out" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip registrar-hub" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip desk" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip proxy"'
 srv $BASE --include hub; rc=$?
 check "--include hub: clone of Registrar, the DBA script for registrar_hub, units (daemon, relay), hub home and secrets; executes nothing" \
-  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Registrar" "$T/out" && grep -q "Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "registrar_hub" "$T/out" && grep -q "findaemon-registrar-hub.service" "$T/out" && grep -q "findaemon-registrar-hub-relay.service" "$T/out" && grep -q "registrar-hub/secrets" "$T/out"'
-check "--include hub: no default calendar, so no ingest or track unit is installed; the plan says how to get one" '! grep -q "install .*findaemon-registrar-hub-\(ingest\|track\)" "$T/out" && grep -q "hub-ingest-calendar" "$T/out" && grep -q "hub-track-calendar" "$T/out"'
+  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Registrar" "$T/out" && grep -q "Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "registrar_hub" "$T/out" && grep -q "finndaemon-registrar-hub.service" "$T/out" && grep -q "finndaemon-registrar-hub-relay.service" "$T/out" && grep -q "registrar-hub/secrets" "$T/out"'
+check "--include hub: no default calendar, so no ingest or track unit is installed; the plan says how to get one" '! grep -q "install .*finndaemon-registrar-hub-\(ingest\|track\)" "$T/out" && grep -q "hub-ingest-calendar" "$T/out" && grep -q "hub-track-calendar" "$T/out"'
 check "--include hub: the relay is not enabled by this run (its publish token needs the EventHub kinds first: the owner's step); the plan prints the owner's commands" \
   '! grep "systemctl enable" "$T/out" | grep -q "hub-relay" && grep -qi "eventhub-publish.token" "$T/out" && grep -q "settings set max_filing_lag_sessions" "$T/out"'
 check "--include hub: the installer never sets an owner number (no executed 'settings set')" '! grep -E "^\s*[0-9]+\. .*settings set " "$T/out" | grep -q . && ! grep -E "^\+ .*settings set" "$T/out" | grep -q .'
 check "--include hub: verify is not told to skip the Hub, but still skips the Desk and Proxy" 'grep "verify.sh --home" "$T/out" | grep -vq -- "--skip registrar-hub" && grep "verify.sh --home" "$T/out" | grep -q -- "--skip desk"'
 srv $BASE --include hub --hub-ingest-calendar '*-*-* 20:00:00' --hub-track-calendar 'Mon..Fri *-*-* 22:30:00'; rc=$?
 check "hub calendars given: ingest and track units and timers are installed and their timers enabled" \
-  '[ $rc -eq 0 ] && grep -q "findaemon-registrar-hub-ingest.timer" "$T/out" && grep -q "findaemon-registrar-hub-track.timer" "$T/out" && grep "systemctl enable" "$T/out" | grep -q "findaemon-registrar-hub-ingest.timer" && grep "systemctl enable" "$T/out" | grep -q "findaemon-registrar-hub-track.timer"'
+  '[ $rc -eq 0 ] && grep -q "finndaemon-registrar-hub-ingest.timer" "$T/out" && grep -q "finndaemon-registrar-hub-track.timer" "$T/out" && grep "systemctl enable" "$T/out" | grep -q "finndaemon-registrar-hub-ingest.timer" && grep "systemctl enable" "$T/out" | grep -q "finndaemon-registrar-hub-track.timer"'
 srv $BASE --hub-track-calendar daily; rc=$?
 check "a Hub calendar without --include hub is refused" '[ $rc -ne 0 ] && grep -q "include hub" "$T/out"'
 srv $BASE --include hub --hub-track-calendar 'x#y&z'; rc=$?
@@ -245,22 +245,22 @@ check "a Hub calendar with sed or shell characters is refused by the calendar ch
 srv $BASE --include hub --include registrar; rc=$?
 check "--include hub with --include registrar is refused (both would own the same cluster-wide registrar_* roles)" '[ $rc -ne 0 ] && grep -qi "registrar_owner\|same.*roles\|cluster" "$T/out"'
 srv $BASE --include desk; rc=$?
-check "--include desk: clone, its own OS user findaemon-desk, the outbox folder, the intake unit; executes nothing" \
-  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Desk" "$T/out" && grep -q "useradd .*findaemon-desk" "$T/out" && grep -q "install -d .*desk/outbox" "$T/out" && grep -q "findaemon-desk.service" "$T/out"'
+check "--include desk: clone, its own OS user finndaemon-desk, the outbox folder, the intake unit; executes nothing" \
+  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Desk" "$T/out" && grep -q "useradd .*finndaemon-desk" "$T/out" && grep -q "install -d .*desk/outbox" "$T/out" && grep -q "finndaemon-desk.service" "$T/out"'
 check "--include desk: the Desk's database and roles are reported as NOT BUILT (no DBA script, no migrate command in the Desk repository), no invented role or DDL" \
   'grep -q "Desk.*NOT BUILT\|NOT BUILT.*Desk" "$T/out" && ! grep -q "Desk/scripts" "$T/out" && ! grep -qi "CREATE ROLE desk" "$T/out"'
 check "--include desk: no run timer without a calendar, the intake service is not enabled by this run (its DSN files do not exist yet), and no model credential is written" \
-  '! grep -q "install .*findaemon-desk-run.timer" "$T/out" && ! grep "systemctl enable" "$T/out" | grep -q "findaemon-desk.service" && ! grep -E "^\+ .*credential" "$T/out" | grep -q . && grep -q "desk-run-calendar" "$T/out"'
+  '! grep -q "install .*finndaemon-desk-run.timer" "$T/out" && ! grep "systemctl enable" "$T/out" | grep -q "finndaemon-desk.service" && ! grep -E "^\+ .*credential" "$T/out" | grep -q . && grep -q "desk-run-calendar" "$T/out"'
 srv $BASE --include desk --desk-run-calendar 'Mon..Fri *-*-* 23:00:00'; rc=$?
 check "desk run calendar given: run service and timer installed and the timer enabled; nothing runs a dry run" \
-  '[ $rc -eq 0 ] && grep -q "findaemon-desk-run.timer" "$T/out" && grep "systemctl enable" "$T/out" | grep -q "findaemon-desk-run.timer" && ! grep -q -- "run --dry-run" "$T/out"'
+  '[ $rc -eq 0 ] && grep -q "finndaemon-desk-run.timer" "$T/out" && grep "systemctl enable" "$T/out" | grep -q "finndaemon-desk-run.timer" && ! grep -q -- "run --dry-run" "$T/out"'
 srv $BASE --desk-run-calendar daily; rc=$?
 check "a Desk calendar without --include desk is refused" '[ $rc -ne 0 ] && grep -q "include desk" "$T/out"'
 srv $BASE --include proxy; rc=$?
 check "--include proxy without --proxy-allow-networks is refused (no default networks, Remote mode needs the owner's)" '[ $rc -ne 0 ] && grep -q "proxy-allow-networks" "$T/out"'
 srv $BASE --include proxy --proxy-allow-networks '10.0.0.0/24 192.168.1.0/24'; rc=$?
 check "--include proxy: clone, install.sh, setup.sh, the unit with the owner's networks; the unit is NOT enabled while proxy.toml does not exist; no certificate or number is invented" \
-  '[ $rc -eq 0 ] && grep -q "git clone .*/Proxy" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "findaemon-proxy.service" "$T/out" && ! grep "systemctl enable" "$T/out" | grep -q "findaemon-proxy" && grep -q "proxy.toml" "$T/out" && ! grep -qi "openssl\|certbot" "$T/out"'
+  '[ $rc -eq 0 ] && grep -q "git clone .*/Proxy" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "finndaemon-proxy.service" "$T/out" && ! grep "systemctl enable" "$T/out" | grep -q "finndaemon-proxy" && grep -q "proxy.toml" "$T/out" && ! grep -qi "openssl\|certbot" "$T/out"'
 srv $BASE --include proxy --proxy-allow-networks 'evil; rm -rf /'; rc=$?
 check "the Proxy networks are validated (CIDR characters only)" '[ $rc -ne 0 ] && grep -qi "proxy-allow-networks" "$T/out"'
 srv --profile workstation --yes --dry-run --include hub; rc=$?
@@ -270,7 +270,7 @@ check "all three together: the plan lists S13, S12, S6 as installed opt-ins; no 
   '[ $rc -eq 0 ] && ! grep -q "S3cr3t\|postgresql://[a-z]" "$T/out" && grep -q "Registrar-Hub (S13" "$T/out" && grep -q "Desk (S12" "$T/out" && grep -q "Proxy (S6" "$T/out"'
 check "the Desk's OS user gets no group of the service user and no sudo" '! grep -q "usermod\|sudoers" "$T/out"'
 srv --remove-systemd --yes --dry-run $SF --approve-sudo; rc=$?
-check "removal lists the new units too" '[ $rc -eq 0 ] && for u in findaemon-registrar-hub.service findaemon-registrar-hub-relay.service findaemon-registrar-hub-ingest.timer findaemon-registrar-hub-track.timer findaemon-desk.service findaemon-desk-run.timer findaemon-proxy.service; do grep -q "$u" "$T/out" || { echo "no $u" >&2; exit 1; }; done'
+check "removal lists the new units too" '[ $rc -eq 0 ] && for u in finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk.service finndaemon-desk-run.timer finndaemon-proxy.service; do grep -q "$u" "$T/out" || { echo "no $u" >&2; exit 1; }; done'
 
 echo
 echo "passed $pass, failed $fail"

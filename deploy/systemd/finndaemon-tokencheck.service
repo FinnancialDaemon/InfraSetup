@@ -6,16 +6,16 @@ Description=FinnancialDaemon token expiry check
 Type=oneshot
 User=@USER@
 Group=@USER@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
-ExecStart=/usr/local/lib/findaemon/tokencheck.sh --within-days @TOKEN_WINDOW_DAYS@ --home @FINDAEMON_HOME@ --code-dir @CODE_DIR@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
+ExecStart=/opt/FinnDaemon/share/libexec/tokencheck.sh --within-days @TOKEN_WINDOW_DAYS@ --home @FINNDAEMON_HOME@ --code-dir @CODE_DIR@
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-tokencheck
+SyslogIdentifier=finndaemon-tokencheck
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@
+ReadWritePaths=@FINNDAEMON_HOME@
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

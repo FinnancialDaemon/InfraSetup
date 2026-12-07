@@ -3,9 +3,9 @@
 # TimescaleDB test suites of DataFeeder and NewsFeeder pass against a THROWAWAY database (<db>_test), never the production one.
 #
 #   deploy/verify.sh [--home DIR] [--code-dir DIR] [--user NAME] [--tools-dir DIR] [--skip NAME]... [--no-tests]
-#     --home       data home (default $FINDAEMON_HOME or /var/lib/findaemon)
-#     --code-dir   where the checkouts are (default /opt/findaemon)
-#     --user       the service user that owns the secrets; commands that read them run as it with sudo (default findaemon;
+#     --home       data home (default $FINNDAEMON_HOME or /opt/FinnDaemon/var)
+#     --code-dir   where the checkouts are (default /opt/FinnDaemon/lib)
+#     --user       the service user that owns the secrets; commands that read them run as it with sudo (default finndaemon;
 #                  empty string = run as the current user, for a single-user setup)
 #     --skip NAME  datafeeder, newsfeeder, eventhub, screener, registrar-hub, desk, proxy, analysts or registrar (screener, registrar-hub, desk and proxy are
 #                  skipped on their own when <home>/<name> does not exist)
@@ -19,7 +19,7 @@
 # Exit 0 only when nothing failed. Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOME_DIR="${FINDAEMON_HOME:-/var/lib/findaemon}"; CODE="/opt/findaemon"; SVC="findaemon"; TOOLS=""; TESTS=1
+HOME_DIR="${FINNDAEMON_HOME:-/opt/FinnDaemon/var}"; CODE="/opt/FinnDaemon/lib"; SVC="finndaemon"; TOOLS=""; TESTS=1
 SKIP=" "; PY="${PYTHON:-python3}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-if [ -z "$TOOLS" ]; then if [ -f /usr/local/lib/findaemon/pgrun.py ] && [ -n "$SVC" ]; then TOOLS=/usr/local/lib/findaemon; else TOOLS="$HERE"; fi; fi
+if [ -z "$TOOLS" ]; then if [ -f /opt/FinnDaemon/share/libexec/pgrun.py ] && [ -n "$SVC" ]; then TOOLS=/opt/FinnDaemon/share/libexec; else TOOLS="$HERE"; fi; fi
 
 NFAIL=0; NOK=0; NSKIP=0
 ok()   { NOK=$((NOK + 1)); echo "ok    - $*"; }
@@ -49,11 +49,11 @@ for o in registrar-hub desk proxy; do as_svc test -d "$HOME_DIR/$o" 2>/dev/null 
 echo "== services"
 for u in eventhub:eventhub datafeeder:datafeeder newsfeeder:newsfeeder screener:screener registrar-hub:registrar-hub desk:desk proxy:proxy waker:analysts; do
   unit="${u%%:*}"; proj="${u##*:}"
-  skipped "$proj" && { skp "findaemon-$unit (skipped)"; continue; }
+  skipped "$proj" && { skp "finndaemon-$unit (skipped)"; continue; }
   if command -v systemctl >/dev/null 2>&1; then
-    if systemctl is-active --quiet "findaemon-$unit.service" 2>/dev/null; then ok "findaemon-$unit.service is active"
-    else bad "findaemon-$unit.service is not active (journalctl -u findaemon-$unit -n 50)"; fi
-  else skp "findaemon-$unit: systemctl not found"; fi
+    if systemctl is-active --quiet "finndaemon-$unit.service" 2>/dev/null; then ok "finndaemon-$unit.service is active"
+    else bad "finndaemon-$unit.service is not active (journalctl -u finndaemon-$unit -n 50)"; fi
+  else skp "finndaemon-$unit: systemctl not found"; fi
 done
 
 echo "== health (must say ready)"

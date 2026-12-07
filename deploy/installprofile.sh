@@ -33,10 +33,10 @@ ip_plan() {   # printed inside the plan of --dry-run and of a real run
   note "install profile: $PROFILE   (an install profile says WHICH components; it is not the saved-settings 'profiles/' folder)"
   case "$PROFILE" in
   server)
-    note "  Components that exist and are installed: PostgreSQL (S1), DataFeeder (S2, 8703), NewsFeeder (S3, 8701), EventHub (S4, 8704), findaemon (S8) and the systemd units, backup (S9)"
-    case " $INCLUDES " in *" screener "*) note "  Screener (S5, 8705)  installed (--include screener): unit findaemon-screener, database $PG_DB_SC, backup; its profile, settings and job calendars stay yours" ;;
+    note "  Components that exist and are installed: PostgreSQL (S1), DataFeeder (S2, 8703), NewsFeeder (S3, 8701), EventHub (S4, 8704), finndaemon (S8) and the systemd units, backup (S9)"
+    case " $INCLUDES " in *" screener "*) note "  Screener (S5, 8705)  installed (--include screener): unit finndaemon-screener, database $PG_DB_SC, backup; its profile, settings and job calendars stay yours" ;;
     *) note "  Screener (S5, 8705)  NOT installed by default (opt-in until its repository has a remote): add --include screener (--screener-run-calendar|grade|drop for timers)" ;; esac
-    case " $INCLUDES " in *" hub "*) note "  Registrar-Hub (S13, 8707)  installed (--include hub): unit findaemon-registrar-hub and relay, database $PG_DB_HB, backup; its numbers, tokens and job calendars stay yours" ;;
+    case " $INCLUDES " in *" hub "*) note "  Registrar-Hub (S13, 8707)  installed (--include hub): unit finndaemon-registrar-hub and relay, database $PG_DB_HB, backup; its numbers, tokens and job calendars stay yours" ;;
     *) note "  Registrar-Hub (S13, 8707)  NOT installed by default (opt-in: built, never run live): add --include hub (--hub-ingest-calendar|--hub-track-calendar for timers)" ;; esac
     case " $INCLUDES " in *" desk "*) note "  Desk (S12, 8706)     installed (--include desk): intake unit, run job as $DESK_USER; its database and roles are NOT BUILT (owner step); settings, profile, budget and credential stay yours" ;;
     *) note "  Desk (S12, 8706)     NOT installed by default (opt-in: built, never run live): add --include desk (--desk-run-calendar for the run timer)" ;; esac

@@ -7,7 +7,7 @@
 # approve it (or --approve-sudo is given). With --dry-run the list is shown and nothing runs.
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIBDIR="/usr/local/lib/findaemon"
+LIBDIR="/opt/FinnDaemon/share/libexec"
 UNIT_DIR="${INFRA_UNIT_DIR:-/etc/systemd/system}"   # INFRA_UNIT_DIR: for the tests only
 PLAN_DESC=(); PLAN_CMD=()
 
@@ -22,10 +22,10 @@ ud_s11_files() {
   sudo install -m 755 "$DEPLOY_DIR/../bin/server-operator" /usr/local/bin/server-operator
 }
 ud_s11_sudoers() {
-  local f="$WORK/findaemon-sysop.sudoers"
+  local f="$WORK/finndaemon-sysop.sudoers"
   "$PY" "$DEPLOY_DIR/operator/policy.py" sudoers --policy "$DEPLOY_DIR/operator/policy.toml" --user "$SYSOP_USER" > "$f" || return 1
   visudo -cf "$f" >/dev/null || { echo "the generated sudoers file did not pass visudo -cf: nothing was installed" >&2; return 1; }
-  sudo install -m 440 -o root -g root "$f" "$SUDOERS_DIR/findaemon-sysop"
+  sudo install -m 440 -o root -g root "$f" "$SUDOERS_DIR/finndaemon-sysop"
 }
 plan_reset() { PLAN_DESC=(); PLAN_CMD=(); }
 plan_add() {   # plan_add CMD ARGS...   (no redirections or pipes: each is one command, quoted safely)
@@ -172,7 +172,7 @@ server_postgres() {
   plan_fn "sudo -u postgres psql -c \"ALTER SYSTEM SET listen_addresses = 'localhost'\"   (the database listens on this machine only)" pg_set_listen
   [ "$TSDB" = 1 ] && plan_fn "sudo -u postgres psql -c \"ALTER SYSTEM SET shared_preload_libraries = 'timescaledb'\"   (appended to any value already there)" pg_set_preload
   # ON DEMAND is the default: PostgreSQL is started now (the roles need it) but not enabled at boot; --postgres-boot keeps the old behaviour.
-  # Without systemd (WSL) `service` is used. Start it later with: bin/findaemon pg start
+  # Without systemd (WSL) `service` is used. Start it later with: bin/finndaemon pg start
   if [ "$HAVE_SYSTEMD" = 0 ]; then plan_add service postgresql restart
   elif [ "$PG_BOOT" = 1 ]; then plan_add systemctl enable postgresql; plan_add systemctl restart postgresql
   else
@@ -181,8 +181,8 @@ server_postgres() {
   fi
   plan_fn "wait until pg_isready answers on localhost:5432" pg_wait
   if [ "$PG_BOOT" = 0 ] && [ "$HAVE_SYSTEMD" = 1 ]; then
-    if [ "$pgfresh" = 1 ]; then note "PostgreSQL stays on demand: it is NOT enabled at boot, so after a reboot start it first (bin/findaemon pg start) or the findaemon units that need it fail; --postgres-boot changes that"
-    else note "PostgreSQL $PGV was already installed: whether it starts at boot is left untouched (not disabled here). If it does not start at boot, the findaemon units that need it fail after a reboot until you start it (bin/findaemon pg start)"; fi
+    if [ "$pgfresh" = 1 ]; then note "PostgreSQL stays on demand: it is NOT enabled at boot, so after a reboot start it first (bin/finndaemon pg start) or the finndaemon units that need it fail; --postgres-boot changes that"
+    else note "PostgreSQL $PGV was already installed: whether it starts at boot is left untouched (not disabled here). If it does not start at boot, the finndaemon units that need it fail after a reboot until you start it (bin/finndaemon pg start)"; fi
   fi
   [ "$fresh" = 0 ] && note "PostgreSQL $PGV$([ "$TSDB" = 1 ] && echo ' and TimescaleDB') packages are already installed; only the settings below are (re)asserted"
   sudoize_plan
@@ -207,7 +207,7 @@ server_account() {
     plan_add install -d -m 750 -o "$SYSOP_USER" -g "$SYSOP_USER" "$FD_HOME/logs" "$FD_HOME/logs/operator" "$FD_HOME/logs/operator/reports"
     plan_add install -d -m 755 "$LIBDIR/operator"
     plan_fn "install -m 644 deploy/operator/policy.py, policy.toml (+ policy.toml.sha256) and agents/server-operator.md into $LIBDIR/operator; install -m 755 bin/server-operator /usr/local/bin/server-operator" ud_s11_files
-    plan_fn "generate the sudoers whitelist from policy.toml, check it with visudo -cf, then install -m 440 -o root -g root it as ${SUDOERS_DIR:-/etc/sudoers.d}/findaemon-sysop (exact argv, no wildcard; Setup's privileged commands are not in it)" ud_s11_sudoers
+    plan_fn "generate the sudoers whitelist from policy.toml, check it with visudo -cf, then install -m 440 -o root -g root it as ${SUDOERS_DIR:-/etc/sudoers.d}/finndaemon-sysop (exact argv, no wildcard; Setup's privileged commands are not in it)" ud_s11_sudoers
   fi
   if [ $SKIP_DK -eq 0 ]; then id "$DESK_USER" >/dev/null 2>&1 || plan_add useradd --system --user-group --home-dir "$(desk_home)" --no-create-home --shell /usr/sbin/nologin "$DESK_USER"; fi
   for p in datafeeder newsfeeder eventhub screener registrar-hub proxy analysts registrar; do
@@ -358,7 +358,7 @@ server_roles() {
 UNITS_SVC="eventhub datafeeder newsfeeder screener registrar-hub registrar-hub-relay desk proxy waker"
 desk_home() { printf '%s' "${DESK_HOME_DIR:-${FD_HOME}-desk}"; }   # the run job user's home (outside /home: the units use ProtectHome)
 render_unit() {   # render_unit TEMPLATE DEST
-  sed -e "s#@FINDAEMON_HOME@#$FD_HOME#g" -e "s#@CODE_DIR@#$FEEDERS_DIR#g" -e "s#@USER@#$SVC_USER#g" \
+  sed -e "s#@FINNDAEMON_HOME@#$FD_HOME#g" -e "s#@CODE_DIR@#$FEEDERS_DIR#g" -e "s#@USER@#$SVC_USER#g" \
       -e "s#@BACKUP_DIR@#$BACKUP_DIR#g" -e "s#@BACKUP_CALENDAR@#$BACKUP_CAL#g" -e "s#@SCAN_CALENDAR@#$SCAN_CAL#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
       -e "s#@DESK_USER@#$DESK_USER#g" -e "s#@HUB_INGEST_CALENDAR@#$HB_ING_CAL#g" -e "s#@HUB_TRACK_CALENDAR@#$HB_TRK_CAL#g" -e "s#@DESK_RUN_CALENDAR@#$DK_RUN_CAL#g" -e "s#@PROXY_ALLOW_NETWORKS@#$PX_NETS#g" \
@@ -384,29 +384,29 @@ server_systemd() {
   step "E. systemd units"
   plan_reset
   local u files="" f
-  case "$FEEDERS_DIR" in /home/*|/root/*) die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/findaemon), not $FEEDERS_DIR" ;; esac
-  case "$FD_HOME" in /home/*|/root/*) die "the data home must be outside /home for the units (the default /var/lib/findaemon)" ;; esac
+  case "$FEEDERS_DIR" in /home/*|/root/*) die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/FinnDaemon/lib), not $FEEDERS_DIR" ;; esac
+  case "$FD_HOME" in /home/*|/root/*) die "the data home must be outside /home for the units (the default /opt/FinnDaemon/var)" ;; esac
   mkdir -p "$WORK/units"
-  for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/findaemon-$u.service" "$WORK/units/findaemon-$u.service"; files="$files findaemon-$u.service"; }; done
-  render_unit "$DEPLOY_DIR/systemd/findaemon.target" "$WORK/units/findaemon.target"; files="$files findaemon.target"
+  for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/units/finndaemon-$u.service"; files="$files finndaemon-$u.service"; }; done
+  render_unit "$DEPLOY_DIR/systemd/finndaemon.target" "$WORK/units/finndaemon.target"; files="$files finndaemon.target"
   if [ -n "$BACKUP_DIR" ]; then
-    for f in findaemon-backup.service findaemon-backup.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+    for f in finndaemon-backup.service finndaemon-backup.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR"
-    plan_add install -d -m 755 /etc/findaemon
+    plan_add install -d -m 755 /opt/FinnDaemon/etc
     if [ -n "$OFFBOX_CMD" ]; then
       printf '%s\n' "$OFFBOX_CMD" > "$WORK/offbox.cmd"; chmod 600 "$WORK/offbox.cmd"
-      plan_add install -m 640 -o root -g "$SVC_USER" "$WORK/offbox.cmd" /etc/findaemon/offbox.cmd
-      note "off-box command: stored in /etc/findaemon/offbox.cmd (root:$SVC_USER, mode 640), not in any unit, not shown here"
+      plan_add install -m 640 -o root -g "$SVC_USER" "$WORK/offbox.cmd" /opt/FinnDaemon/etc/offbox.cmd
+      note "off-box command: stored in /opt/FinnDaemon/etc/offbox.cmd (root:$SVC_USER, mode 640), not in any unit, not shown here"
     fi
   fi
   if [ -n "$SCAN_CAL" ] && unit_wanted waker; then
-    for f in findaemon-scan.service findaemon-scan.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+    for f in finndaemon-scan.service finndaemon-scan.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
   # Screener job timers: only for a calendar the owner gave (no default schedule exists); the job service units come with their timer
   for j in run grade drop; do
     cal=""; case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
     if [ -n "$cal" ] && unit_wanted screener; then
-      for f in findaemon-screener-$j.service findaemon-screener-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+      for f in finndaemon-screener-$j.service finndaemon-screener-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     fi
   done
   # Hub ingest/track and Desk run: only for a calendar the owner gave (no default schedule); the job service comes with its timer
@@ -414,31 +414,31 @@ server_systemd() {
     jn="${j%%|*}"; jr="${j#*|}"; jcal="${jr%|*}"; jown="${jr##*|}"
     if [ -n "$jcal" ]; then
       case "$jown" in hub) [ $SKIP_HB -eq 0 ] || continue ;; desk) [ $SKIP_DK -eq 0 ] || continue ;; esac
-      for f in findaemon-$jn.service findaemon-$jn.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+      for f in finndaemon-$jn.service finndaemon-$jn.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     fi
   done
   if [ -n "$TOKEN_DAYS" ]; then
-    for f in findaemon-tokencheck.service findaemon-tokencheck.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+    for f in finndaemon-tokencheck.service finndaemon-tokencheck.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
   for f in $files; do plan_add install -m 644 -o root -g root "$WORK/units/$f" "$UNIT_DIR/$f"; done
   plan_add systemctl daemon-reload
-  local en="findaemon.target"
+  local en="finndaemon.target"
   for u in $UNITS_SVC; do
     unit_wanted "$u" || continue
-    if unit_ready "$u"; then en="$en findaemon-$u.service"; else note "findaemon-$u.service is installed but NOT enabled: it waits for $(unit_why "$u")"; fi
+    if unit_ready "$u"; then en="$en finndaemon-$u.service"; else note "finndaemon-$u.service is installed but NOT enabled: it waits for $(unit_why "$u")"; fi
   done
-  for j in registrar-hub-ingest registrar-hub-track desk-run; do case "$files" in *findaemon-$j.timer*) en="$en findaemon-$j.timer" ;; esac; done
-  case "$files" in *findaemon-backup.timer*) en="$en findaemon-backup.timer" ;; esac
-  case "$files" in *findaemon-scan.timer*) en="$en findaemon-scan.timer" ;; esac
-  for j in run grade drop; do case "$files" in *findaemon-screener-$j.timer*) en="$en findaemon-screener-$j.timer" ;; esac; done
-  case "$files" in *findaemon-tokencheck.timer*) en="$en findaemon-tokencheck.timer" ;; esac
+  for j in registrar-hub-ingest registrar-hub-track desk-run; do case "$files" in *finndaemon-$j.timer*) en="$en finndaemon-$j.timer" ;; esac; done
+  case "$files" in *finndaemon-backup.timer*) en="$en finndaemon-backup.timer" ;; esac
+  case "$files" in *finndaemon-scan.timer*) en="$en finndaemon-scan.timer" ;; esac
+  for j in run grade drop; do case "$files" in *finndaemon-screener-$j.timer*) en="$en finndaemon-screener-$j.timer" ;; esac; done
+  case "$files" in *finndaemon-tokencheck.timer*) en="$en finndaemon-tokencheck.timer" ;; esac
   # shellcheck disable=SC2086
   plan_add systemctl enable $en
   if [ "$START" = 1 ]; then
     # shellcheck disable=SC2086
-    plan_add systemctl start findaemon.target $(printf '%s\n' $en | grep '\.timer$' | tr '\n' ' ')
+    plan_add systemctl start finndaemon.target $(printf '%s\n' $en | grep '\.timer$' | tr '\n' ' ')
   else
-    note "units are enabled but NOT started (add --start, or: sudo systemctl start findaemon.target)"
+    note "units are enabled but NOT started (add --start, or: sudo systemctl start finndaemon.target)"
   fi
   sudoize_plan
   plan_run "systemd units"
@@ -451,7 +451,7 @@ server_systemd() {
   if [ -z "$SCAN_CAL" ]; then note "no scan timer: pass --scan-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"; fi
 }
 
-ALL_UNITS="findaemon-registrar-hub-ingest.timer findaemon-registrar-hub-track.timer findaemon-desk-run.timer findaemon-registrar-hub.service findaemon-registrar-hub-relay.service findaemon-registrar-hub-ingest.service findaemon-registrar-hub-track.service findaemon-desk.service findaemon-desk-run.service findaemon-proxy.service findaemon-screener-run.timer findaemon-screener-grade.timer findaemon-screener-drop.timer findaemon-screener.service findaemon-screener-run.service findaemon-screener-grade.service findaemon-screener-drop.service findaemon-backup.timer findaemon-scan.timer findaemon-tokencheck.timer findaemon.target findaemon-waker.service findaemon-newsfeeder.service findaemon-datafeeder.service findaemon-eventhub.service findaemon-backup.service findaemon-scan.service findaemon-tokencheck.service"
+ALL_UNITS="finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
 server_remove() {
   step "Remove the systemd units (data, users, backups and secrets are NOT touched)"
   plan_reset
@@ -459,9 +459,9 @@ server_remove() {
   for u in $ALL_UNITS; do
     if [ "$DRY" -eq 1 ] || [ -f "$UNIT_DIR/$u" ]; then present="$present $u"; fi
   done
-  [ -n "$present" ] || { note "no findaemon units are installed"; return 0; }
+  [ -n "$present" ] || { note "no finndaemon units are installed"; return 0; }
   for u in $present; do
-    case "$u" in *.service) case "$u" in findaemon-backup.service|findaemon-scan.service|findaemon-tokencheck.service|findaemon-screener-run.service|findaemon-screener-grade.service|findaemon-screener-drop.service|findaemon-registrar-hub-ingest.service|findaemon-registrar-hub-track.service|findaemon-desk-run.service) continue ;; esac ;; esac
+    case "$u" in *.service) case "$u" in finndaemon-backup.service|finndaemon-scan.service|finndaemon-tokencheck.service|finndaemon-screener-run.service|finndaemon-screener-grade.service|finndaemon-screener-drop.service|finndaemon-registrar-hub-ingest.service|finndaemon-registrar-hub-track.service|finndaemon-desk-run.service) continue ;; esac ;; esac
     plan_add systemctl disable --now "$u"
   done
   for u in $present; do plan_add rm -f "$UNIT_DIR/$u"; done
@@ -469,7 +469,7 @@ server_remove() {
   plan_add systemctl reset-failed
   sudoize_plan
   plan_run "removing the units"
-  [ $SKIP_S11 -eq 0 ] && note "kept (not removed silently): $SUDOERS_DIR/findaemon-sysop, the user $SYSOP_USER, /usr/local/bin/server-operator, $LIBDIR/operator and the action log; remove them by hand if you want them gone"
-  note "kept: the user $SVC_USER, $FD_HOME (data, secrets), the backup folder, /etc/findaemon, $LIBDIR"
+  [ $SKIP_S11 -eq 0 ] && note "kept (not removed silently): $SUDOERS_DIR/finndaemon-sysop, the user $SYSOP_USER, /usr/local/bin/server-operator, $LIBDIR/operator and the action log; remove them by hand if you want them gone"
+  note "kept: the user $SVC_USER, $FD_HOME (data, secrets), the backup folder, /opt/FinnDaemon/etc, $LIBDIR"
   note "(unit files are configuration this installer wrote; they are the only files removed)"
 }

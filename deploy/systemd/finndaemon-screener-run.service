@@ -1,28 +1,28 @@
-# One `screener drop` job: drop detection on the priority list (writes drops).
-# Started by findaemon-screener-drop.timer, or by hand: systemctl start findaemon-screener-drop. No daemon, no loop.
+# One `screener run` job: the end-of-day decision, then the screen (writes ideas, runs, eod marks and the outbox).
+# Started by finndaemon-screener-run.timer, or by hand: systemctl start finndaemon-screener-run. No daemon, no loop.
 # Exit codes: 0 done or already done, 1 failure, 2 usage, 3 waiting, lock held or a dependency is down (retry; not a failure here),
 # 4 settings or profile unset (the owner's decision: it does nothing until the profile and settings exist).
 [Unit]
-Description=FinnancialDaemon Screener job: drop
-After=network-online.target postgresql.service findaemon-datafeeder.service findaemon-eventhub.service
+Description=FinnancialDaemon Screener job: run
+After=network-online.target postgresql.service finndaemon-datafeeder.service finndaemon-eventhub.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
 User=@USER@
 Group=@USER@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=@CODE_DIR@/Screener/.venv/bin/screener --home @FINDAEMON_HOME@/screener drop
+ExecStart=@CODE_DIR@/Screener/.venv/bin/screener --home @FINNDAEMON_HOME@/screener run
 SuccessExitStatus=3
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-screener-drop
+SyslogIdentifier=finndaemon-screener-run
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@
+ReadWritePaths=@FINNDAEMON_HOME@
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

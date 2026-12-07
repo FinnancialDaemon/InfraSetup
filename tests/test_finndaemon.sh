@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Offline tests for bin/findaemon (workstation mode, with stubbed `trading` and `curl`; nothing is started). Run: bash tests/test_findaemon.sh
+# Offline tests for bin/finndaemon (workstation mode, with stubbed `trading` and `curl`; nothing is started). Run: bash tests/test_finndaemon.sh
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-F="$HERE/../bin/findaemon"
+F="$HERE/../bin/finndaemon"
 T="$(mktemp -d "${TMPDIR:-/tmp}/findtest.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "ok   - $1"; }
@@ -20,7 +20,7 @@ case " $UP " in *" $p "*) echo '{"status": "ready"}' ;; *) exit 7 ;; esac
 EOS
 chmod +x "$T/stubs/curl"
 mkdir -p "$T/hm"
-run() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINDAEMON_HOME="$T/home" UP="${UP:-}" "$F" --mode workstation "$@"; }
+run() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINNDAEMON_HOME="$T/home" UP="${UP:-}" "$F" --mode workstation "$@"; }
 
 check "bash syntax" 'bash -n "$F"'
 out="$(run --dry-run start)"
@@ -155,7 +155,7 @@ check "check: a running waker is PASS" '[ $rc -eq 0 ] && grep -q "^PASS  waker" 
 UP="8701 8703 8704" RG_FAIL=1 run check > "$T/c9" 2>&1; rc=$?
 check "check: a Registrar doctor FAIL is a FAIL row and exit 1" '[ $rc -eq 1 ] && grep -q "^FAIL  registrar" "$T/c9"'
 UP="8703 8704" run check > "$T/c10" 2>&1; rc=$?
-check "check: an installed service that is down is a FAIL (news), exit 1" '[ $rc -eq 1 ] && grep -q "^FAIL  news .*bin/findaemon start news" "$T/c10"'
+check "check: an installed service that is down is a FAIL (news), exit 1" '[ $rc -eq 1 ] && grep -q "^FAIL  news .*bin/finndaemon start news" "$T/c10"'
 UP="8701 8703 8704" run --instance live check > "$T/c11" 2>&1
 check "check --instance NAME overrides the detected instance in every CLI call" 'tail -n 3 "$CALLS" | grep -q -- "--instance live" || grep "^datafeeder" "$CALLS" | tail -n 1 | grep -q -- "--instance live"'
 UP="8701 8703 8704" run status > "$T/c12" 2>&1; rc=$?
@@ -193,8 +193,8 @@ mkdir -p "$T/pgs"
 printf '#!/bin/sh\necho "pgdemand $*"\n' > "$T/pgs/pgdemand.sh"; chmod +x "$T/pgs/pgdemand.sh"
 # a copy of the tool whose deploy/pgdemand.sh is a recorder, reached through a symlink chain (relative, then absolute)
 mkdir -p "$T/inst/bin" "$T/inst/deploy" "$T/links"
-cp "$F" "$T/inst/bin/findaemon"; cp "$T/pgs/pgdemand.sh" "$T/inst/deploy/pgdemand.sh"
-ln -s ../inst/bin/findaemon "$T/links/hop1"; ln -s "$T/links/hop1" "$T/links/hop2"
+cp "$F" "$T/inst/bin/finndaemon"; cp "$T/pgs/pgdemand.sh" "$T/inst/deploy/pgdemand.sh"
+ln -s ../inst/bin/finndaemon "$T/links/hop1"; ln -s "$T/links/hop1" "$T/links/hop2"
 out="$("$T/links/hop2" --dry-run pg start 2>&1)"
 check "--dry-run before pg reaches the pg branch and is passed on; INFRA_DIR is resolved through two symlinks" '[ "$out" = "pgdemand --dry-run start" ]'
 out="$("$T/links/hop2" --mode workstation --dry-run pg status 2>&1)"
@@ -213,7 +213,7 @@ echo "pg_isready $*" >> "$PGCALLS"
 exit 1
 EOS
 chmod +x "$T/stubs/pg_isready"; export PGCALLS="$T/pgcalls"
-pgrun() { : > "$PGCALLS"; env -u PGHOST -u PGPORT PATH="$T/stubs:$PATH" HOME="$T/pgh" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/pgh/FinnancialDaemon" FINDAEMON_HOME="$T/pgh/fh" ANALYSTS_HOME="$T/pgh/.analysts" REGISTRAR_HOME="$T/pgh/.registrar" UP="" "$@" "$F" --mode workstation check > "$T/pgout" 2>&1; }
+pgrun() { : > "$PGCALLS"; env -u PGHOST -u PGPORT PATH="$T/stubs:$PATH" HOME="$T/pgh" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/pgh/FinnancialDaemon" FINNDAEMON_HOME="$T/pgh/fh" ANALYSTS_HOME="$T/pgh/.analysts" REGISTRAR_HOME="$T/pgh/.registrar" UP="" "$@" "$F" --mode workstation check > "$T/pgout" 2>&1; }
 pgrun env
 check "no PGHOST/PGPORT anywhere: pg_isready -h localhost -p 5432" 'grep -q "^pg_isready -q -h localhost -p 5432" "$PGCALLS"'
 printf 'PGHOST=/tmp/pg-me\nPGPORT=5433\n' > "$T/pgh/.analysts/config/launchers.env"
@@ -256,7 +256,7 @@ check "status: stopped and paused says both" '[ $rc -eq 1 ] && grep -q "^waker *
 WK_RUN=true WK_PAUSED=true UP="8701 8703 8704" run check > "$T/w4" 2>&1
 check "check: running but paused is a WARN naming the command to resume" 'grep -q "^WARN  waker .*PAUSED.*analysts waker resume" "$T/w4" && ! grep -q "^PASS  waker" "$T/w4"'
 WK_PAUSED=true UP="8701 8703 8704" run check > "$T/w5" 2>&1
-check "check: stopped and paused names both commands" 'grep -q "^FAIL  waker .*bin/findaemon start waker.*analysts waker resume" "$T/w5"'
+check "check: stopped and paused names both commands" 'grep -q "^FAIL  waker .*bin/finndaemon start waker.*analysts waker resume" "$T/w5"'
 out="$(WK_PAUSED=true run --dry-run start waker 2>&1)"
 check "start of a paused waker says it stays paused, and never resumes it by itself" 'echo "$out" | grep -q "paused.*analysts waker resume" && ! echo "$out" | grep -q "^+ .*waker resume"'
 rm -rf "$T/feeders/Analysts" "$T/hm/.analysts/secrets/waker.token"
@@ -280,7 +280,7 @@ echo "datafeeder $*" >> "$LOG"
 case "$*" in *" stop") [ -n "$STUBBORN" ] || sed -i.bak 's/8703//' "$UPFILE" ;; esac
 EOS
 chmod +x "$RT/trading/bin/trading" "$RT/feeders/DataFeeder/.venv/bin/datafeeder"
-real() { PATH="$RT/stubs:$PATH" HOME="$RT/hm" TRADING_DIR="$RT/trading" FEEDERS_DIR="$RT/feeders" FINDAEMON_HOME="$RT/home" UPFILE="$RT/up" LOG="$RT/log" "$F" --mode workstation "$@"; }
+real() { PATH="$RT/stubs:$PATH" HOME="$RT/hm" TRADING_DIR="$RT/trading" FEEDERS_DIR="$RT/feeders" FINNDAEMON_HOME="$RT/home" UPFILE="$RT/up" LOG="$RT/log" "$F" --mode workstation "$@"; }
 echo "8701 8703" > "$RT/up"; : > "$RT/log"
 out="$(real stop data news 2>&1)"; rc=$?
 check "stop: a daemon trading does not know is stopped with its own program, on its home and port" \
@@ -306,23 +306,23 @@ check "dry run stop: prints, checks and stops nothing" 'echo "$out" | grep -q "^
 mkdir -p "$T/sv/stubs"
 cat > "$T/sv/stubs/systemctl" <<'EOS'
 #!/bin/sh
-# `systemctl cat UNIT` succeeds for every unit except findaemon-waker unless WAKER_UNIT=1; is-active says inactive
-if [ "$1" = cat ]; then case "$2" in findaemon-waker.service) [ "${WAKER_UNIT:-0}" = 1 ]; exit $? ;; *) exit 0 ;; esac; fi
+# `systemctl cat UNIT` succeeds for every unit except finndaemon-waker unless WAKER_UNIT=1; is-active says inactive
+if [ "$1" = cat ]; then case "$2" in finndaemon-waker.service) [ "${WAKER_UNIT:-0}" = 1 ]; exit $? ;; *) exit 0 ;; esac; fi
 [ "$1" = is-active ] && { echo inactive; exit 3; }
 exit 0
 EOS
 chmod +x "$T/sv/stubs/systemctl"
-sv() { PATH="$T/sv/stubs:$T/stubs:$PATH" HOME="$T/hm" FINDAEMON_CODE_DIR="$T/nocode" FINDAEMON_HOME="$T/nohome" UP="${UP:-}" "$F" --mode server "$@"; }
+sv() { PATH="$T/sv/stubs:$T/stubs:$PATH" HOME="$T/hm" FINNDAEMON_CODE_DIR="$T/nocode" FINNDAEMON_HOME="$T/nohome" UP="${UP:-}" "$F" --mode server "$@"; }
 out="$(sv --dry-run start 2>&1)"
-check "server mode, no waker unit installed: start all does not touch findaemon-waker" '! echo "$out" | grep -q "findaemon-waker" && echo "$out" | grep -q "systemctl start findaemon-eventhub"'
+check "server mode, no waker unit installed: start all does not touch finndaemon-waker" '! echo "$out" | grep -q "finndaemon-waker" && echo "$out" | grep -q "systemctl start finndaemon-eventhub"'
 out="$(sv --dry-run stop 2>&1)"
-check "server mode, no waker unit installed: stop all does not touch findaemon-waker" '! echo "$out" | grep -q "findaemon-waker"'
+check "server mode, no waker unit installed: stop all does not touch finndaemon-waker" '! echo "$out" | grep -q "finndaemon-waker"'
 out="$(sv check 2>&1)"
 check "server mode, no waker unit installed: check says SKIP for the waker, never WARN or FAIL" 'echo "$out" | grep -q "^SKIP  waker" && ! echo "$out" | grep -Eq "^(WARN|FAIL)  waker"'
 out="$(WAKER_UNIT=1 sv --dry-run start 2>&1)"
-check "server mode, waker unit installed (--include analysts): start all still starts it" 'echo "$out" | grep -q "systemctl start findaemon-waker"'
+check "server mode, waker unit installed (--include analysts): start all still starts it" 'echo "$out" | grep -q "systemctl start finndaemon-waker"'
 check "the Server target does not want the waker (design.md S8); the waker unit joins it only when installed" \
-  '! grep -q "^Wants=.*findaemon-waker" "$HERE/../deploy/systemd/findaemon.target" && grep -q "^WantedBy=findaemon.target" "$HERE/../deploy/systemd/findaemon-waker.service"'
+  '! grep -q "^Wants=.*finndaemon-waker" "$HERE/../deploy/systemd/finndaemon.target" && grep -q "^WantedBy=finndaemon.target" "$HERE/../deploy/systemd/finndaemon-waker.service"'
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

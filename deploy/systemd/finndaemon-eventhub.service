@@ -1,13 +1,12 @@
-# FinnancialDaemon Screener (S5: ideas, grades, drops; read-only REST, 127.0.0.1:8705)
-# Template: InfraSetup's setup.sh (--include screener) fills the placeholders and installs it as /etc/systemd/system/findaemon-screener.service.
-# This unit is the daemon only (`screener serve`). The jobs run, grade and drop are separate units started by timers.
-# No secrets in this file: the program reads its connection string and tokens from mode-600 files under
-# @FINDAEMON_HOME@/screener/secrets/ (owned by the service user, directory mode 700).
+# FinnancialDaemon EventHub (local event hub, 127.0.0.1:8704)
+# Template: setup.sh --systemd fills the placeholders and installs it as /etc/systemd/system/finndaemon-eventhub.service.
+# No secrets in this file: the program reads its token and database connection from mode-600 files under
+# @FINNDAEMON_HOME@/<project>/secrets/ (owned by the service user, directory mode 700).
 [Unit]
-Description=FinnancialDaemon Screener (ideas, grades, drops; 127.0.0.1:8705)
-After=network-online.target postgresql.service findaemon-eventhub.service findaemon-datafeeder.service
+Description=FinnancialDaemon EventHub (local event hub, 127.0.0.1:8704)
+After=network-online.target
 Wants=network-online.target
-PartOf=findaemon.target
+PartOf=finndaemon.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -15,11 +14,11 @@ StartLimitBurst=5
 Type=simple
 User=@USER@
 Group=@USER@
-WorkingDirectory=@FINDAEMON_HOME@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=@CODE_DIR@/Screener/.venv/bin/screener --home @FINDAEMON_HOME@/screener serve
+ExecStart=@CODE_DIR@/EventHub/.venv/bin/eventhub --home @FINNDAEMON_HOME@/eventhub run
 
 # Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
 # `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.
@@ -28,12 +27,12 @@ RestartSec=5s
 #RestartSteps=5
 #RestartMaxDelaySec=5min
 
-# Logs go to journald: journalctl -u findaemon-screener -f
+# Logs go to journald: journalctl -u finndaemon-eventhub -f
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-screener
+SyslogIdentifier=finndaemon-eventhub
 
-# --- network: loopback only (it serves 127.0.0.1 and reads DataFeeder, NewsFeeder and EventHub on this machine, never the Internet)
+# --- network: loopback only (the hub never needs to reach anything but this machine)
 IPAddressDeny=any
 IPAddressAllow=localhost
 
@@ -42,7 +41,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@
+ReadWritePaths=@FINNDAEMON_HOME@
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -65,4 +64,4 @@ UMask=0077
 #TasksMax=256
 
 [Install]
-WantedBy=findaemon.target
+WantedBy=finndaemon.target

@@ -47,18 +47,18 @@ printf 'ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' > "$T/os-releas
 run() {  # run ARGS... (user-level, macOS-like): fresh HOME unless HOME_KEEP=1; stdin closed
   [ "${HOME_KEEP:-0}" = 1 ] || { rm -rf "${T:?}/home"; mkdir -p "$T/home"; }
   : > "$LOG"; : > "$CALLS"
-  env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" INFRA_PG_PASSWORD="${INFRA_PG_PASSWORD:-}" INFRA_UNAME_S="${UNAME_T:-Darwin}" LOG="$LOG" CALLS="$CALLS" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" INFRA_PG_PASSWORD="${INFRA_PG_PASSWORD:-}" INFRA_UNAME_S="${UNAME_T:-Darwin}" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
     bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
 }
 srv() {  # srv ARGS...: the server path with stubs (Linux, systemd forced); every sudo is a logging stub
   : > "$LOG"; : > "$CALLS"
-  env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" \
     INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$T/root/etc/systemd/system" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
     bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
 }
-SF="--findaemon-home $T/root/var/lib/findaemon --feeders-dir $T/root/opt/findaemon"
+SF="--finndaemon-home $T/root/opt/FinnDaemon/var --feeders-dir $T/root/opt/FinnDaemon/lib"
 mkdir -p "$T/home"
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
@@ -79,11 +79,11 @@ run --help; rc=$?
 check "--help documents the three profiles and the difference from profiles/" '[ $rc -eq 0 ] && grep -q -- "--profile workstation" "$T/out" && grep -q -- "--profile full" "$T/out" && grep -qi "saved settings" "$T/out"'
 
 echo "# server profile: the Server components that exist, nothing of the Workstation"
-srv --profile server --yes --dry-run $SF --backup-dir /srv/findaemon-backup; rc=$?
+srv --profile server --yes --dry-run $SF --backup-dir /srv/finndaemon-backup; rc=$?
 check "server dry run succeeds and executes nothing" '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ]'
 check "server: DataFeeder, NewsFeeder and EventHub are cloned" 'for p in DataFeeder NewsFeeder EventHub; do grep -q "git clone .*/$p" "$T/out" || exit 1; done'
 check "server: no Analysts, Registrar or agentic_trading step (they are Workstation components)" '! grep -q "git clone .*Analysts\|git clone .*Registrar\|git clone .*agentic_trading" "$T/out" && ! grep -q "Registrar/scripts\|registrar/secrets" "$T/out"'
-check "server: PostgreSQL, systemd, backups and the final verify are in the plan" 'grep -q "apt-get install -y postgresql-16" "$T/out" && grep -q "findaemon-backup.timer" "$T/out" && grep -q "verify.sh --home" "$T/out" && grep -q -- "--skip registrar" "$T/out"'
+check "server: PostgreSQL, systemd, backups and the final verify are in the plan" 'grep -q "apt-get install -y postgresql-16" "$T/out" && grep -q "finndaemon-backup.timer" "$T/out" && grep -q "verify.sh --home" "$T/out" && grep -q -- "--skip registrar" "$T/out"'
 check "server: it does not touch the private hub (no port 8714, no instance local)" '! grep -q "8714\|--instance local" "$T/out"'
 check "server: the plan names the not-yet-built components as NOT BUILT (Server Operator) and Proxy, Desk, Registrar-Hub as opt-in and Screener as opt-in" \
   'grep -q "install profile: server" "$T/out" && grep -q "Screener.*NOT installed by default" "$T/out" && grep -q "Proxy.*NOT installed by default" "$T/out" && grep -q "S11.*NOT BUILT" "$T/out"'
@@ -93,10 +93,10 @@ check "server --include re-adds the old bundle parts the person names, and says 
   '[ $rc -eq 0 ] && for p in Analysts Registrar agentic_trading; do grep -q "git clone .*/$p" "$T/out" || exit 1; done; grep -qi "not part of the Server profile" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include screener --screener-run-calendar 'Mon..Fri *-*-* 22:00:00'; rc=$?
 check "server --include screener: clone, role script, install, setup, unit and its run timer are in the plan; no secret, no default calendar" \
-  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Screener" "$T/out" && grep -q "Screener/scripts/create_pg_role.sql" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "findaemon-screener.service" "$T/out" && grep -q "findaemon-screener-run.timer" "$T/out" && ! grep -q "findaemon-screener-grade.timer\|findaemon-screener-drop.timer" "$T/out" && grep -q "no Screener grade timer" "$T/out" && grep -q "screener/secrets" "$T/out"'
+  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Screener" "$T/out" && grep -q "Screener/scripts/create_pg_role.sql" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "finndaemon-screener.service" "$T/out" && grep -q "finndaemon-screener-run.timer" "$T/out" && ! grep -q "finndaemon-screener-grade.timer\|finndaemon-screener-drop.timer" "$T/out" && grep -q "no Screener grade timer" "$T/out" && grep -q "screener/secrets" "$T/out"'
 check "server --include screener: verify is not told to skip the Screener" '! grep -q -- "--skip screener" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
-check "server default: Screener is not cloned or installed, verify skips it" '[ $rc -eq 0 ] && ! grep -q "git clone .*/Screener\|findaemon-screener" "$T/out" && grep -q -- "--skip screener" "$T/out"'
+check "server default: Screener is not cloned or installed, verify skips it" '[ $rc -eq 0 ] && ! grep -q "git clone .*/Screener\|finndaemon-screener" "$T/out" && grep -q -- "--skip screener" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b --screener-run-calendar 'daily'; rc=$?
 check "a Screener calendar without --include screener is refused (nothing is scheduled by accident)" '[ $rc -ne 0 ] && grep -q "include screener" "$T/out"'
 run --profile workstation --yes --dry-run --include screener; rc=$?

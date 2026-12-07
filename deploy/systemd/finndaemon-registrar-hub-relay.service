@@ -1,12 +1,12 @@
 # FinnancialDaemon Registrar-Hub relay (outbox to EventHub, loopback)
-# Template: InfraSetup's setup.sh (--include hub) fills the placeholders and installs it as /etc/systemd/system/findaemon-registrar-hub-relay.service.
+# Template: InfraSetup's setup.sh (--include hub) fills the placeholders and installs it as /etc/systemd/system/finndaemon-registrar-hub-relay.service.
 # Enabled by setup.sh only when the publish token file exists (the owner makes it after registering the EventHub kinds).
-# No secrets in this file: the program reads its connection strings and tokens from mode-600 files under @FINDAEMON_HOME@/registrar-hub/secrets/.
+# No secrets in this file: the program reads its connection strings and tokens from mode-600 files under @FINNDAEMON_HOME@/registrar-hub/secrets/.
 [Unit]
 Description=FinnancialDaemon Registrar-Hub relay (outbox to EventHub, loopback)
-After=network-online.target postgresql.service findaemon-eventhub.service findaemon-registrar-hub.service
+After=network-online.target postgresql.service finndaemon-eventhub.service finndaemon-registrar-hub.service
 Wants=network-online.target
-PartOf=findaemon.target
+PartOf=finndaemon.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -14,19 +14,19 @@ StartLimitBurst=5
 Type=simple
 User=@USER@
 Group=@USER@
-WorkingDirectory=@FINDAEMON_HOME@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-Environment=REGISTRAR_HOME=@FINDAEMON_HOME@/registrar-hub
+Environment=REGISTRAR_HOME=@FINNDAEMON_HOME@/registrar-hub
 Environment=EVENTHUB_URL=http://127.0.0.1:8704/v1
-Environment=EVENTHUB_TOKEN_FILE=@FINDAEMON_HOME@/registrar-hub/secrets/eventhub-publish.token
+Environment=EVENTHUB_TOKEN_FILE=@FINNDAEMON_HOME@/registrar-hub/secrets/eventhub-publish.token
 ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub relay
 Restart=on-failure
 RestartSec=5s
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-registrar-hub-relay
+SyslogIdentifier=finndaemon-registrar-hub-relay
 
 # network: loopback only
 IPAddressDeny=any
@@ -37,7 +37,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@/registrar-hub
+ReadWritePaths=@FINNDAEMON_HOME@/registrar-hub
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -56,4 +56,4 @@ CapabilityBoundingSet=
 UMask=0077
 
 [Install]
-WantedBy=findaemon.target
+WantedBy=finndaemon.target

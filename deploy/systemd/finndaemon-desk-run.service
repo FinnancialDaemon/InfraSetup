@@ -1,7 +1,7 @@
 # FinnancialDaemon Desk job: run (scheduled; never a dry run)
 # The model credential is a mode-600 file in this user's own home, set by the owner; no script here writes one.
 # A dry run (desk run --dry-run) is the owner's, at the shell: it is never in this unit.
-# Started by findaemon-desk-run.timer (or by hand). No daemon, no loop. Installed by setup.sh only with its calendar.
+# Started by finndaemon-desk-run.timer (or by hand). No daemon, no loop. Installed by setup.sh only with its calendar.
 [Unit]
 Description=FinnancialDaemon Desk job: run (scheduled; never a dry run)
 After=network-online.target postgresql.service
@@ -11,20 +11,20 @@ Wants=network-online.target
 Type=oneshot
 User=@DESK_USER@
 Group=@DESK_USER@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=DESK_STARTED_BY=scheduler
-ExecStart=@CODE_DIR@/Desk/.venv/bin/desk --home @FINDAEMON_HOME@/desk run
+ExecStart=@CODE_DIR@/Desk/.venv/bin/desk --home @FINNDAEMON_HOME@/desk run
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-desk-run
+SyslogIdentifier=finndaemon-desk-run
 # Outbound network: this job calls the model providers the owner configured. Their addresses are the owner's decision, so no
 # IPAddressDeny is set here; restrict it by a drop-in once the provider endpoints are known.
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@/desk/outbox
+ReadWritePaths=@FINNDAEMON_HOME@/desk/outbox
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline tests for the whole-stack work: PostgreSQL on demand (deploy/pgdemand.sh, `bin/findaemon pg`), the WSL Ubuntu 24.04 profile
+# Offline tests for the whole-stack work: PostgreSQL on demand (deploy/pgdemand.sh, `bin/finndaemon pg`), the WSL Ubuntu 24.04 profile
 # (deploy/wslcheck.sh, setup.sh --profile wsl), and the install steps of setup.sh that put the Analysts launchers, the PATH links, the
 # Operator workspace and one cron line in place. Everything is stubbed: sudo, apt-get, systemctl, service, pg_ctl, pg_ctlcluster, initdb,
 # pg_isready, brew, crontab, pgrep, getent, claude, agy; the repositories are throwaway git repos; HOME is a temporary folder. No network, no root,
@@ -7,7 +7,7 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-SETUP="$ROOT/setup.sh"; PGD="$ROOT/deploy/pgdemand.sh"; WSLC="$ROOT/deploy/wslcheck.sh"; FIND="$ROOT/bin/findaemon"
+SETUP="$ROOT/setup.sh"; PGD="$ROOT/deploy/pgdemand.sh"; WSLC="$ROOT/deploy/wslcheck.sh"; FIND="$ROOT/bin/finndaemon"
 T="$(mktemp -d "${TMPDIR:-/tmp}/stacktest.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
@@ -117,7 +117,7 @@ check "an unknown command is refused" '[ $rc -ne 0 ]'
 check "pgdemand.sh holds no 'enable' of any service and no 'brew services' command" '! grep -v "^ *#" "$PGD" | grep -qE "(systemctl|chkconfig|update-rc.d)[^#]* enable|brew services (start|run)"'
 rm -f "$PGUP"
 out="$(PATH="$T/p1" HOME="$T/home" INFRA_UNAME_S=Linux INFRA_PG_ETC="$T/etc-pg" INFRA_SYSTEMD_RUNTIME="$T/no-systemd" INFRA_EUID=1000 "$BASH" "$FIND" pg status 2>&1)"; rc=$?
-check "bin/findaemon pg status delegates to the helper" '[ $rc -eq 1 ] && echo "$out" | grep -qi "stopped"'
+check "bin/finndaemon pg status delegates to the helper" '[ $rc -eq 1 ] && echo "$out" | grep -qi "stopped"'
 
 echo "# pgdemand.sh: version choice on macOS (brew), the user cluster's own socket, the socket path limit"
 mkstub brew 'case "$*" in "--prefix") echo "$BREWP" ;; "--prefix postgresql@"*) echo "$BREWP/opt/${2}" ;; "list --formula") ls "$BREWP/opt" 2>/dev/null ;; esac'
@@ -189,7 +189,7 @@ wsl "$WV" --path /mnt/c/Users/x/FinnancialDaemon --path "$T/home/.findaemon" --s
 check "WSL detected through /proc/version (INFRA_PROC_VERSION)" 'grep -q "^PASS  wsl" "$T/out"'
 check "systemd not running: WARN with the exact fix (/etc/wsl.conf [boot] systemd=true, wsl.exe --shutdown), never applied" \
   'grep -q "^WARN  systemd" "$T/out" && grep "^WARN  systemd" "$T/out" | grep -q "systemd=true" && grep "^WARN  systemd" "$T/out" | grep -q "wsl.exe --shutdown" && [ "$(cksum "$T/wsl.conf")" = "$(cat "$T/wsl.sum")" ]'
-check "a path under /mnt/ is a FAIL naming it; a path under HOME is fine" 'grep -q "^FAIL  mnt-path .*/mnt/c/Users/x/FinnancialDaemon" "$T/out" && ! grep "mnt-path" "$T/out" | grep -q "findaemon\$" && [ $rc -ne 0 ]'
+check "a path under /mnt/ is a FAIL naming it; a path under HOME is fine" 'grep -q "^FAIL  mnt-path .*/mnt/c/Users/x/FinnancialDaemon" "$T/out" && ! grep "mnt-path" "$T/out" | grep -q "finndaemon\$" && [ $rc -ne 0 ]'
 check "CRLF in an installed script: WARN with the fix, an LF script is not named" 'grep -q "^WARN  crlf .*crlf.sh" "$T/out" && ! grep "^WARN  crlf" "$T/out" | grep -q "/lf\.sh"'
 check "cron not running: WARN with both fixes (service / systemctl)" 'grep -q "^WARN  cron " "$T/out" && grep "^WARN  cron " "$T/out" | grep -q "service cron start"'
 check "cron entry on WSL: the VM-stopped caveat and the Windows Task Scheduler alternative are printed (wsl.exe -d Ubuntu --)" 'grep -q "^WARN  cron-vm" "$T/out" && grep "^WARN  cron-vm" "$T/out" | grep -q "wsl.exe -d Ubuntu --"'
@@ -253,7 +253,7 @@ H="$T/home"
 srun() {  # srun ARGS... : fresh HOME unless HOME_KEEP=1; stubs first on PATH; the fake macOS-or-Linux answers via INFRA_* where given
   [ "${HOME_KEEP:-0}" = 1 ] || { rm -rf "$H"; mkdir -p "$H"; }
   : > "$LOG"; : > "$CALLS"
-  env -u TRADING_HOME -u FINDAEMON_HOME -u ANALYSTS_HOME -u REGISTRAR_HOME PATH="$S:$PATH" HOME="$H" LOG="$LOG" CALLS="$CALLS" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME -u ANALYSTS_HOME -u REGISTRAR_HOME PATH="$S:$PATH" HOME="$H" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
     bash "$SETUP" "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/sout" 2>&1
   local rc=$?; [ -z "${STACK_DEBUG:-}" ] || { echo "--- srun $* (rc=$rc)"; cat "$T/sout"; }; return $rc
@@ -262,10 +262,10 @@ AH="$H/.analysts"; RH="$H/.registrar"; BIN="$AH/bin"; LENV="$AH/config/launchers
 
 echo "# setup.sh: homes"
 srun --yes --skip registrar --skip operator --contact me@example.com; rc=$?
-check "Analysts home defaults to ~/.analysts (the real instance's home), not <findaemon home>/analysts" \
+check "Analysts home defaults to ~/.analysts (the real instance's home), not <finndaemon home>/analysts" \
   '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $AH$" "$LOG" && [ ! -e "$H/.findaemon/analysts" ]'
 srun --yes --skip registrar --skip operator --analysts-home "$H/.findaemon/analysts"; rc=$?
-check "--analysts-home DIR keeps the old <findaemon home>/analysts layout when the person passes it" '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $H/.findaemon/analysts$" "$LOG" && [ -e "$H/.findaemon/analysts/bin/analyst_launcher.sh" ]'
+check "--analysts-home DIR keeps the old <finndaemon home>/analysts layout when the person passes it" '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $H/.findaemon/analysts$" "$LOG" && [ -e "$H/.findaemon/analysts/bin/analyst_launcher.sh" ]'
 mkdir -p "$AH/secrets" "$AH/instances/default"; echo keepme > "$AH/instances/default/analysts.db"; echo tok > "$AH/secrets/waker.token"
 HOME_KEEP=1 srun --yes --skip registrar --skip operator; rc=$?
 check "an existing Analysts home: its data and token files are never overwritten" '[ $rc -eq 0 ] && [ "$(cat "$AH/instances/default/analysts.db")" = keepme ] && [ "$(cat "$AH/secrets/waker.token")" = tok ] && ! grep -q "tokens create waker" "$LOG"'
@@ -346,7 +346,7 @@ rm -rf "$T/src/Analysts2"; cp -R "$T/src/Analysts" "$T/src/Analysts2"; git -C "$
 ANALYSTS_URL_SAVE=1
 [ "${HOME_KEEP:-0}" = 1 ] || true
 rm -rf "$H"; mkdir -p "$H"; : > "$LOG"
-env -u TRADING_HOME -u FINDAEMON_HOME PATH="$S:$PATH" HOME="$H" LOG="$LOG" CALLS="$CALLS" \
+env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$S:$PATH" HOME="$H" LOG="$LOG" CALLS="$CALLS" \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts2" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
   bash "$SETUP" --yes --skip registrar --feeder-instance default --no-check </dev/null > "$T/sout" 2>&1; rc=$?
 check "no deploy/ in Analysts: a note, the install goes on, nothing crashes" '[ $rc -eq 0 ] && grep -qi "no deploy/launchers\|has no deploy" "$T/sout"'
@@ -524,7 +524,7 @@ printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' 
 wsrun() {  # wsrun ARGS...: a fake WSL Ubuntu 24.04 without systemd, dry-run unless told otherwise
   [ "${HOME_KEEP:-0}" = 1 ] || { rm -rf "$H"; mkdir -p "$H"; }
   : > "$LOG"; : > "$CALLS"
-  env -u TRADING_HOME -u FINDAEMON_HOME PATH="${WS_PATH:-$S:$PATH}" HOME="$H" LOG="$LOG" CALLS="$CALLS" INFRA_UNAME_S=Linux INFRA_PROC_VERSION="$WV" INFRA_OS_RELEASE="$T/os-release24" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME PATH="${WS_PATH:-$S:$PATH}" HOME="$H" LOG="$LOG" CALLS="$CALLS" INFRA_UNAME_S=Linux INFRA_PROC_VERSION="$WV" INFRA_OS_RELEASE="$T/os-release24" \
     INFRA_SYSTEMD_RUNTIME="${SDR:-$T/no-systemd}" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
     bash ${STACK_X:+-x} "$SETUP" "$@" </dev/null > "$T/sout" 2>&1
@@ -536,13 +536,13 @@ mkpath "$T/nopy" sudo apt-get getent pgrep crontab; ln -sf "$(command -v git)" "
 WS_PATH="$T/nopy" wsrun --yes --dry-run --postgres install --skip registrar; rc=$?
 check "WSL is detected and the wsl profile is auto-selected, after printing it" '[ $rc -eq 0 ] && grep -qi "system: wsl2" "$T/sout" && grep -qi "profile: wsl" "$T/sout"'
 check "wsl profile is a user-level install: no service account, no /opt, no /var/lib, no useradd, no systemd units" \
-  '! grep -qi "useradd\|/opt/findaemon\|/var/lib/findaemon\|SERVER path: Ubuntu\|install -d -m 750 -o" "$T/sout" && grep -q "$H/.findaemon" "$T/sout"'
+  '! grep -qi "useradd\|/opt/FinnDaemon/lib\|/opt/FinnDaemon/var\|SERVER path: Ubuntu\|install -d -m 750 -o" "$T/sout" && grep -q "$H/.findaemon" "$T/sout"'
 check "apt prerequisites go through the plan: python3.12, venv, git, curl, cron, postgresql-16 and client; shown, not run (dry run)" \
   'grep -q "apt-get install -y" "$T/sout" && grep "apt-get install -y" "$T/sout" | grep -q "python3.12" && grep "apt-get install -y" "$T/sout" | grep -q "python3.12-venv" && grep "apt-get install -y" "$T/sout" | grep -q " cron" && grep "apt-get install -y" "$T/sout" | grep -q "postgresql-16" && grep "apt-get install -y" "$T/sout" | grep -q "postgresql-client-16" && grep -q "dry run: not executed" "$T/sout" && [ ! -s "$CALLS" ]'
 check "no libpq-dev: the pinned psycopg[binary] needs no system library" '! grep -q "libpq-dev" "$T/sout"'
 check "Ubuntu 24.04 ships PostgreSQL 16: no PGDG repository is added for it" '! grep -qi "apt.postgresql.org\|pgdg" "$T/sout"'
 check "PostgreSQL is not enabled at boot and not made a service of the login: the installed server is stopped and left on demand" \
-  '! grep -qi "systemctl enable\|enable postgresql" "$T/sout" && grep -qi "on demand" "$T/sout" && grep -q "findaemon pg start" "$T/sout"'
+  '! grep -qi "systemctl enable\|enable postgresql" "$T/sout" && grep -qi "on demand" "$T/sout" && grep -q "finndaemon pg start" "$T/sout"'
 check "no systemd: the plan stops the freshly installed cluster, and says that cron/postgres use service" 'grep -qi "systemd: not running" "$T/sout"'
 wsrun --yes --dry-run --postgres install --pg-version 17 --skip registrar
 check "--pg-version 17: PostgreSQL 17 comes from PGDG (shown and approved), packages postgresql-17" 'grep -qi "pgdg" "$T/sout" && grep "apt-get install -y" "$T/sout" | grep -q "postgresql-17"'
@@ -617,7 +617,7 @@ WS_PATH="$T/wspgs:$S:$PATH" wsrun --yes --dry-run --postgres install --pg-user-c
 check "with a short --pg-sock-dir the same long HOME is accepted and the folder goes to pgdemand" '[ $rc -eq 0 ] && grep -q -- "--sock-dir /tmp/pg-short init" "$T/sout"'
 H="$H0"; rm -rf "$LONGH"
 
-echo "# bin/findaemon check: the new rows"
+echo "# bin/finndaemon check: the new rows"
 FH2="$T/fh"; rm -rf "$FH2" "$H"; mkdir -p "$FH2" "$H/.local/bin" "$H/FinnancialDaemon/Analysts/.venv/bin" "$H/.analysts/secrets" "$H/.analysts/config" "$H/.analysts/bin"
 cp "$T/src/Analysts/.venv/bin/analysts" "$H/FinnancialDaemon/Analysts/.venv/bin/analysts"
 cat > "$S/curl" <<'E'
@@ -625,20 +625,20 @@ cat > "$S/curl" <<'E'
 exit 7
 E
 chmod +x "$S/curl"
-chk() {  # chk ARGS... : findaemon in workstation mode with stubs and a temporary HOME
+chk() {  # chk ARGS... : finndaemon in workstation mode with stubs and a temporary HOME
   : > "$CALLS"
-  PATH="$S:$PATH" HOME="$H" TRADING_DIR="$T/notrading" FEEDERS_DIR="$H/FinnancialDaemon" FINDAEMON_HOME="$FH2" LOG="$LOG" INFRA_PROC_VERSION="${PV:-$NV}" INFRA_UNAME_S=Linux INFRA_PG_ETC="$T/etc-pg" INFRA_SYSTEMD_RUNTIME="$T/no-systemd" \
+  PATH="$S:$PATH" HOME="$H" TRADING_DIR="$T/notrading" FEEDERS_DIR="$H/FinnancialDaemon" FINNDAEMON_HOME="$FH2" LOG="$LOG" INFRA_PROC_VERSION="${PV:-$NV}" INFRA_UNAME_S=Linux INFRA_PG_ETC="$T/etc-pg" INFRA_SYSTEMD_RUNTIME="$T/no-systemd" \
     "$FIND" --mode workstation "$@" > "$T/cout" 2>&1
 }
 mkdir -p "$FH2/datafeeder/secrets"; echo "postgresql://x" > "$FH2/datafeeder/secrets/pg.dsn"; chmod 600 "$FH2/datafeeder/secrets/pg.dsn"
 chk check; rc=$?
-check "check: a Postgres row (stopped on demand: WARN with the way to start it, never a FAIL)" '[ $rc -eq 0 ] || true; grep -q "^WARN  postgres .*findaemon pg start" "$T/cout"'
+check "check: a Postgres row (stopped on demand: WARN with the way to start it, never a FAIL)" '[ $rc -eq 0 ] || true; grep -q "^WARN  postgres .*finndaemon pg start" "$T/cout"'
 : > "$PGUP"; chk check
 check "check: Postgres answering is PASS" 'grep -q "^PASS  postgres" "$T/cout"'
 rm -f "$PGUP"
 check "check: claude and agy presence and version are rows" 'grep -q "^PASS  claude .*9.9.9" "$T/cout" && grep -q "^PASS  agy .*1.2.3" "$T/cout"'
 mkpath "$T/hp" curl; ln -sf "$S/getent" "$T/hp/getent"
-: > "$CALLS"; PATH="$T/hp" HOME="$H" TRADING_DIR="$T/notrading" FEEDERS_DIR="$H/FinnancialDaemon" FINDAEMON_HOME="$FH2" "$BASH" "$FIND" --mode workstation check > "$T/cout2" 2>&1
+: > "$CALLS"; PATH="$T/hp" HOME="$H" TRADING_DIR="$T/notrading" FEEDERS_DIR="$H/FinnancialDaemon" FINNDAEMON_HOME="$FH2" "$BASH" "$FIND" --mode workstation check > "$T/cout2" 2>&1
 check "check: claude and agy absent are WARN rows saying it is the person's own step" 'grep -q "^WARN  claude " "$T/cout2" && grep -q "^WARN  agy " "$T/cout2"'
 check "check: the PATH links missing are a WARN naming the fix" 'grep -q "^WARN  path-links " "$T/cout" && grep "^WARN  path-links " "$T/cout" | grep -q "ln -s"'
 ln -s "$H/FinnancialDaemon/Analysts/.venv/bin/analysts" "$H/.local/bin/analysts"; chk check

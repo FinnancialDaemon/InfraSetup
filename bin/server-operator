@@ -27,14 +27,14 @@ import time
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FD_HOME = os.environ.get("FINDAEMON_HOME", "/var/lib/findaemon")
-SVC_USER = os.environ.get("FINDAEMON_USER", "findaemon")
+FD_HOME = os.environ.get("FINNDAEMON_HOME", "/opt/FinnDaemon/var")
+SVC_USER = os.environ.get("FINNDAEMON_USER", "finndaemon")
 REQUIRED = [("provider", "kind"), ("provider", "endpoint"), ("provider", "model"), ("provider", "credential_file"),
             ("host", "kind"), ("host", "command"), ("prompt", "file"), ("prompt", "version")]
 
 
 def find(rel_repo, rel_lib):
-    for p in (os.path.join(HERE, "..", rel_repo), os.path.join("/usr/local/lib/findaemon", rel_lib)):
+    for p in (os.path.join(HERE, "..", rel_repo), os.path.join("/opt/FinnDaemon/share/libexec", rel_lib)):
         if os.path.exists(p):
             return os.path.normpath(p)
     return os.path.normpath(os.path.join(HERE, "..", rel_repo))
@@ -152,7 +152,7 @@ def check_all(a):
         if os.path.exists(side):
             want = open(side).read().split()[0]
         else:
-            want = hashlib.sha256(policy_mod().gen(UNITS_DIR, "/opt/findaemon", FD_HOME).encode() + b"\n").hexdigest()
+            want = hashlib.sha256(policy_mod().gen(UNITS_DIR, "/opt/FinnDaemon/lib", FD_HOME).encode() + b"\n").hexdigest()
         if sha_file(a.policy) == want:
             c.add("PASS", "policy", "policy.toml matches its generator/recorded hash")
         else:
@@ -171,7 +171,7 @@ def check_all(a):
     if sys.platform.startswith("linux") and not a.no_sudo_check:
         me = os.environ.get("USER") or ""
         if os.geteuid() == 0 or me == SVC_USER:
-            c.add("FAIL", "user", "run as the Operator's own OS user (findaemon-sysop), not root or %s" % SVC_USER)
+            c.add("FAIL", "user", "run as the Operator's own OS user (finndaemon-sysop), not root or %s" % SVC_USER)
         else:
             try:
                 out = subprocess.run(["sudo", "-n", "-l"], capture_output=True, text=True, timeout=10).stdout

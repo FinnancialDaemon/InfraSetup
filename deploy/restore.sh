@@ -4,11 +4,11 @@
 #
 #   deploy/restore.sh --snapshot DIR --home DIR --db REL [--yes]
 #     --snapshot DIR   a snapshot folder (…/20261110T031500Z) with MANIFEST.sha256
-#     --home DIR       the data home (FINDAEMON_HOME, e.g. /var/lib/findaemon)
+#     --home DIR       the data home (FINNDAEMON_HOME, e.g. /opt/FinnDaemon/var)
 #     --db REL         path of the database relative to the home, e.g. eventhub/instances/default/events.db
-#   The service that owns the database must be STOPPED first (systemctl stop findaemon-eventhub): the script refuses when
+#   The service that owns the database must be STOPPED first (systemctl stop finndaemon-eventhub): the script refuses when
 #   a process still holds the file open (fuser/lsof, when available) and asks before it does anything unless --yes.
-#   Run it as the service user (sudo -u findaemon ...) so the restored file is owned by it. PostgreSQL: see docs/deploy_ubuntu.md.
+#   Run it as the service user (sudo -u finndaemon ...) so the restored file is owned by it. PostgreSQL: see docs/deploy_ubuntu.md.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SNAP=""; HOME_DIR=""; REL=""; YES=0; PY="${PYTHON:-python3}"

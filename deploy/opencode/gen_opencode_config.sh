@@ -42,8 +42,8 @@ A second provider (for example the Counsel's vendor)
   --provider2-id ID  --endpoint2-url URL  --key2-file FILE
                             when given, the counsel slot uses this provider
 Where things are (server layout of deploy/ubuntu.sh)
-  --code-dir DIR            checkouts with their .venv                      (default: /opt/findaemon)
-  --data-home DIR           data homes: DIR/datafeeder, newsfeeder, eventhub   (default: /var/lib/findaemon)
+  --code-dir DIR            checkouts with their .venv                      (default: /opt/FinnDaemon/lib)
+  --data-home DIR           data homes: DIR/datafeeder, newsfeeder, eventhub   (default: /opt/FinnDaemon/var)
   --instance NAME           instance passed to datafeeder and newsfeeder (default: the program's own)
   --out-dir DIR             where opencode.json is written                  (default: <data-home>/opencode)
 Mode
@@ -59,7 +59,7 @@ note() { printf '%s\n' "$*" >&2; }
 ENDPOINT=""; KEYFILE=""; PROVIDER="llm"
 M_OP=""; M_CODER=""; M_REV=""; M_TEST=""; M_RES=""; M_AN=""; M_CO=""; P_AN=""; P_CO=""
 PROVIDER2=""; ENDPOINT2=""; KEYFILE2=""
-CODE_DIR="/opt/findaemon"; DATA_HOME="/var/lib/findaemon"; INSTANCE=""; OUT_DIR=""
+CODE_DIR="/opt/FinnDaemon/lib"; DATA_HOME="/opt/FinnDaemon/var"; INSTANCE=""; OUT_DIR=""
 DRY=0; FORCE=0
 
 need() { [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
@@ -209,7 +209,7 @@ READ_ALLOW = ["ls*", "pwd", "cat *", "head *", "tail *", "grep *", "rg *", "find
 POLITICS = ["*settings set*", "*settings unset*", "*kinds *", "*watch add*", "*watch remove*", "*watch set*", "*lists *",
             "*tokens create*", "*tokens rotate*", "*tokens revoke*", "*screener config set*", "*screener config unset*",
             "*screener profile set*", "*screener profile use*", "*sink set*", "*providers *", "*sources *"]
-HARD_DENY = ["sudo *", "su *", "*secrets/*", "*.token*", "*.dsn*", "*.key*", "*credential*", "*operator.toml*", "*offbox.cmd*", "*/etc/findaemon/*", "printenv*", "env",
+HARD_DENY = ["sudo *", "su *", "*secrets/*", "*.token*", "*.dsn*", "*.key*", "*credential*", "*operator.toml*", "*offbox.cmd*", "*/opt/FinnDaemon/etc/*", "printenv*", "env",
              "env *", "*/proc/*/environ*", "rm -rf *", "rm -r *", "mkfs*", "dd *", "chmod 777*", "chmod -R *", "chown -R *",
              "*| sh*", "*| bash*", "wget *", "curl *|*", "curl *-X *", "curl *--data*", "curl *-d *", "curl *--upload*",
              "psql *", "pg_dump *", "pg_restore *", "analysts *", "*waker*", "*desk run", "*desk run --*"]
@@ -229,7 +229,7 @@ GIT_WRITE_ASK = ["git add*", "git commit*", "git checkout*", "git switch*", "git
 perm = {}
 perm["operator"] = {"edit": "ask", "webfetch": "ask", "task": {"*": "deny", "coder": "allow", "reviewer": "allow", "tester": "allow", "researcher": "allow"},
     "bash": bash("ask", READ_ALLOW, "ask", extra_allow=["sqlite3 -readonly *", "systemctl daemon-reload"],
-                 extra_ask=["systemctl restart findaemon-*", "systemctl start findaemon-*", "systemctl stop findaemon-*", "cp *", "mv *", "install *", "mkdir *", "tee *"],
+                 extra_ask=["systemctl restart finndaemon-*", "systemctl start finndaemon-*", "systemctl stop finndaemon-*", "cp *", "mv *", "install *", "mkdir *", "tee *"],
                  hard=[h for h in HARD_DENY if h not in ("sudo *",)], sudo="ask")}
 perm["coder"] = {"edit": "ask", "webfetch": "ask",
     "bash": bash("deny", READ_ALLOW, "deny", extra_allow=PROJECT_TESTS, extra_ask=GIT_WRITE_ASK)}
@@ -348,6 +348,6 @@ cat >&2 <<EOT
 
 Next
   Operator session (as the account that can read the token files, e.g. the service user), from $OUT_DIR:
-    sudo -u findaemon -H env -C $OUT_DIR opencode            # check the flags of your opencode version
+    sudo -u finndaemon -H env -C $OUT_DIR opencode            # check the flags of your opencode version
   See deploy/opencode/README.md and docs/AGENT_PLAYBOOK.md.
 EOT

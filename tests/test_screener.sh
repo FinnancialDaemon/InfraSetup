@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline tests for the Screener (S5) install side: Screener/install.sh, setup.sh, requirements.lock, scripts/create_pg_role.sql,
-# the systemd templates (in Screener/deploy/systemd and their copies in deploy/systemd), backup.sh and bin/findaemon.
+# the systemd templates (in Screener/deploy/systemd and their copies in deploy/systemd), backup.sh and bin/finndaemon.
 # No network, no sudo, no systemd, no installs. Run: bash tests/test_screener.sh
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -49,34 +49,36 @@ check "create_pg_role.sql: least privilege (NOSUPERUSER NOCREATEDB ...), no pass
   'grep -q "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" "$SC/scripts/create_pg_role.sql" && ! grep -qi "password '"'"'" "$SC/scripts/create_pg_role.sql" && grep -q "CREATE SCHEMA IF NOT EXISTS" "$SC/scripts/create_pg_role.sql"'
 
 echo "# Screener systemd units"
-render() { sed -e 's#@FINDAEMON_HOME@#/var/lib/findaemon#g' -e 's#@CODE_DIR@#/opt/findaemon#g' -e 's#@USER@#findaemon#g' \
+render() { sed -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' \
   -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' "$1"; }
 mkdir -p "$T/u"
-for f in "$SC"/deploy/systemd/*; do render "$f" > "$T/u/$(basename "$f")"; done
+for f in "$D"/systemd/finndaemon-screener*; do render "$f" > "$T/u/$(basename "$f")"; done
 check "seven templates: daemon + run, grade, drop (service and timer each)" '[ "$(ls "$SC"/deploy/systemd | wc -l | tr -d " ")" -eq 7 ]'
-check "the copies installed by InfraSetup are identical to the Screener's templates" 'for f in "$SC"/deploy/systemd/*; do cmp -s "$f" "$D/systemd/$(basename "$f")" || exit 1; done'
+# v2.1 rename (deliberate update): the Screener repository still carries the v2.0 names (findaemon-*, FINDAEMON_*, /opt/findaemon, /var/lib/findaemon); the copies here are the same files after InfraSetup's rename
+v21() { sed -e 's#/opt/findaemon/#/opt/FinnDaemon/lib/#g' -e 's#/opt/findaemon\b#/opt/FinnDaemon/lib#g' -e 's#/var/lib/findaemon\b#/opt/FinnDaemon/var#g' -e 's#FINDAEMON_#FINNDAEMON_#g' -e 's#findaemon#finndaemon#g' "$1"; }
+check "the copies installed by InfraSetup are the Screener's templates after the v2.1 rename" 'for f in "$SC"/deploy/systemd/*; do b="$(basename "$f")"; v21 "$f" | cmp -s - "$D/systemd/finnd${b#find}" || exit 1; done'
 check "no placeholder left after rendering, every line is a header or Key=Value" '! grep -l "@[A-Z_]*@" "$T"/u/* >/dev/null 2>&1 && ! grep -vE "^\s*(#.*)?$|^\[[A-Za-z]+\]$|^[A-Za-z0-9]+=" "$T"/u/* | grep -q .'
-f="$T/u/findaemon-screener.service"
+f="$T/u/finndaemon-screener.service"
 check "daemon: runs 'screener ... serve' as the service user, journald, restart with a pause, WantedBy the target" \
-  'grep -q "^ExecStart=/opt/findaemon/Screener/.venv/bin/screener --home /var/lib/findaemon/screener serve$" "$f" && grep -q "^User=findaemon$" "$f" && grep -q "^StandardOutput=journal" "$f" && grep -q "^Restart=on-failure" "$f" && grep -q "^RestartSec=" "$f" && grep -q "^WantedBy=findaemon.target" "$f" && grep -q "^PartOf=findaemon.target" "$f"'
+  'grep -q "^ExecStart=/opt/FinnDaemon/lib/Screener/.venv/bin/screener --home /opt/FinnDaemon/var/screener serve$" "$f" && grep -q "^User=finndaemon$" "$f" && grep -q "^StandardOutput=journal" "$f" && grep -q "^Restart=on-failure" "$f" && grep -q "^RestartSec=" "$f" && grep -q "^WantedBy=finndaemon.target" "$f" && grep -q "^PartOf=finndaemon.target" "$f"'
 check "daemon: after PostgreSQL, EventHub and DataFeeder; loopback only (active IPAddressDeny/Allow)" \
-  'grep -q "^After=.*postgresql.service" "$f" && grep -q "^After=.*findaemon-eventhub.service" "$f" && grep -q "^After=.*findaemon-datafeeder.service" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f"'
+  'grep -q "^After=.*postgresql.service" "$f" && grep -q "^After=.*finndaemon-eventhub.service" "$f" && grep -q "^After=.*finndaemon-datafeeder.service" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f"'
 for u in screener screener-run screener-grade screener-drop; do
   check "$u: hardening (NoNewPrivileges, ProtectSystem=strict, ProtectHome, PrivateTmp, UMask=0077, @system-service)" \
-    'g="$T/u/findaemon-$u.service"; for k in NoNewPrivileges=yes PrivateTmp=yes ProtectSystem=strict ReadWritePaths=/var/lib/findaemon ProtectHome=yes UMask=0077 "SystemCallFilter=@system-service" "CapabilityBoundingSet="; do grep -qxF "$k" "$g" || exit 1; done'
+    'g="$T/u/finndaemon-$u.service"; for k in NoNewPrivileges=yes PrivateTmp=yes ProtectSystem=strict ReadWritePaths=/opt/FinnDaemon/var ProtectHome=yes UMask=0077 "SystemCallFilter=@system-service" "CapabilityBoundingSet="; do grep -qxF "$k" "$g" || exit 1; done'
 done
 for j in run grade drop; do
-  g="$T/u/findaemon-screener-$j.service"
+  g="$T/u/finndaemon-screener-$j.service"
   check "$j job: oneshot, runs 'screener $j' (no loop), exit 3 counts as done, loopback only" \
-    'grep -q "^Type=oneshot" "$g" && grep -q "^ExecStart=/opt/findaemon/Screener/.venv/bin/screener --home /var/lib/findaemon/screener $j$" "$g" && grep -q "^SuccessExitStatus=3" "$g" && grep -qx "IPAddressAllow=localhost" "$g"'
+    'grep -q "^Type=oneshot" "$g" && grep -q "^ExecStart=/opt/FinnDaemon/lib/Screener/.venv/bin/screener --home /opt/FinnDaemon/var/screener $j$" "$g" && grep -q "^SuccessExitStatus=3" "$g" && grep -qx "IPAddressAllow=localhost" "$g"'
 done
 check "timers: OnCalendar is a placeholder in the template (no schedule invented), Persistent=false, WantedBy timers.target" \
-  'for j in run grade drop; do t="$SC/deploy/systemd/findaemon-screener-$j.timer"; grep -qE "^OnCalendar=@SCREENER_[A-Z]+_CALENDAR@$" "$t" && grep -q "^Persistent=false" "$t" && grep -q "^WantedBy=timers.target" "$t" || exit 1; done'
+  'for j in run grade drop; do t="$D/systemd/finndaemon-screener-$j.timer"; grep -qE "^OnCalendar=@SCREENER_[A-Z]+_CALENDAR@$" "$t" && grep -q "^Persistent=false" "$t" && grep -q "^WantedBy=timers.target" "$t" || exit 1; done'
 check "no unit holds a secret, a DSN or a token value" '! grep -Eqi "postgres(ql)?://|PASSWORD|Bearer|SECRET=|TOKEN=|sc_[0-9a-f]{6}" "$T"/u/*'
-check "the target wants the Screener" 'grep -q "^Wants=.*findaemon-screener.service" "$D/systemd/findaemon.target"'
+check "the target wants the Screener" 'grep -q "^Wants=.*finndaemon-screener.service" "$D/systemd/finndaemon.target"'
 if command -v systemd-analyze >/dev/null 2>&1; then
   mkdir -p "$T/lint"; for g in "$T"/u/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$g" > "$T/lint/$(basename "$g")"; done
-  check "systemd-analyze verify accepts the rendered Screener units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./findaemon-screener*.service ./findaemon-screener*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable" )" ]'
+  check "systemd-analyze verify accepts the rendered Screener units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./finndaemon-screener*.service ./finndaemon-screener*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable" )" ]'
 else echo "skip - systemd-analyze not found: the Screener units were only checked as text"; fi
 
 echo "# backup.sh: the Screener database is dumped like the feeders' (its own DSN, no secret in the output)"
@@ -97,8 +99,8 @@ check "backup dumps the Screener database: screener.dump mode 600, in the manife
   '[ $rc -eq 0 ] && [ -f "$SNAP/postgres/screener.dump" ] && [ "$(mode "$SNAP/postgres/screener.dump")" = 600 ] && grep -q "postgres/screener.dump" "$SNAP/MANIFEST.sha256" && grep -q "env password ok" "$T/pgdump.log" && ! echo "$out" | grep -q "S3cr3t" && ! find "$SNAP" -name "*.dsn" | grep -q .'
 check "backup never copies the Screener's secrets folder" '! find "$SNAP" -path "*secrets*" | grep -q .'
 
-echo "# bin/findaemon: Screener entries (workstation mode, stubs)"
-F="$ROOT/bin/findaemon"
+echo "# bin/finndaemon: Screener entries (workstation mode, stubs)"
+F="$ROOT/bin/finndaemon"
 mkdir -p "$T/trading/bin" "$T/feeders" "$T/hm" "$T/stubs" "$T/fh"
 printf '#!/bin/sh\necho "trading $*"\n' > "$T/trading/bin/trading"; chmod +x "$T/trading/bin/trading"
 cat > "$T/stubs/curl" <<'EOS'
@@ -108,8 +110,8 @@ p="${url#http://127.0.0.1:}"; p="${p%%/*}"
 case " $UP " in *" $p "*) echo '{"status": "ready"}' ;; *) exit 7 ;; esac
 EOS
 chmod +x "$T/stubs/curl"
-frun() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINDAEMON_HOME="$T/fh" UP="${UP:-}" "$F" --mode workstation "$@"; }
-check "findaemon syntax; help names the Screener" 'bash -n "$F" && "$F" --help | grep -q "screener"'
+frun() { PATH="$T/stubs:$PATH" HOME="$T/hm" TRADING_DIR="$T/trading" FEEDERS_DIR="$T/feeders" FINNDAEMON_HOME="$T/fh" UP="${UP:-}" "$F" --mode workstation "$@"; }
+check "finndaemon syntax; help names the Screener" 'bash -n "$F" && "$F" --help | grep -q "screener"'
 UP="8701 8703 8704" frun status > "$T/s0" 2>&1; rc=$?
 check "Screener not installed: status row says so and is not a failure (exit 0)" '[ $rc -eq 0 ] && grep -q "^screener *not installed" "$T/s0"'
 out="$(frun --dry-run start)"
@@ -144,11 +146,11 @@ rm -rf "$T/feeders/Screener"
 UP="8701 8703 8704" frun check > "$T/c4" 2>&1
 check "check with no Screener installed: SKIP row (optional), not FAIL" 'grep -q "^SKIP  *screener  *not installed" "$T/c4"'
 # server mode (stub systemctl/sudo are not needed for a dry run): the unit name
-out="$(PATH="$T/stubs:$PATH" HOME="$T/hm" FINDAEMON_CODE_DIR="$T/nocode" FINDAEMON_HOME="$T/nohome" "$F" --mode server --dry-run start screener 2>&1)"
+out="$(PATH="$T/stubs:$PATH" HOME="$T/hm" FINNDAEMON_CODE_DIR="$T/nocode" FINNDAEMON_HOME="$T/nohome" "$F" --mode server --dry-run start screener 2>&1)"
 check "server mode with no Screener program: a note, no systemctl line" 'echo "$out" | grep -q "screener: not installed" && ! echo "$out" | grep -q "systemctl"'
 mkdir -p "$T/code/Screener/.venv/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/code/Screener/.venv/bin/screener"; chmod +x "$T/code/Screener/.venv/bin/screener"
-out="$(PATH="$T/stubs:$PATH" HOME="$T/hm" FINDAEMON_CODE_DIR="$T/code" FINDAEMON_HOME="$T/nohome" "$F" --mode server --dry-run start screener 2>&1)"
-check "server mode with the Screener installed: sudo systemctl start findaemon-screener" 'echo "$out" | grep -q "sudo systemctl start findaemon-screener$"'
+out="$(PATH="$T/stubs:$PATH" HOME="$T/hm" FINNDAEMON_CODE_DIR="$T/code" FINNDAEMON_HOME="$T/nohome" "$F" --mode server --dry-run start screener 2>&1)"
+check "server mode with the Screener installed: sudo systemctl start finndaemon-screener" 'echo "$out" | grep -q "sudo systemctl start finndaemon-screener$"'
 
 echo
 echo "passed $pass, failed $fail"

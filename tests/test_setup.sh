@@ -43,7 +43,7 @@ mk DataFeeder; mk NewsFeeder; mk EventHub; mk Analysts; mk Registrar; mk agentic
 run() {  # run ARGS... : fresh HOME unless HOME_KEEP=1; stdin closed
   [ "${HOME_KEEP:-0}" = 1 ] || { rm -rf "$T/home"; mkdir -p "$T/home"; }
   : > "$LOG"
-  env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
     bash "$SETUP" "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/out" 2>&1
 }
@@ -171,7 +171,7 @@ check "bad --postgres value refused" '[ $rc -ne 0 ]'
 # 6. the wizard (answers piped in order): postgres yes, existing server, host/port/user/pass/dbs, timescale no, ...
 printf 'n\n\n\n\n\nmytoken\n\nn\nn\nn\ny\n' > "$T/answers"
 rm -rf "$T/home"; mkdir -p "$T/home"; : > "$LOG"
-env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" \
+env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" \
   TRADING_URL="$T/src/agentic_trading" bash "$SETUP" --no-check < "$T/answers" > "$T/out" 2>&1; rc=$?
 check "wizard (SQLite, custom token name) succeeds" '[ $rc -eq 0 ]'
 check "wizard used the typed token name" 'grep -q -- "--token-name mytoken" "$LOG"'
@@ -220,7 +220,7 @@ E
 chmod +x "$T/stubs/psql"
 printf '\n\n\n\n\n\n\n\n\nn\ny\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\nPW-rel-Zq5\n' > "$T/answers2"
 rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
-env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
+env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
   bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --start --register-mcp --skip trading < "$T/answers2" > "$T/out" 2>&1; rc=$?
 check "wizard run with PostgreSQL succeeds and clones the Registrar" '[ $rc -eq 0 ] && [ -d "$T/home/FinnancialDaemon/Registrar/.git" ]'
@@ -243,7 +243,7 @@ check "Registrar: the final summary names the token and db.env paths and says th
   'grep -q "$RGH/secrets/datafeeder.token" "$T/out" && grep -q "$RGH/secrets/db.env" "$T/out" && ! grep -q "DATAFEEDER_TOKEN_FILE" "$T/out" && grep -q "uses that path by default" "$T/out"'
 # second run: db.env exists, nothing is asked or rewritten
 : > "$LOG"
-env -u TRADING_HOME -u FINDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
+env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
   bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp --skip trading < <(printf '\n\n\n\n\n\n\n\n\nn\ny\n') > "$T/out" 2>&1; rc=$?
 check "re-run: existing db.env and release.env are kept (no roles touched, no password asked), migrate still runs (idempotent)" \
@@ -251,7 +251,7 @@ check "re-run: existing db.env and release.env are kept (no roles touched, no pa
 
 
 # 9. one instance for every feeder call; your tickers with ~9 years of history (cboe), the Registrar's EXAMPLE politics, the first run,
-#    --operate (bin/findaemon start all) and the final operational check. The stubs below keep state in files, like the real CLIs.
+#    --operate (bin/finndaemon start all) and the final operational check. The stubs below keep state in files, like the real CLIs.
 export DF_STATE="$T/dfstate" RG_STATE="$T/rgstate"; mkdir -p "$DF_STATE" "$RG_STATE"
 cat > "$T/src/DataFeeder/.venv/bin/datafeeder" <<'E'
 #!/bin/sh
@@ -332,7 +332,7 @@ check "bad ticker / window refused" '! RUN_EXTRA="" run --yes --dry-run --symbol
 runpg() {  # runpg ARGS...  (RUNPG_KEEP=1 keeps the home; UP lists the ports the curl stub reports ready)
   [ "${RUNPG_KEEP:-0}" = 1 ] || { rm -rf "${T:?}/home"; mkdir -p "$T/home"; }; : > "$LOG"
   local starts='n\n'; case " $* " in *" --start "*|*" --operate "*) starts="" ;; esac   # the "start the daemons?" question is asked unless given
-  PATH="$T/curlstub:$T/stubs:$ORIG_PATH" env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" UP="${UP:-}" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
+  PATH="$T/curlstub:$T/stubs:$ORIG_PATH" env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" UP="${UP:-}" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
     bash "$SETUP" --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp "$@" < <(printf '\n\n\n\n\n\n\n\n\nn\n%by\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\nPW-rel-Zq5\n' "$starts") > "$T/out" 2>&1
 }
@@ -426,7 +426,7 @@ check "--tickers-file: the user's own groups become lists on the scan level (com
 check "--tickers-file: a missing file and a bad group name are refused" '! RUN_EXTRA="" run --yes --dry-run --tickers-file "$T/nope.txt" && printf "9bad AAPL\n" > "$T/bad.txt" && ! RUN_EXTRA="" run --yes --dry-run --tickers-file "$T/bad.txt"'
 wiz() {  # wiz MENU_CHOICE [GROUP_NAMES]: the SQLite wizard, answers on stdin
   rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
-  env -u TRADING_HOME -u FINDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" TRADING_URL="$T/src/agentic_trading" \
+  env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" TRADING_URL="$T/src/agentic_trading" \
     bash "$SETUP" --no-check --skip trading --contact me@example.com --register-mcp --start --feeder-instance default < <(printf 'n\n\n\n\n\nmytoken\ny\n\n\n\n%s\n%s\n\n\n\n\n\ny\n' "$1" "${2:-}") > "$T/out" 2>&1
 }
 wiz 1; rc=$?
@@ -443,23 +443,23 @@ runpg --no-check --skip trading --feeder-instance paper --suggested-tickers --re
 check "universe.txt from the stock groups: XOM yes; the etfs group (QQQ), the indices group (_VIX) and the benchmark SPY no" \
   '[ $rc -eq 0 ] && grep -qx "XOM" "$CFG/universe.txt" && ! grep -v "^#" "$CFG/universe.txt" | grep -qx "QQQ\|SPY\|_VIX"'
 
-# 9d. --operate: no per-project --start, one `bin/findaemon start all` at the end (through trading's wrapper), engine never started
+# 9d. --operate: no per-project --start, one `bin/finndaemon start all` at the end (through trading's wrapper), engine never started
 PATH="$T/curlstub:$ORIG_PATH" UP="" RUN_EXTRA="--no-check --feeder-instance default" run --yes --operate --contact me@example.com; rc=$?
 check "--operate: no project setup gets --start, the daemons are started once at the end in order events, data, feeds, after trading doctor, the engine never" \
   '[ $rc -eq 0 ] && ! grep "^setup.sh" "$LOG" | grep -q -- "--start" && a=$(lineno "^trading start events") && b=$(lineno "^trading start data") && c=$(lineno "^trading start feeds") && d=$(lineno "^trading doctor") && [ "$d" -lt "$a" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && ! grep -q "start engine" "$LOG" && ! grep -q "waker start" "$LOG"'
 RUN_EXTRA="--no-check" run --yes --operate --skip trading; rc=$?
-check "--operate without trading is refused (findaemon starts through it)" '[ $rc -ne 0 ] && grep -q "do not skip trading" "$T/out"'
+check "--operate without trading is refused (finndaemon starts through it)" '[ $rc -ne 0 ] && grep -q "do not skip trading" "$T/out"'
 RUN_EXTRA="--feeder-instance default" run --yes --dry-run --operate; rc=$?
-check "--operate dry run: shows the start and the check, runs nothing" '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && grep -q "findaemon.* start all" "$T/out" && grep -q "Operational check" "$T/out"'
+check "--operate dry run: shows the start and the check, runs nothing" '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && grep -q "finndaemon.* start all" "$T/out" && grep -q "Operational check" "$T/out"'
 
-# 9e. the final operational check (bin/findaemon check) after --start: exit 1 only on FAIL
+# 9e. the final operational check (bin/finndaemon check) after --start: exit 1 only on FAIL
 PATH="$T/curlstub:$ORIG_PATH" UP="8701 8703 8704" RUN_EXTRA="" run --yes --start --skip trading --feeder-instance paper; rc=$?
 check "operational check: everything healthy -> a PASS table, setup exits 0 (WARNs for what needs your decision)" \
   '[ $rc -eq 0 ] && grep -q "^== Operational check" "$T/out" && grep -q "^PASS  events" "$T/out" && grep -q "^PASS  data " "$T/out" && grep -q "^PASS  news " "$T/out" && grep -q "^WARN  waker .*not configured" "$T/out" && grep -q "^result: .* 0 FAIL" "$T/out"'
 PATH="$T/curlstub:$ORIG_PATH" UP="8703 8704" RUN_EXTRA="" run --yes --start --skip trading --feeder-instance paper; rc=$?
 check "operational check: a service that is down is a FAIL and setup exits 1" '[ $rc -eq 1 ] && grep -q "^FAIL  news " "$T/out" && grep -q "at least one FAIL" "$T/out"'
 RUN_EXTRA="" run --yes --skip trading --feeder-instance paper; rc=$?
-check "without --start there is no operational check, and the way to run it is named" '[ $rc -eq 0 ] && ! grep -q "^== Operational check" "$T/out" && grep -q "bin/findaemon check" "$T/out"'
+check "without --start there is no operational check, and the way to run it is named" '[ $rc -eq 0 ] && ! grep -q "^== Operational check" "$T/out" && grep -q "bin/finndaemon check" "$T/out"'
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -289,7 +289,7 @@ install_cron() {
       note "cron: an UNTAGGED entry for daily_after_close.sh already exists in your crontab (made by hand):"
       note "      $un"
       note "      A second line would run the job twice, so nothing was changed. Your choices:"
-      note "        keep it:     do nothing (drop --daily-cron; bin/findaemon check recognises it)"
+      note "        keep it:     do nothing (drop --daily-cron; bin/finndaemon check recognises it)"
       note "        replace it:  ./setup.sh --daily-cron \"$DAILY_CRON\" --adopt-daily-cron   (the untagged line is REPLACED by the tagged one with this spec; a diff is shown first)"
       die "stopped: untagged daily_after_close.sh entry exists (see above)"
     fi
@@ -349,8 +349,8 @@ politics_print() {
   for n in candidate_review_ttl_hours vetted_idea_ttl_days max_candidates_per_day candidate_max_age_sessions; do say "        $a settings set $n <your value>"; done
   say "   7. the radar profile (every number is yours):"
   say "        $a radar profile set --file <your profile.json>      (a labelled EXAMPLE exists: radar profile seed-example; not a recommendation)"
-  say "   8. then start the waker (bin/findaemon refuses until a launcher and a rule exist):"
-  say "        $INFRA_DIR/bin/findaemon start waker"
+  say "   8. then start the waker (bin/finndaemon refuses until a launcher and a rule exist):"
+  say "        $INFRA_DIR/bin/finndaemon start waker"
 }
 
 # --- WSL report ---------------------------------------------------------------------------------------------------------------------------------

@@ -5,157 +5,157 @@
 version = 1
 
 [[unit]]
-name = "findaemon-backup.service"
+name = "finndaemon-backup.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-backup.timer"
+name = "finndaemon-backup.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-datafeeder.service"
+name = "finndaemon-datafeeder.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-desk-run.service"
+name = "finndaemon-desk-run.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-desk-run.timer"
+name = "finndaemon-desk-run.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-desk.service"
+name = "finndaemon-desk.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-eventhub.service"
+name = "finndaemon-eventhub.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-newsfeeder.service"
+name = "finndaemon-newsfeeder.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-proxy.service"
+name = "finndaemon-proxy.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-registrar-hub-ingest.service"
+name = "finndaemon-registrar-hub-ingest.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-registrar-hub-ingest.timer"
+name = "finndaemon-registrar-hub-ingest.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-registrar-hub-relay.service"
+name = "finndaemon-registrar-hub-relay.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-registrar-hub-track.service"
+name = "finndaemon-registrar-hub-track.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-registrar-hub-track.timer"
+name = "finndaemon-registrar-hub-track.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-registrar-hub.service"
+name = "finndaemon-registrar-hub.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-scan.service"
+name = "finndaemon-scan.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-scan.timer"
+name = "finndaemon-scan.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-screener-drop.service"
+name = "finndaemon-screener-drop.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-screener-drop.timer"
+name = "finndaemon-screener-drop.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-screener-grade.service"
+name = "finndaemon-screener-grade.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-screener-grade.timer"
+name = "finndaemon-screener-grade.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-screener-run.service"
+name = "finndaemon-screener-run.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-screener-run.timer"
+name = "finndaemon-screener-run.timer"
 kind = "timer"
 
 [[unit]]
-name = "findaemon-screener.service"
+name = "finndaemon-screener.service"
 kind = "daemon"
 
 [[unit]]
-name = "findaemon-tokencheck.service"
+name = "finndaemon-tokencheck.service"
 kind = "job"
 
 [[unit]]
-name = "findaemon-tokencheck.timer"
+name = "finndaemon-tokencheck.timer"
 kind = "timer"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status"]
+argv = ["finndaemon", "status"]
 why = "process, health, port and instance of every service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "data"]
+argv = ["finndaemon", "status", "data"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "desk"]
+argv = ["finndaemon", "status", "desk"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "events"]
+argv = ["finndaemon", "status", "events"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "news"]
+argv = ["finndaemon", "status", "news"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "proxy"]
+argv = ["finndaemon", "status", "proxy"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "registrar-hub"]
+argv = ["finndaemon", "status", "registrar-hub"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "status", "screener"]
+argv = ["finndaemon", "status", "screener"]
 why = "status of one service"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "check"]
+argv = ["finndaemon", "check"]
 why = "PASS, WARN, FAIL and SKIP rows"
 
 [[command]]
 tier = "A"
-argv = ["findaemon", "pg", "status"]
+argv = ["finndaemon", "pg", "status"]
 why = "PostgreSQL state"
 
 [[command]]
@@ -190,1075 +190,1075 @@ why = "public health of screener"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/DataFeeder/.venv/bin/datafeeder", "--home", "/var/lib/findaemon/datafeeder", "status"]
+argv = ["/opt/FinnDaemon/lib/DataFeeder/.venv/bin/datafeeder", "--home", "/opt/FinnDaemon/var/datafeeder", "status"]
 why = "read-only status of data"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/EventHub/.venv/bin/eventhub", "--home", "/var/lib/findaemon/eventhub", "status"]
+argv = ["/opt/FinnDaemon/lib/EventHub/.venv/bin/eventhub", "--home", "/opt/FinnDaemon/var/eventhub", "status"]
 why = "read-only status of events"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/NewsFeeder/.venv/bin/newsfeeder", "--home", "/var/lib/findaemon/newsfeeder", "status"]
+argv = ["/opt/FinnDaemon/lib/NewsFeeder/.venv/bin/newsfeeder", "--home", "/opt/FinnDaemon/var/newsfeeder", "status"]
 why = "read-only status of news"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/Screener/.venv/bin/screener", "--home", "/var/lib/findaemon/screener", "status"]
+argv = ["/opt/FinnDaemon/lib/Screener/.venv/bin/screener", "--home", "/opt/FinnDaemon/var/screener", "status"]
 why = "read-only status of screener"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/Desk/.venv/bin/desk", "--home", "/var/lib/findaemon/desk", "runs", "list"]
+argv = ["/opt/FinnDaemon/lib/Desk/.venv/bin/desk", "--home", "/opt/FinnDaemon/var/desk", "runs", "list"]
 why = "Desk run records: stop reasons and cap stops"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/Desk/.venv/bin/desk", "--home", "/var/lib/findaemon/desk", "runs", "show", "<id>"]
+argv = ["/opt/FinnDaemon/lib/Desk/.venv/bin/desk", "--home", "/opt/FinnDaemon/var/desk", "runs", "show", "<id>"]
 why = "one Desk run record"
 
 [[command]]
 tier = "A"
-argv = ["/opt/findaemon/Proxy/.venv/bin/finnproxy", "--home", "/var/lib/findaemon/proxy", "status"]
+argv = ["/opt/FinnDaemon/lib/Proxy/.venv/bin/finnproxy", "--home", "/opt/FinnDaemon/var/proxy", "status"]
 why = "read-only status of the Proxy"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-backup.service"]
+argv = ["systemctl", "status", "finndaemon-backup.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-backup.timer"]
+argv = ["systemctl", "status", "finndaemon-backup.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-datafeeder.service"]
+argv = ["systemctl", "status", "finndaemon-datafeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-desk-run.service"]
+argv = ["systemctl", "status", "finndaemon-desk-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-desk-run.timer"]
+argv = ["systemctl", "status", "finndaemon-desk-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-desk.service"]
+argv = ["systemctl", "status", "finndaemon-desk.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-eventhub.service"]
+argv = ["systemctl", "status", "finndaemon-eventhub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-newsfeeder.service"]
+argv = ["systemctl", "status", "finndaemon-newsfeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-proxy.service"]
+argv = ["systemctl", "status", "finndaemon-proxy.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-registrar-hub-ingest.service"]
+argv = ["systemctl", "status", "finndaemon-registrar-hub-ingest.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-registrar-hub-ingest.timer"]
+argv = ["systemctl", "status", "finndaemon-registrar-hub-ingest.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-registrar-hub-relay.service"]
+argv = ["systemctl", "status", "finndaemon-registrar-hub-relay.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-registrar-hub-track.service"]
+argv = ["systemctl", "status", "finndaemon-registrar-hub-track.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-registrar-hub-track.timer"]
+argv = ["systemctl", "status", "finndaemon-registrar-hub-track.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-registrar-hub.service"]
+argv = ["systemctl", "status", "finndaemon-registrar-hub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-scan.service"]
+argv = ["systemctl", "status", "finndaemon-scan.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-scan.timer"]
+argv = ["systemctl", "status", "finndaemon-scan.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener-drop.service"]
+argv = ["systemctl", "status", "finndaemon-screener-drop.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener-drop.timer"]
+argv = ["systemctl", "status", "finndaemon-screener-drop.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener-grade.service"]
+argv = ["systemctl", "status", "finndaemon-screener-grade.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener-grade.timer"]
+argv = ["systemctl", "status", "finndaemon-screener-grade.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener-run.service"]
+argv = ["systemctl", "status", "finndaemon-screener-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener-run.timer"]
+argv = ["systemctl", "status", "finndaemon-screener-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-screener.service"]
+argv = ["systemctl", "status", "finndaemon-screener.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-tokencheck.service"]
+argv = ["systemctl", "status", "finndaemon-tokencheck.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "status", "findaemon-tokencheck.timer"]
+argv = ["systemctl", "status", "finndaemon-tokencheck.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-backup.service"]
+argv = ["systemctl", "is-active", "finndaemon-backup.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-backup.timer"]
+argv = ["systemctl", "is-active", "finndaemon-backup.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-datafeeder.service"]
+argv = ["systemctl", "is-active", "finndaemon-datafeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-desk-run.service"]
+argv = ["systemctl", "is-active", "finndaemon-desk-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-desk-run.timer"]
+argv = ["systemctl", "is-active", "finndaemon-desk-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-desk.service"]
+argv = ["systemctl", "is-active", "finndaemon-desk.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-eventhub.service"]
+argv = ["systemctl", "is-active", "finndaemon-eventhub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-newsfeeder.service"]
+argv = ["systemctl", "is-active", "finndaemon-newsfeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-proxy.service"]
+argv = ["systemctl", "is-active", "finndaemon-proxy.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-registrar-hub-ingest.service"]
+argv = ["systemctl", "is-active", "finndaemon-registrar-hub-ingest.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-registrar-hub-ingest.timer"]
+argv = ["systemctl", "is-active", "finndaemon-registrar-hub-ingest.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-registrar-hub-relay.service"]
+argv = ["systemctl", "is-active", "finndaemon-registrar-hub-relay.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-registrar-hub-track.service"]
+argv = ["systemctl", "is-active", "finndaemon-registrar-hub-track.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-registrar-hub-track.timer"]
+argv = ["systemctl", "is-active", "finndaemon-registrar-hub-track.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-registrar-hub.service"]
+argv = ["systemctl", "is-active", "finndaemon-registrar-hub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-scan.service"]
+argv = ["systemctl", "is-active", "finndaemon-scan.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-scan.timer"]
+argv = ["systemctl", "is-active", "finndaemon-scan.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener-drop.service"]
+argv = ["systemctl", "is-active", "finndaemon-screener-drop.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener-drop.timer"]
+argv = ["systemctl", "is-active", "finndaemon-screener-drop.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener-grade.service"]
+argv = ["systemctl", "is-active", "finndaemon-screener-grade.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener-grade.timer"]
+argv = ["systemctl", "is-active", "finndaemon-screener-grade.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener-run.service"]
+argv = ["systemctl", "is-active", "finndaemon-screener-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener-run.timer"]
+argv = ["systemctl", "is-active", "finndaemon-screener-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-screener.service"]
+argv = ["systemctl", "is-active", "finndaemon-screener.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-tokencheck.service"]
+argv = ["systemctl", "is-active", "finndaemon-tokencheck.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-active", "findaemon-tokencheck.timer"]
+argv = ["systemctl", "is-active", "finndaemon-tokencheck.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-backup.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-backup.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-backup.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-backup.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-datafeeder.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-datafeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-desk-run.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-desk-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-desk-run.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-desk-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-desk.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-desk.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-eventhub.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-eventhub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-newsfeeder.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-newsfeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-proxy.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-proxy.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-registrar-hub-ingest.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-registrar-hub-ingest.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-registrar-hub-ingest.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-registrar-hub-ingest.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-registrar-hub-relay.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-registrar-hub-relay.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-registrar-hub-track.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-registrar-hub-track.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-registrar-hub-track.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-registrar-hub-track.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-registrar-hub.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-registrar-hub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-scan.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-scan.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-scan.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-scan.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener-drop.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener-drop.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener-drop.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener-drop.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener-grade.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener-grade.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener-grade.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener-grade.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener-run.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener-run.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-screener.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-screener.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-tokencheck.service"]
+argv = ["systemctl", "is-enabled", "finndaemon-tokencheck.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "is-enabled", "findaemon-tokencheck.timer"]
+argv = ["systemctl", "is-enabled", "finndaemon-tokencheck.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-backup.service"]
+argv = ["systemctl", "show", "finndaemon-backup.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-backup.timer"]
+argv = ["systemctl", "show", "finndaemon-backup.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-datafeeder.service"]
+argv = ["systemctl", "show", "finndaemon-datafeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-desk-run.service"]
+argv = ["systemctl", "show", "finndaemon-desk-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-desk-run.timer"]
+argv = ["systemctl", "show", "finndaemon-desk-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-desk.service"]
+argv = ["systemctl", "show", "finndaemon-desk.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-eventhub.service"]
+argv = ["systemctl", "show", "finndaemon-eventhub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-newsfeeder.service"]
+argv = ["systemctl", "show", "finndaemon-newsfeeder.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-proxy.service"]
+argv = ["systemctl", "show", "finndaemon-proxy.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-registrar-hub-ingest.service"]
+argv = ["systemctl", "show", "finndaemon-registrar-hub-ingest.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-registrar-hub-ingest.timer"]
+argv = ["systemctl", "show", "finndaemon-registrar-hub-ingest.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-registrar-hub-relay.service"]
+argv = ["systemctl", "show", "finndaemon-registrar-hub-relay.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-registrar-hub-track.service"]
+argv = ["systemctl", "show", "finndaemon-registrar-hub-track.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-registrar-hub-track.timer"]
+argv = ["systemctl", "show", "finndaemon-registrar-hub-track.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-registrar-hub.service"]
+argv = ["systemctl", "show", "finndaemon-registrar-hub.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-scan.service"]
+argv = ["systemctl", "show", "finndaemon-scan.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-scan.timer"]
+argv = ["systemctl", "show", "finndaemon-scan.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener-drop.service"]
+argv = ["systemctl", "show", "finndaemon-screener-drop.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener-drop.timer"]
+argv = ["systemctl", "show", "finndaemon-screener-drop.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener-grade.service"]
+argv = ["systemctl", "show", "finndaemon-screener-grade.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener-grade.timer"]
+argv = ["systemctl", "show", "finndaemon-screener-grade.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener-run.service"]
+argv = ["systemctl", "show", "finndaemon-screener-run.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener-run.timer"]
+argv = ["systemctl", "show", "finndaemon-screener-run.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-screener.service"]
+argv = ["systemctl", "show", "finndaemon-screener.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-tokencheck.service"]
+argv = ["systemctl", "show", "finndaemon-tokencheck.service"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemctl", "show", "findaemon-tokencheck.timer"]
+argv = ["systemctl", "show", "finndaemon-tokencheck.timer"]
 why = "unit state"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-backup.service"]
+argv = ["systemd-analyze", "security", "finndaemon-backup.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-backup.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-backup.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-datafeeder.service"]
+argv = ["systemd-analyze", "security", "finndaemon-datafeeder.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-desk-run.service"]
+argv = ["systemd-analyze", "security", "finndaemon-desk-run.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-desk-run.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-desk-run.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-desk.service"]
+argv = ["systemd-analyze", "security", "finndaemon-desk.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-eventhub.service"]
+argv = ["systemd-analyze", "security", "finndaemon-eventhub.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-newsfeeder.service"]
+argv = ["systemd-analyze", "security", "finndaemon-newsfeeder.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-proxy.service"]
+argv = ["systemd-analyze", "security", "finndaemon-proxy.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-registrar-hub-ingest.service"]
+argv = ["systemd-analyze", "security", "finndaemon-registrar-hub-ingest.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-registrar-hub-ingest.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-registrar-hub-ingest.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-registrar-hub-relay.service"]
+argv = ["systemd-analyze", "security", "finndaemon-registrar-hub-relay.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-registrar-hub-track.service"]
+argv = ["systemd-analyze", "security", "finndaemon-registrar-hub-track.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-registrar-hub-track.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-registrar-hub-track.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-registrar-hub.service"]
+argv = ["systemd-analyze", "security", "finndaemon-registrar-hub.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-scan.service"]
+argv = ["systemd-analyze", "security", "finndaemon-scan.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-scan.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-scan.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener-drop.service"]
+argv = ["systemd-analyze", "security", "finndaemon-screener-drop.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener-drop.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-screener-drop.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener-grade.service"]
+argv = ["systemd-analyze", "security", "finndaemon-screener-grade.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener-grade.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-screener-grade.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener-run.service"]
+argv = ["systemd-analyze", "security", "finndaemon-screener-run.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener-run.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-screener-run.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-screener.service"]
+argv = ["systemd-analyze", "security", "finndaemon-screener.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-tokencheck.service"]
+argv = ["systemd-analyze", "security", "finndaemon-tokencheck.service"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["systemd-analyze", "security", "findaemon-tokencheck.timer"]
+argv = ["systemd-analyze", "security", "finndaemon-tokencheck.timer"]
 why = "unit hardening score"
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-backup.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-backup.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-backup.timer", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-backup.timer", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-datafeeder.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-sudo = true
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-desk-run.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-desk-run.timer", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-desk.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-datafeeder.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-eventhub.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-desk-run.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-desk-run.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-desk.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-newsfeeder.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-eventhub.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-proxy.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-newsfeeder.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-registrar-hub-ingest.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-registrar-hub-ingest.timer", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-registrar-hub-relay.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-proxy.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-registrar-hub-track.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-registrar-hub-ingest.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-registrar-hub-track.timer", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-registrar-hub-ingest.timer", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-registrar-hub.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-sudo = true
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-scan.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-scan.timer", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener-drop.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener-drop.timer", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener-grade.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener-grade.timer", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener-run.service", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener-run.timer", "-n", "200", "--no-pager"]
-why = "unit logs"
-
-[[command]]
-tier = "A"
-argv = ["journalctl", "-u", "findaemon-screener.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-registrar-hub-relay.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-tokencheck.service", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-registrar-hub-track.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
 tier = "A"
-argv = ["journalctl", "-u", "findaemon-tokencheck.timer", "-n", "200", "--no-pager"]
+argv = ["journalctl", "-u", "finndaemon-registrar-hub-track.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-registrar-hub.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+sudo = true
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-scan.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-scan.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-drop.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-drop.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-grade.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-grade.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-run.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-run.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+sudo = true
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-tokencheck.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-tokencheck.timer", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "data"]
+argv = ["finndaemon", "start", "data"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "data"]
+argv = ["finndaemon", "stop", "data"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "data"]
+argv = ["finndaemon", "restart", "data"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "desk"]
+argv = ["finndaemon", "start", "desk"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "desk"]
+argv = ["finndaemon", "stop", "desk"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "desk"]
+argv = ["finndaemon", "restart", "desk"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "events"]
+argv = ["finndaemon", "start", "events"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "events"]
+argv = ["finndaemon", "stop", "events"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "events"]
+argv = ["finndaemon", "restart", "events"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "news"]
+argv = ["finndaemon", "start", "news"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "news"]
+argv = ["finndaemon", "stop", "news"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "news"]
+argv = ["finndaemon", "restart", "news"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "proxy"]
+argv = ["finndaemon", "start", "proxy"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "proxy"]
+argv = ["finndaemon", "stop", "proxy"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "proxy"]
+argv = ["finndaemon", "restart", "proxy"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "registrar-hub"]
+argv = ["finndaemon", "start", "registrar-hub"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "registrar-hub"]
+argv = ["finndaemon", "stop", "registrar-hub"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "registrar-hub"]
+argv = ["finndaemon", "restart", "registrar-hub"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "start", "screener"]
+argv = ["finndaemon", "start", "screener"]
 why = "starts one service (the dependencies stay as they are)"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "stop", "screener"]
+argv = ["finndaemon", "stop", "screener"]
 why = "stops one service; its consumers lose the stream until it is back"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart", "screener"]
+argv = ["finndaemon", "restart", "screener"]
 why = "restarts one service"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "restart"]
+argv = ["finndaemon", "restart"]
 why = "restarts every service in order"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "pg", "start"]
+argv = ["finndaemon", "pg", "start"]
 why = "starts PostgreSQL"
 
 [[command]]
 tier = "B"
-argv = ["findaemon", "pg", "stop"]
+argv = ["finndaemon", "pg", "stop"]
 why = "stops PostgreSQL: every database-backed daemon fails"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-backup.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-backup.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-backup.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-backup.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-datafeeder.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-datafeeder.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-desk-run.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-desk-run.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-desk-run.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-desk-run.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-desk.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-desk.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-eventhub.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-eventhub.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-newsfeeder.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-newsfeeder.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-proxy.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-proxy.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-registrar-hub-ingest.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-registrar-hub-ingest.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-registrar-hub-ingest.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-registrar-hub-ingest.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-registrar-hub-relay.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-registrar-hub-relay.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-registrar-hub-track.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-registrar-hub-track.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-registrar-hub-track.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-registrar-hub-track.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-registrar-hub.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-registrar-hub.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-scan.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-scan.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-scan.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-scan.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener-drop.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener-drop.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener-drop.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener-drop.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener-grade.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener-grade.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener-grade.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener-grade.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener-run.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener-run.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener-run.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener-run.timer"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-screener.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-screener.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-tokencheck.service"]
+argv = ["systemctl", "reset-failed", "finndaemon-tokencheck.service"]
 why = "clears a start-limit state"
 
 [[command]]
 tier = "B"
-argv = ["systemctl", "reset-failed", "findaemon-tokencheck.timer"]
+argv = ["systemctl", "reset-failed", "finndaemon-tokencheck.timer"]
 why = "clears a start-limit state"
 
 [[command]]
@@ -1268,7 +1268,7 @@ why = "installer: dry run first, then the same without it"
 
 [[command]]
 tier = "C"
-argv = ["findaemon", "profile", "apply", "<path>"]
+argv = ["finndaemon", "profile", "apply", "<path>"]
 why = "applies the owner's saved settings (a politics action: the owner dictates the exact command)"
 
 [[command]]
@@ -1278,11 +1278,11 @@ why = "upgrade of a checkout"
 
 [[command]]
 tier = "C"
-argv = ["/usr/local/lib/findaemon/restore.sh", "<args...>"]
+argv = ["/opt/FinnDaemon/share/libexec/restore.sh", "<args...>"]
 why = "restore of one SQLite database"
 
 [deny]
 # never, by approval, in Setup or by any phrasing (section 9); a token, setting or Desk run is printed for the owner, never run
 argv0 = ["rm", "dd", "mkfs", "psql", "pg_dump", "pg_restore", "sqlite3", "env", "printenv", "python", "python3", "perl", "ruby", "node", "sh", "bash", "zsh", "xargs", "wget", "su", "chmod", "chown", "tee", "vi", "vim", "nano", "ed", "cp", "mv", "install", "cat", "less", "more"]
-substrings = ["secrets", ".token", ".dsn", ".key", "credential", "operator.toml", "offbox.cmd", "/etc/findaemon", "/proc/", "..", ";", "|", "&", "$", "`", ">", "<"]
+substrings = ["secrets", ".token", ".dsn", ".key", "credential", "operator.toml", "offbox.cmd", "/opt/FinnDaemon/etc", "/proc/", "..", ";", "|", "&", "$", "`", ">", "<"]
 

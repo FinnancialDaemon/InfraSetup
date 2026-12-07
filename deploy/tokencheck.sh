@@ -5,7 +5,7 @@
 #
 #   deploy/tokencheck.sh --within-days N [--home DIR] [--code-dir DIR]     (N is yours: no default)
 set -u
-WITHIN=""; HOME_DIR="${FINDAEMON_HOME:-/var/lib/findaemon}"; CODE="/opt/findaemon"; PY="${PYTHON:-python3}"
+WITHIN=""; HOME_DIR="${FINNDAEMON_HOME:-/opt/FinnDaemon/var}"; CODE="/opt/FinnDaemon/lib"; PY="${PYTHON:-python3}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --within-days) WITHIN="${2:-}"; shift ;;

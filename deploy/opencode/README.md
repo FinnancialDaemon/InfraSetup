@@ -17,7 +17,7 @@ OpenAI-compatible endpoint. The endpoint URL, the key file and every model name 
   [--model-coder N --model-reviewer N --model-tester N --model-researcher N]      # omitted: the operator's model, shown in the summary
   [--model-analyst N --analyst-prompt <Analysts repo file>]                       # slots reserved for the Analysts repo's files
   [--model-counsel N --counsel-prompt <file> --provider2-id ID --endpoint2-url URL --key2-file FILE]   # Counsel from another vendor
-  [--code-dir /opt/findaemon --data-home /var/lib/findaemon --instance NAME --out-dir DIR]
+  [--code-dir /opt/FinnDaemon/lib --data-home /opt/FinnDaemon/var --instance NAME --out-dir DIR]
 ```
 Run it again without `--dry-run` to write `<data-home>/opencode/opencode.json` (mode 600). `setup.sh --register-opencode` calls it.
 The file holds `{file:/path/to/key}` only. The generator checks that the key file exists and is mode 600 and never opens it.
@@ -40,7 +40,7 @@ An existing config is compared with a hash saved next to it: untouched files are
 
 The config is a project config: start OpenCode in its folder, as an account that can read the token files (normally the service user):
 ```
-sudo -u findaemon -H env -C /var/lib/findaemon/opencode opencode
+sudo -u finndaemon -H env -C /opt/FinnDaemon/var/opencode opencode
 ```
 The Operator is the primary agent (`default_agent`); it calls the other four as subagents.
 

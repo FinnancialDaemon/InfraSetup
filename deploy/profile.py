@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply a saved settings profile to an installed machine: bin/findaemon profile apply DIR [--yes] [--replace] [--only LIST]
+"""Apply a saved settings profile to an installed machine: bin/finndaemon profile apply DIR [--yes] [--replace] [--only LIST]
 
 A profile is a folder with the person's own choices that do not depend on a machine (profile.json, a Lens, a radar profile,
 Registrar files). It is never applied by setup, and nothing in it is a default. Only the projects' own CLIs are called.
@@ -12,7 +12,7 @@ Registrar files). It is never applied by setup, and nothing in it is a default. 
 Rules: a value is written only after it was read successfully (a failed or unreadable read changes nothing); list members are
 only added, never removed; a replaced file is backed up first. Never: tokens, provider keys, contact address, capital,
 collection runs, starting the waker, Registrar rules or gate (their commands are printed for the person).
-Environment: FEEDERS_DIR, FINDAEMON_HOME, ANALYSTS_HOME, REGISTRAR_HOME, INSTANCE (feeders, default paper).
+Environment: FEEDERS_DIR, FINNDAEMON_HOME, ANALYSTS_HOME, REGISTRAR_HOME, INSTANCE (feeders, default paper).
 """
 import json
 import os
@@ -28,7 +28,7 @@ SECTIONS = ("data", "news", "analysts", "registrar")
 env = os.environ
 HOME = Path(env["HOME"])
 FEEDERS = Path(env.get("FEEDERS_DIR") or HOME / "FinnancialDaemon")
-FH = Path(env.get("FINDAEMON_HOME") or HOME / ".findaemon")
+FH = Path(env.get("FINNDAEMON_HOME") or HOME / ".findaemon")
 AN_HOME = Path(env.get("ANALYSTS_HOME") or HOME / ".analysts")
 RG_HOME = Path(env.get("REGISTRAR_HOME") or HOME / ".registrar")
 INSTANCE = env.get("INSTANCE") or "paper"
@@ -375,7 +375,7 @@ def apply_registrar(run, folder):
 
 
 def main(argv):
-    usage = "usage: findaemon profile apply DIR [--yes] [--replace] [--only data,news,analysts,registrar]"
+    usage = "usage: finndaemon profile apply DIR [--yes] [--replace] [--only data,news,analysts,registrar]"
     yes = replace = False
     only, folder = list(SECTIONS), None
     if not argv or argv[0] != "apply":

@@ -12,7 +12,7 @@ A prediction and analysis system for stocks. **It places no orders.** Repositori
 
 | Repository | Where | What |
 |---|---|---|
-| InfraSetup | `~/FinnancialDaemon/InfraSetup` | this installer, `bin/findaemon` |
+| InfraSetup | `~/FinnancialDaemon/InfraSetup` | this installer, `bin/finndaemon` |
 | DataFeeder, NewsFeeder, EventHub | `~/FinnancialDaemon/` | prices (port 8703), news (8701), events (8704) |
 | Analysts | `~/FinnancialDaemon/Analysts` (home `~/.analysts`) | the Analyst and Counsel agents, the waker that starts them |
 | Registrar | `~/FinnancialDaemon/Registrar` (home `~/.registrar`) | permanent record and grading; PostgreSQL |
@@ -104,30 +104,30 @@ Counts on the owner's Mac (2026-11-25): Analysts 1483 passed, 1 skipped; InfraSe
 
 ```sh
 cd ~/FinnancialDaemon/InfraSetup
-bin/findaemon pg start                            # PostgreSQL runs only when started
-bin/findaemon profile apply profiles/owner        # DRY RUN
+bin/finndaemon pg start                            # PostgreSQL runs only when started
+bin/finndaemon profile apply profiles/owner        # DRY RUN
 ```
 `profiles/owner` is the repository owner's own settings. Apply it only if the person with you is that owner.
-**GATE:** show the plan. Then `bin/findaemon profile apply profiles/owner --yes`, and explain every `KEPT` and `FAIL` line.
+**GATE:** show the plan. Then `bin/finndaemon profile apply profiles/owner --yes`, and explain every `KEPT` and `FAIL` line.
 
 It prints two Registrar commands (`registrar rules add --from ...`, `registrar gate set ... --from ...`): **GATE** each (check `registrar rules show` and `registrar gate show` first).
 Ask the owner for the capital per broker and, with their yes, run `analysts settings capital BROKER AMOUNT CURRENCY`.
 
 ```sh
-bin/findaemon start events data news              # not the waker yet
+bin/finndaemon start events data news              # not the waker yet
 ```
 
 ## Step 8. Verify
 
 ```sh
-bin/findaemon check                               # services and PostgreSQL PASS; "waker: configured but not running" FAILs until step 9
+bin/finndaemon check                               # services and PostgreSQL PASS; "waker: configured but not running" FAILs until step 9
 ls -l ~/.analysts/secrets/                        # datafeeder, newsfeeder, eventhub, eventhub-manual, waker: all mode 600
 analysts settings show
 analysts radar profile show                       # version with min_span_multiple 50
 analysts calls list                               # empty on a new machine
 analysts waker status
 ```
-Prices: DataFeeder collects when its daemon starts and every 24 hours after. **After 16:30 New York** run `bin/findaemon restart data`, wait a few minutes, then confirm a bar for the last session for SPY, XLK, AAPL and `_VIX` (`datafeeder ... bars SYMBOL --limit 2`, instance `paper`), and run `analysts radar run` and `analysts radar show`.
+Prices: DataFeeder collects when its daemon starts and every 24 hours after. **After 16:30 New York** run `bin/finndaemon restart data`, wait a few minutes, then confirm a bar for the last session for SPY, XLK, AAPL and `_VIX` (`datafeeder ... bars SYMBOL --limit 2`, instance `paper`), and run `analysts radar run` and `analysts radar show`.
 Through the Analysts MCP server, read one news item and one bar: this proves the tokens work.
 
 ## Step 9. Waker (starts paid agent sessions)
@@ -140,7 +140,7 @@ analysts waker status                             # running true
 sudo service cron start                           # or systemctl; WSL stops cron when the VM idles
 crontab -l                                        # one daily_after_close.sh line
 ```
-For daily use, one script starts, stops and reports everything, the waker included: `bin/findaemon start|stop|status` (`start` also starts the waker once a launcher and a rule exist). `analysts waker pause|resume` stops and allows launches without stopping it. The waker does not restart by itself after a reboot.
+For daily use, one script starts, stops and reports everything, the waker included: `bin/finndaemon start|stop|status` (`start` also starts the waker once a launcher and a rule exist). `analysts waker pause|resume` stops and allows launches without stopping it. The waker does not restart by itself after a reboot.
 
 ## Step 10. First "any ideas?"
 

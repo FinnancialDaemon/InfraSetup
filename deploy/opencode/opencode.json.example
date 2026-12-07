@@ -6,7 +6,7 @@
       "name": "llm",
       "options": {
         "baseURL": "https://YOUR-ENDPOINT/v1",
-        "apiKey": "{file:/var/lib/findaemon/secrets/llm.key}"
+        "apiKey": "{file:/opt/FinnDaemon/var/secrets/llm.key}"
       },
       "models": {
         "OPERATOR-MODEL": {
@@ -25,7 +25,7 @@
       "name": "vendor2",
       "options": {
         "baseURL": "https://OTHER-ENDPOINT/v1",
-        "apiKey": "{file:/var/lib/findaemon/secrets/vendor2.key}"
+        "apiKey": "{file:/opt/FinnDaemon/var/secrets/vendor2.key}"
       },
       "models": {
         "COUNSEL-MODEL": {
@@ -43,52 +43,52 @@
       "type": "local",
       "enabled": true,
       "command": [
-        "/opt/findaemon/DataFeeder/.venv/bin/datafeeder",
+        "/opt/FinnDaemon/lib/DataFeeder/.venv/bin/datafeeder",
         "--home",
-        "/var/lib/findaemon/datafeeder",
+        "/opt/FinnDaemon/var/datafeeder",
         "mcp",
         "--token-file",
-        "/var/lib/findaemon/datafeeder/secrets/mcp.token"
+        "/opt/FinnDaemon/var/datafeeder/secrets/mcp.token"
       ]
     },
     "newsfeeder": {
       "type": "local",
       "enabled": true,
       "command": [
-        "/opt/findaemon/NewsFeeder/.venv/bin/newsfeeder",
+        "/opt/FinnDaemon/lib/NewsFeeder/.venv/bin/newsfeeder",
         "--home",
-        "/var/lib/findaemon/newsfeeder",
+        "/opt/FinnDaemon/var/newsfeeder",
         "mcp",
         "--token-file",
-        "/var/lib/findaemon/newsfeeder/secrets/mcp.token"
+        "/opt/FinnDaemon/var/newsfeeder/secrets/mcp.token"
       ]
     },
     "eventhub": {
       "type": "local",
       "enabled": true,
       "command": [
-        "/opt/findaemon/EventHub/.venv/bin/eventhub",
+        "/opt/FinnDaemon/lib/EventHub/.venv/bin/eventhub",
         "--home",
-        "/var/lib/findaemon/eventhub",
+        "/opt/FinnDaemon/var/eventhub",
         "mcp",
         "--token-file",
-        "/var/lib/findaemon/eventhub/secrets/mcp.token"
+        "/opt/FinnDaemon/var/eventhub/secrets/mcp.token"
       ]
     },
     "analysts": {
       "type": "local",
       "enabled": true,
       "command": [
-        "/opt/findaemon/Analysts/.venv/bin/analysts",
+        "/opt/FinnDaemon/lib/Analysts/.venv/bin/analysts",
         "--home",
-        "/var/lib/findaemon/analysts",
+        "/opt/FinnDaemon/var/analysts",
         "mcp",
         "--datafeeder-token-file",
-        "/var/lib/findaemon/analysts/secrets/datafeeder.token",
+        "/opt/FinnDaemon/var/analysts/secrets/datafeeder.token",
         "--newsfeeder-token-file",
-        "/var/lib/findaemon/analysts/secrets/newsfeeder.token",
+        "/opt/FinnDaemon/var/analysts/secrets/newsfeeder.token",
         "--eventhub-token-file",
-        "/var/lib/findaemon/analysts/secrets/eventhub.token"
+        "/opt/FinnDaemon/var/analysts/secrets/eventhub.token"
       ]
     }
   },
@@ -103,7 +103,7 @@
       "description": "Front end and sysadmin of the FinnancialDaemon server: plans, dry-runs, backs up, changes one thing at a time, never edits politics",
       "mode": "primary",
       "model": "llm/OPERATOR-MODEL",
-      "prompt": "{file:/opt/findaemon/InfraSetup/agents/operator.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/InfraSetup/agents/operator.md}",
       "permission": {
         "edit": "ask",
         "webfetch": "ask",
@@ -163,9 +163,9 @@
           "*eventhub*status*": "allow",
           "sqlite3 -readonly *": "allow",
           "systemctl daemon-reload": "allow",
-          "systemctl restart findaemon-*": "ask",
-          "systemctl start findaemon-*": "ask",
-          "systemctl stop findaemon-*": "ask",
+          "systemctl restart finndaemon-*": "ask",
+          "systemctl start finndaemon-*": "ask",
+          "systemctl stop finndaemon-*": "ask",
           "cp *": "ask",
           "mv *": "ask",
           "install *": "ask",
@@ -198,7 +198,7 @@
           "*.dsn*": "deny",
           "*.key*": "deny",
           "*offbox.cmd*": "deny",
-          "*/etc/findaemon/*": "deny",
+          "*/opt/FinnDaemon/etc/*": "deny",
           "printenv*": "deny",
           "env": "deny",
           "env *": "deny",
@@ -245,7 +245,7 @@
       "description": "Maintenance coder: smallest correct change in a checkout the person names, tested before and after",
       "mode": "subagent",
       "model": "llm/CODER-MODEL",
-      "prompt": "{file:/opt/findaemon/InfraSetup/agents/coder.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/InfraSetup/agents/coder.md}",
       "permission": {
         "edit": "ask",
         "webfetch": "ask",
@@ -340,7 +340,7 @@
           "*.dsn*": "deny",
           "*.key*": "deny",
           "*offbox.cmd*": "deny",
-          "*/etc/findaemon/*": "deny",
+          "*/opt/FinnDaemon/etc/*": "deny",
           "printenv*": "deny",
           "env": "deny",
           "env *": "deny",
@@ -386,7 +386,7 @@
       "description": "Read-only reviewer of diffs and configs with a severity model",
       "mode": "subagent",
       "model": "llm/OPERATOR-MODEL",
-      "prompt": "{file:/opt/findaemon/InfraSetup/agents/reviewer.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/InfraSetup/agents/reviewer.md}",
       "permission": {
         "edit": "deny",
         "webfetch": "deny",
@@ -465,7 +465,7 @@
           "*.dsn*": "deny",
           "*.key*": "deny",
           "*offbox.cmd*": "deny",
-          "*/etc/findaemon/*": "deny",
+          "*/opt/FinnDaemon/etc/*": "deny",
           "printenv*": "deny",
           "env": "deny",
           "env *": "deny",
@@ -511,7 +511,7 @@
       "description": "Reproduces bugs, writes the failing test, runs suites with temporary homes only",
       "mode": "subagent",
       "model": "llm/OPERATOR-MODEL",
-      "prompt": "{file:/opt/findaemon/InfraSetup/agents/tester.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/InfraSetup/agents/tester.md}",
       "permission": {
         "edit": "ask",
         "webfetch": "deny",
@@ -603,7 +603,7 @@
           "*.dsn*": "deny",
           "*.key*": "deny",
           "*offbox.cmd*": "deny",
-          "*/etc/findaemon/*": "deny",
+          "*/opt/FinnDaemon/etc/*": "deny",
           "printenv*": "deny",
           "env": "deny",
           "env *": "deny",
@@ -649,7 +649,7 @@
       "description": "Reads documentation and sources, reports with citations; no local data, no secrets",
       "mode": "subagent",
       "model": "llm/OPERATOR-MODEL",
-      "prompt": "{file:/opt/findaemon/InfraSetup/agents/researcher.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/InfraSetup/agents/researcher.md}",
       "permission": {
         "edit": "deny",
         "webfetch": "allow",
@@ -687,7 +687,7 @@
           "*.dsn*": "deny",
           "*.key*": "deny",
           "*offbox.cmd*": "deny",
-          "*/etc/findaemon/*": "deny",
+          "*/opt/FinnDaemon/etc/*": "deny",
           "printenv*": "deny",
           "env": "deny",
           "env *": "deny",
@@ -733,7 +733,7 @@
       "description": "Analyst (reserved slot: the prompt file comes from the Analysts repo; started by the waker)",
       "mode": "subagent",
       "model": "llm/ANALYST-MODEL",
-      "prompt": "{file:/opt/findaemon/Analysts/agents/analyst.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/Analysts/agents/analyst.md}",
       "permission": {
         "edit": "deny",
         "webfetch": "deny",
@@ -769,7 +769,7 @@
       "description": "Counsel (reserved slot: the prompt file comes from the Analysts repo; a different vendor than the Analyst)",
       "mode": "subagent",
       "model": "vendor2/COUNSEL-MODEL",
-      "prompt": "{file:/opt/findaemon/Analysts/agents/counsel.md}",
+      "prompt": "{file:/opt/FinnDaemon/lib/Analysts/agents/counsel.md}",
       "permission": {
         "edit": "deny",
         "webfetch": "deny",

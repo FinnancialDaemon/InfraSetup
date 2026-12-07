@@ -17,6 +17,6 @@ exec docker run --rm -v "$ROOT:/src:ro" "$IMAGE" bash -c '
   cp -R /src /work && cd /work
   git config --global user.email t@t && git config --global user.name t
   rc=0
-  for t in test_stack test_findaemon test_deploy test_setup; do echo "== $t"; bash tests/$t.sh || rc=1; done
+  for t in test_stack test_finndaemon test_deploy test_setup; do echo "== $t"; bash tests/$t.sh || rc=1; done
   exit $rc
 '

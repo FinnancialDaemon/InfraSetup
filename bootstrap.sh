@@ -29,8 +29,8 @@ OpenCode (optional)
   --opencode-version V     a version to pin (npm), or the word latest. No default: you choose.
 Service account
   --create-user            create the non-login service account (shown, sudo)
-  --service-user NAME      its name                                           (default: findaemon)
-  --data-home DIR          its home / data folder                             (default: /var/lib/findaemon)
+  --service-user NAME      its name                                           (default: finndaemon)
+  --data-home DIR          its home / data folder                             (default: /opt/FinnDaemon/var)
 Mode
   --dry-run                show every step, run nothing
   --yes                    ask nothing; sudo steps then also need --approve-sudo
@@ -45,7 +45,7 @@ step() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 
 DRY=0; YES=0; APPROVE=0; WITH_OC=0; OC_METHOD=""; OC_VERSION=""; CREATE_USER=0
-SVC_USER="findaemon"; DATA_HOME="/var/lib/findaemon"
+SVC_USER="finndaemon"; DATA_HOME="/opt/FinnDaemon/var"
 need() { [ "$#" -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in

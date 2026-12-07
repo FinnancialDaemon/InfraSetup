@@ -1,7 +1,7 @@
-# FinnancialDaemon Registrar-Hub job: ingest the Desk's filing outbox
-# Started by findaemon-registrar-hub-ingest.timer (or by hand). No daemon, no loop. Installed by setup.sh only with its calendar.
+# FinnancialDaemon Registrar-Hub job: shadow tracking
+# Started by finndaemon-registrar-hub-track.timer (or by hand). No daemon, no loop. Installed by setup.sh only with its calendar.
 [Unit]
-Description=FinnancialDaemon Registrar-Hub job: ingest the Desk's filing outbox
+Description=FinnancialDaemon Registrar-Hub job: shadow tracking
 After=network-online.target postgresql.service
 Wants=network-online.target
 
@@ -9,20 +9,20 @@ Wants=network-online.target
 Type=oneshot
 User=@USER@
 Group=@USER@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
-Environment=REGISTRAR_HOME=@FINDAEMON_HOME@/registrar-hub
-ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub ingest --desk @FINDAEMON_HOME@/desk
+Environment=REGISTRAR_HOME=@FINNDAEMON_HOME@/registrar-hub
+ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub track
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-registrar-hub-ingest
+SyslogIdentifier=finndaemon-registrar-hub-track
 IPAddressDeny=any
 IPAddressAllow=localhost
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@/registrar-hub @FINDAEMON_HOME@/desk/receipts
+ReadWritePaths=@FINNDAEMON_HOME@/registrar-hub
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

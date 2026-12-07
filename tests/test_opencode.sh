@@ -37,7 +37,7 @@ check "WSL_SETUP.md has gates, a dry run first and the secret rule" \
 check "every setup.sh option named in WSL_SETUP.md exists in setup.sh" \
   'for f in $(sed -n "/setup.sh/,/\`\`\`/p;/Do not add/p;/pg-user-cluster/p" "$ROOT/WSL_SETUP.md" | grep -oE -- "--[a-z][a-z-]+" | sort -u); do case "$f" in --token-file|--with-tests|--limit) continue ;; esac; grep -q -- "$f" "$ROOT/setup.sh" || { echo "unknown $f"; exit 1; }; done'
 check "every file WSL_SETUP.md refers to in this repository exists" \
-  'for f in docs/WSL_QUICKSTART.md docs/wsl_ubuntu24.md docs/AGENT_PLAYBOOK.md profiles/README.md profiles/owner/profile.json bin/findaemon; do grep -q "${f%/*}" "$ROOT/WSL_SETUP.md" && [ -e "$ROOT/$f" ] || exit 1; done'
+  'for f in docs/WSL_QUICKSTART.md docs/wsl_ubuntu24.md docs/AGENT_PLAYBOOK.md profiles/README.md profiles/owner/profile.json bin/finndaemon; do grep -q "${f%/*}" "$ROOT/WSL_SETUP.md" && [ -e "$ROOT/$f" ] || exit 1; done'
 check "playbook exists" '[ -s "$ROOT/docs/AGENT_PLAYBOOK.md" ]'
 for g in "GATE" "Rollback" "Failure triage" "must NOT do" "429" "journalctl"; do
   check "playbook mentions: $g" 'grep -q -- "$g" "$ROOT/docs/AGENT_PLAYBOOK.md"'
@@ -246,7 +246,7 @@ check "boot dry-run: shows the apt step with every prerequisite" \
   'for p in git python3 python3-venv curl build-essential jq sqlite3 rsync; do grep -q "apt-get install.*$p" "$T/bout" || exit 1; done'
 check "boot dry-run: shows each sudo line" 'grep -q "sudo apt-get update" "$T/bout" && grep -q "sudo useradd" "$T/bout" && grep -q "sudo npm install -g @opencode/cli@1.2.3" "$T/bout"'
 check "boot dry-run: shows the node step for the npm method" 'grep -q "nodejs" "$T/bout"'
-check "boot dry-run: user creation mirrors deploy/ubuntu.sh" 'grep -q "useradd --system --user-group --home-dir /var/lib/findaemon --no-create-home --shell /usr/sbin/nologin findaemon" "$T/bout"'
+check "boot dry-run: user creation mirrors deploy/ubuntu.sh" 'grep -q "useradd --system --user-group --home-dir /opt/FinnDaemon/var --no-create-home --shell /usr/sbin/nologin finndaemon" "$T/bout"'
 check "boot dry-run: prints the next steps (setup.sh --profile server and the playbook)" 'grep -q "./setup.sh --profile server" "$T/bout" && grep -q "docs/AGENT_PLAYBOOK.md" "$T/bout"'
 check "boot dry-run: creates no file (writes NOTHING secret)" '! grep -qi "token=" "$T/bout"'
 

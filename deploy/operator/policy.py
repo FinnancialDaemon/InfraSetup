@@ -17,36 +17,36 @@ import os
 import re
 import sys
 
-# what findaemon calls each daemon unit, and its loopback port (design.md 4.2); a unit not listed still gets its systemctl and journal lines
+# what finndaemon calls each daemon unit, and its loopback port (design.md 4.2); a unit not listed still gets its systemctl and journal lines
 SERVICES = {
-    "findaemon-eventhub.service": ("events", 8704, "EventHub", "eventhub"),
-    "findaemon-datafeeder.service": ("data", 8703, "DataFeeder", "datafeeder"),
-    "findaemon-newsfeeder.service": ("news", 8701, "NewsFeeder", "newsfeeder"),
-    "findaemon-screener.service": ("screener", 8705, "Screener", "screener"),
-    "findaemon-registrar-hub.service": ("registrar-hub", 8707, None, None),
-    "findaemon-desk.service": ("desk", 8706, None, None),
-    "findaemon-proxy.service": ("proxy", None, None, None),
+    "finndaemon-eventhub.service": ("events", 8704, "EventHub", "eventhub"),
+    "finndaemon-datafeeder.service": ("data", 8703, "DataFeeder", "datafeeder"),
+    "finndaemon-newsfeeder.service": ("news", 8701, "NewsFeeder", "newsfeeder"),
+    "finndaemon-screener.service": ("screener", 8705, "Screener", "screener"),
+    "finndaemon-registrar-hub.service": ("registrar-hub", 8707, None, None),
+    "finndaemon-desk.service": ("desk", 8706, None, None),
+    "finndaemon-proxy.service": ("proxy", None, None, None),
 }
 EXCLUDE = ("waker",)   # a Workstation component (design.md S8): never in a Server policy
 
 DENY_ARGV0 = ["rm", "dd", "mkfs", "psql", "pg_dump", "pg_restore", "sqlite3", "env", "printenv", "python", "python3", "perl", "ruby", "node", "sh", "bash",
               "zsh", "xargs", "wget", "su", "chmod", "chown", "tee", "vi", "vim", "nano", "ed", "cp", "mv", "install", "cat", "less", "more"]
-DENY_SUBSTR = ["secrets", ".token", ".dsn", ".key", "credential", "operator.toml", "offbox.cmd", "/etc/findaemon", "/proc/", "..", ";", "|", "&", "$", "`", ">", "<"]
+DENY_SUBSTR = ["secrets", ".token", ".dsn", ".key", "credential", "operator.toml", "offbox.cmd", "/opt/FinnDaemon/etc", "/proc/", "..", ";", "|", "&", "$", "`", ">", "<"]
 HEX = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
 
 
 def scan_units(units_dir):
-    """[(name, kind)] sorted: daemon (WantedBy findaemon.target), job (other services), timer."""
+    """[(name, kind)] sorted: daemon (WantedBy finndaemon.target), job (other services), timer."""
     out = []
     for fn in sorted(os.listdir(units_dir)):
-        if not fn.startswith("findaemon-") or any(x in fn for x in EXCLUDE):
+        if not fn.startswith("finndaemon-") or any(x in fn for x in EXCLUDE):
             continue
         if fn.endswith(".timer"):
             out.append((fn, "timer"))
         elif fn.endswith(".service"):
             text = open(os.path.join(units_dir, fn)).read()
-            out.append((fn, "daemon" if re.search(r"^WantedBy=findaemon\.target\s*$", text, re.M) else "job"))
+            out.append((fn, "daemon" if re.search(r"^WantedBy=finndaemon\.target\s*$", text, re.M) else "job"))
     return out
 
 
@@ -72,22 +72,22 @@ def gen(units_dir, code_dir, data_home):
         L.append("")
 
     svcs = sorted(v[0] for v in SERVICES.values())
-    cmd("A", ["findaemon", "status"], "process, health, port and instance of every service")
+    cmd("A", ["finndaemon", "status"], "process, health, port and instance of every service")
     for s in svcs:
-        cmd("A", ["findaemon", "status", s], "status of one service")
-    cmd("A", ["findaemon", "check"], "PASS, WARN, FAIL and SKIP rows")
-    cmd("A", ["findaemon", "pg", "status"], "PostgreSQL state")
+        cmd("A", ["finndaemon", "status", s], "status of one service")
+    cmd("A", ["finndaemon", "check"], "PASS, WARN, FAIL and SKIP rows")
+    cmd("A", ["finndaemon", "pg", "status"], "PostgreSQL state")
     for u, (s, port, repo, binary) in sorted(SERVICES.items(), key=lambda kv: kv[1][0]):
         if port and u in dict(units):
             cmd("A", ["curl", "-s", "-m", "5", "http://127.0.0.1:%d/v1/health" % port], "public health of %s" % s)
     for u, (s, port, repo, binary) in sorted(SERVICES.items(), key=lambda kv: kv[1][0]):
         if binary and u in dict(units):
             cmd("A", ["%s/%s/.venv/bin/%s" % (code_dir, repo, binary), "--home", "%s/%s" % (data_home, binary), "status"], "read-only status of %s" % s)
-    if "findaemon-desk.service" in dict(units):
+    if "finndaemon-desk.service" in dict(units):
         d = "%s/Desk/.venv/bin/desk" % code_dir
         cmd("A", [d, "--home", data_home + "/desk", "runs", "list"], "Desk run records: stop reasons and cap stops")
         cmd("A", [d, "--home", data_home + "/desk", "runs", "show", "<id>"], "one Desk run record")
-    if "findaemon-proxy.service" in dict(units):
+    if "finndaemon-proxy.service" in dict(units):
         cmd("A", ["%s/Proxy/.venv/bin/finnproxy" % code_dir, "--home", data_home + "/proxy", "status"], "read-only status of the Proxy")
     for v in ("status", "is-active", "is-enabled", "show"):
         for u, k in units:
@@ -98,19 +98,19 @@ def gen(units_dir, code_dir, data_home):
         cmd("A", ["journalctl", "-u", u, "-n", "200", "--no-pager"], "unit logs", sudo=(k == "daemon"))
     # tier B: each one asks
     for s in svcs:
-        cmd("B", ["findaemon", "start", s], "starts one service (the dependencies stay as they are)")
-        cmd("B", ["findaemon", "stop", s], "stops one service; its consumers lose the stream until it is back")
-        cmd("B", ["findaemon", "restart", s], "restarts one service")
-    cmd("B", ["findaemon", "restart"], "restarts every service in order")
-    cmd("B", ["findaemon", "pg", "start"], "starts PostgreSQL")
-    cmd("B", ["findaemon", "pg", "stop"], "stops PostgreSQL: every database-backed daemon fails")
+        cmd("B", ["finndaemon", "start", s], "starts one service (the dependencies stay as they are)")
+        cmd("B", ["finndaemon", "stop", s], "stops one service; its consumers lose the stream until it is back")
+        cmd("B", ["finndaemon", "restart", s], "restarts one service")
+    cmd("B", ["finndaemon", "restart"], "restarts every service in order")
+    cmd("B", ["finndaemon", "pg", "start"], "starts PostgreSQL")
+    cmd("B", ["finndaemon", "pg", "stop"], "stops PostgreSQL: every database-backed daemon fails")
     for u, k in units:
         cmd("B", ["systemctl", "reset-failed", u], "clears a start-limit state")
     # tier C: Setup only, always asks
     cmd("C", ["./setup.sh", "<args...>"], "installer: dry run first, then the same without it")
-    cmd("C", ["findaemon", "profile", "apply", "<path>"], "applies the owner's saved settings (a politics action: the owner dictates the exact command)")
+    cmd("C", ["finndaemon", "profile", "apply", "<path>"], "applies the owner's saved settings (a politics action: the owner dictates the exact command)")
     cmd("C", ["git", "pull", "--ff-only"], "upgrade of a checkout")
-    cmd("C", ["/usr/local/lib/findaemon/restore.sh", "<args...>"], "restore of one SQLite database")
+    cmd("C", ["/opt/FinnDaemon/share/libexec/restore.sh", "<args...>"], "restore of one SQLite database")
     L += ["[deny]", "# never, by approval, in Setup or by any phrasing (section 9); a token, setting or Desk run is printed for the owner, never run",
           "argv0 = [%s]" % ", ".join(q(a) for a in DENY_ARGV0),
           "substrings = [%s]" % ", ".join(q(a) for a in DENY_SUBSTR), ""]
@@ -158,7 +158,7 @@ def classify(pol, mode, argv):
 def sudoers(pol, user):
     L = ["# /etc/sudoers.d/%s : GENERATED by deploy/operator/policy.py sudoers from policy.toml (exact argv, no wildcard, no ALL command)." % user,
          "# One start, stop and restart line and one journal line per daemon unit. Setup mode's privileged commands are NOT here: the owner runs them with the owner's own sudo.",
-         "# The reads of `findaemon check` through the service user need their own exact lines: derive them from `findaemon --dry-run check` on a real host (not verified)."]
+         "# The reads of `finndaemon check` through the service user need their own exact lines: derive them from `finndaemon --dry-run check` on a real host (not verified)."]
     for u in pol["unit"]:
         if u["kind"] != "daemon":
             continue
@@ -194,7 +194,7 @@ def opencode(pol, cfgp, mode):
             bash["*%s%s*" % (s, "/" if s == "secrets" else "")] = "deny"
     for a in deny["argv0"]:
         bash["%s *" % a] = "deny"
-    for k in ("*/etc/findaemon/*", "*/proc/*/environ*", "*desk run*", "env", "printenv*", "*desk settings*", "*tokens *", "*settings set*"):
+    for k in ("*/opt/FinnDaemon/etc/*", "*/proc/*/environ*", "*desk run*", "env", "printenv*", "*desk settings*", "*tokens *", "*settings set*"):
         bash[k] = "deny"
     read = {"*": "allow", "*secrets/*": "deny", "*.token": "deny", "*.key": "deny", "*.dsn": "deny", "*credential*": "deny", "*operator.toml": "deny",
             "*offbox.cmd": "deny", "*.env": "deny", "*server-operator*": "deny"}
@@ -213,8 +213,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gen")
     g.add_argument("--units-dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "systemd"))
-    g.add_argument("--code-dir", default="/opt/findaemon")
-    g.add_argument("--data-home", default="/var/lib/findaemon")
+    g.add_argument("--code-dir", default="/opt/FinnDaemon/lib")
+    g.add_argument("--data-home", default="/opt/FinnDaemon/var")
     for n in ("classify", "sudoers", "opencode"):
         p = sub.add_parser(n)
         p.add_argument("--policy", required=True)

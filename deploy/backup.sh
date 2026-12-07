@@ -6,7 +6,7 @@
 # of its filings archive (<home>/registrar/filings/*.json, the bundles the evidence references point to). If that dump fails the
 # backup stops at once and keeps the .partial snapshot.
 #
-#   deploy/backup.sh --backup-dir DIR [--home DIR] [--offbox-cmd CMD | env FINDAEMON_OFFBOX_CMD_FILE=FILE] [--dry-run]
+#   deploy/backup.sh --backup-dir DIR [--home DIR] [--offbox-cmd CMD | env FINNDAEMON_OFFBOX_CMD_FILE=FILE] [--dry-run]
 #
 # Rules: it NEVER deletes or overwrites anything (retention is yours: it only prints a prune suggestion); folders are mode 700,
 # files 600; no default backup directory; a failure exits non-zero and says so on stderr (journald when run by systemd);
@@ -17,9 +17,9 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP_DIR=""; HOME_DIR="${FINDAEMON_HOME:-/var/lib/findaemon}"; OFFBOX_CMD=""; DRY=0
+BACKUP_DIR=""; HOME_DIR="${FINNDAEMON_HOME:-/opt/FinnDaemon/var}"; OFFBOX_CMD=""; DRY=0
 PY="${PYTHON:-python3}"
-OFFBOX_FILE="${FINDAEMON_OFFBOX_CMD_FILE:-}"
+OFFBOX_FILE="${FINNDAEMON_OFFBOX_CMD_FILE:-}"
 
 usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "backup: error: $*" >&2; exit 1; }
@@ -145,8 +145,8 @@ echo "backup: nothing is ever deleted by this script. Retention is yours; to lis
 echo "  find '$BACKUP_DIR' -mindepth 1 -maxdepth 1 -type d -name '20*Z' -mtime +30 -print"
 
 if [ -n "$OFFBOX_CMD" ]; then
-  echo "backup: running the off-box command (not shown; it receives FINDAEMON_BACKUP_DIR and FINDAEMON_BACKUP_ROOT)"
-  if FINDAEMON_BACKUP_DIR="$SNAP" FINDAEMON_BACKUP_ROOT="$BACKUP_DIR" sh -c "$OFFBOX_CMD"; then
+  echo "backup: running the off-box command (not shown; it receives FINNDAEMON_BACKUP_DIR and FINNDAEMON_BACKUP_ROOT)"
+  if FINNDAEMON_BACKUP_DIR="$SNAP" FINNDAEMON_BACKUP_ROOT="$BACKUP_DIR" sh -c "$OFFBOX_CMD"; then
     echo "backup: off-box ok"
   else
     echo "backup: ERROR: the off-box command failed; the local snapshot $SNAP is complete" >&2

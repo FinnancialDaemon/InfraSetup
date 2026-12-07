@@ -27,15 +27,15 @@ With no options the script is a wizard: it asks, then shows a summary and waits 
 Where things go
   --feeders-dir DIR     DataFeeder, NewsFeeder and EventHub checkouts   (default: ~/FinnancialDaemon)
   --trading-dir DIR     agentic_trading checkout                  (default: ~/agentic_trading)
-  --findaemon-home DIR  feeders' data homes: DIR/datafeeder, DIR/newsfeeder,
+  --finndaemon-home DIR  feeders' data homes: DIR/datafeeder, DIR/newsfeeder,
                         DIR/eventhub   (default: ~/.findaemon)
   --trading-home DIR    trading system's home                     (default: ~/.trading)
   --instance NAME       trading instance, paper or live           (default: paper)
 Storage
   --postgres no|existing|install   no = SQLite (default); existing = a server you already have; install = this
                         script installs one (Homebrew on macOS, apt on Debian/Ubuntu/WSL2, asks before sudo). Installed servers are
-                        ON DEMAND: not started at boot or login (bin/findaemon pg start|stop|status)
-  --pg-host H --pg-port N --pg-user U   server and role (existing: your values; install: findaemon on localhost)
+                        ON DEMAND: not started at boot or login (bin/finndaemon pg start|stop|status)
+  --pg-host H --pg-port N --pg-user U   server and role (existing: your values; install: finndaemon on localhost)
                         the password is read from the environment variable INFRA_PG_PASSWORD or asked (hidden)
   --pg-db-datafeeder NAME  --pg-db-newsfeeder NAME  --pg-db-registrar NAME   database names (default: datafeeder, newsfeeder, registrar)
   --pg-admin-user NAME  PostgreSQL superuser that creates the Registrar's five roles (non-server path only; default: you; the
@@ -58,9 +58,9 @@ History and the Registrar's real run (nothing is chosen for you; every value bel
                         config/universe.txt (the tickers DataFeeder holds minus the benchmark), config/predictor.json (copy of its
                         example), rules (config/rules.json, `registrar rules add --from`) and the example gate (`registrar gate set --from
                         examples/gate_example.json`), recorded before any outcome. They are examples, not recommendations
-  --registrar-home DIR  the Registrar's home (default ~/.registrar, the real instance; the old <findaemon home>/registrar only when you
+  --registrar-home DIR  the Registrar's home (default ~/.registrar, the real instance; the old <finndaemon home>/registrar only when you
                         pass it). Not on the server path. Its secrets/db.env, secrets/datafeeder.token, config/ and bundles/ live there
-  --analysts-home DIR   the Analysts' home (default ~/.analysts, the real instance; the old <findaemon home>/analysts only when you pass it).
+  --analysts-home DIR   the Analysts' home (default ~/.analysts, the real instance; the old <finndaemon home>/analysts only when you pass it).
                         An existing home's data and tokens are never overwritten. Not on the server path (there: <data home>/analysts)
   --first-run           after the start: `predictor replay` null_random and rule_v0 over 2018-01-01..2024-12-31 (the 2025 holdout stays
                         sealed), `predictor walkforward`, `predictor report`, written under <registrar home>/out. A research hint, not evidence
@@ -69,9 +69,9 @@ Tokens and extras
   --contact EMAIL       e-mail sent in the feeders' User-Agent
   --start               start the feeder and EventHub daemons at the end (each project's own setup.sh --start)
   --operate             leave everything IN OPERATION: like --start, but the daemons are started once, at the end, by
-                        `bin/findaemon start all` (events, data, news, waker; the waker only if you configured it), then the
-                        operational check runs. Needs agentic_trading (findaemon starts through its wrapper); the engine stays off
-  --no-check            skip the final operational check (`bin/findaemon check`; it runs after --start/--operate/systemd)
+                        `bin/finndaemon start all` (events, data, news, waker; the waker only if you configured it), then the
+                        operational check runs. Needs agentic_trading (finndaemon starts through its wrapper); the engine stays off
+  --no-check            skip the final operational check (`bin/finndaemon check`; it runs after --start/--operate/systemd)
   --feeder-instance NAME  the ONE instance of DataFeeder, NewsFeeder and EventHub for every setup call, token and daemon
                         (default: the --instance value, paper, because `bin/trading start data` serves that instance; on the server
                         path the units run "default"). The feeders' CLI defaults to a separate store "default": mixing them is a trap
@@ -87,11 +87,11 @@ Whole stack on a workstation or WSL: the Analysts launchers, links, Operator, on
                         tagged findaemon:daily_after_close; no default and nothing installed without it.  --remove-daily-cron removes only that line
                         An UNTAGGED line for that script already in your crontab (made by hand) stops --daily-cron (no duplicate);
   --adopt-daily-cron    with --daily-cron: REPLACE that untagged line by the tagged one with the new SPEC (diff shown; the flag is the consent)
-  --postgres-boot       PostgreSQL ON DEMAND is the default (start it with bin/findaemon pg start); this flag keeps the old behaviour: at boot
+  --postgres-boot       PostgreSQL ON DEMAND is the default (start it with bin/finndaemon pg start); this flag keeps the old behaviour: at boot
   --pg-version N        the PostgreSQL major version (default: what the OS archive ships, 16 on Ubuntu 24.04; 17 comes from PGDG when asked)
   --pg-user-cluster     wsl profile: PostgreSQL in a cluster YOU own (~/.pgdata, socket in ~/.pgsock; no sudo to run it). It listens on localhost, so
                         port 5432 must be free: when a system PostgreSQL already answers there the installer stops with a message; give the
-                        cluster another port with --pg-port N (it goes into every DSN, the role creation, launchers.env and `findaemon check`)
+                        cluster another port with --pg-port N (it goes into every DSN, the role creation, launchers.env and `finndaemon check`)
   --pg-sock-dir DIR     the socket folder of that cluster (default ~/.pgsock). The unix socket path DIR/.s.PGSQL.PORT must stay under 100 characters:
                         with a long home folder choose a short one, e.g. --pg-sock-dir /tmp/pg-me
 Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see docs/deploy_ubuntu.md)
@@ -108,30 +108,30 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
   --local-hub-home DIR  workstation/full: home of the private hub (default ~/.eventhub-local; must not be inside the Server's data home)
                         NOTE: "--profile" chooses an INSTALL profile (which components). The folder profiles/ holds saved settings of a person
                         (see profiles/README.md): a different thing, never applied by setup.sh
-  --profile server      the Server components that exist (PostgreSQL, DataFeeder, NewsFeeder, EventHub, findaemon units, backup; Screener, Proxy
+  --profile server      the Server components that exist (PostgreSQL, DataFeeder, NewsFeeder, EventHub, finndaemon units, backup; Screener, Proxy
                         and S11 are not built); the bundle: --server, PostgreSQL + TimescaleDB installed here, all six projects, systemd units (started),
                         backups and a final verify. Still needs --backup-dir; every sudo step is shown and approved
-  --server              the server path alone: service account, data under /var/lib/findaemon, code under /opt/findaemon, roles by
+  --server              the server path alone: service account, data under /opt/FinnDaemon/var, code under /opt/FinnDaemon/lib, roles by
                         the DBA scripts (with --postgres install), no Claude Code step
   --systemd             install and enable the systemd units (asks; default off); started only with --start
-  --service-user NAME   the non-login account the services run as   (default: findaemon)
+  --service-user NAME   the non-login account the services run as   (default: finndaemon)
   --approve-sudo        let --yes run the sudo steps (you read them with --dry-run first); without it --yes refuses them
   --allow-deadsnakes    Ubuntu 22.04: allow the deadsnakes PPA for Python 3.12 (otherwise asked, or refused with --yes)
   --backup-dir DIR      where nightly backups go (required for backups, no default); --backup-calendar EXPR (default: *-*-* 03:15:00)
-  --offbox-cmd CMD      run after each local backup, e.g. an rclone or scp command (no default; stored in /etc/findaemon/offbox.cmd)
+  --offbox-cmd CMD      run after each local backup, e.g. an rclone or scp command (no default; stored in /opt/FinnDaemon/etc/offbox.cmd)
   --scan-calendar EXPR  systemd OnCalendar for `analysts waker scan` (no default; empty = no scan timer)
   --screener-run-calendar EXPR | --screener-grade-calendar EXPR | --screener-drop-calendar EXPR
                         systemd OnCalendar of the Screener's run, grade and drop jobs (no defaults: no calendar, no timer; needs --include screener)
   --pg-db-screener NAME database and role name of the Screener (default: screener)
-  --include hub         Registrar-Hub (S13, 8707, database registrar_hub; the Registrar checkout in plane hub): unit findaemon-registrar-hub, relay unit,
-                        backup, findaemon entries. Cannot be combined with --include registrar (same cluster-wide registrar_* roles)
+  --include hub         Registrar-Hub (S13, 8707, database registrar_hub; the Registrar checkout in plane hub): unit finndaemon-registrar-hub, relay unit,
+                        backup, finndaemon entries. Cannot be combined with --include registrar (same cluster-wide registrar_* roles)
   --hub-ingest-calendar EXPR | --hub-track-calendar EXPR   systemd OnCalendar of the Hub's ingest and track jobs (no defaults: no calendar, no timer; needs --include hub)
   --pg-db-hub NAME      database of the Registrar-Hub (default: registrar_hub)
   --include desk        Desk (S12, intake 8706 as the service user; run job as its own OS user --desk-user). Its database and roles are NOT BUILT (the Desk
                         repository has no DBA script or migrate command): the units are installed, the intake unit is enabled only when its DSN file exists
   --desk-run-calendar EXPR   systemd OnCalendar of `desk run` (never `--dry-run`; no default; needs --include desk)
-  --desk-user NAME      the Desk run job's OS user (default: findaemon-desk); no model credential is ever written by this script
-  --include operator    Server Operator (S11) minimum: OS user findaemon-sysop, the generated sudoers whitelist (validated by visudo, 0440), the launcher
+  --desk-user NAME      the Desk run job's OS user (default: finndaemon-desk); no model credential is ever written by this script
+  --include operator    Server Operator (S11) minimum: OS user finndaemon-sysop, the generated sudoers whitelist (validated by visudo, 0440), the launcher
                         `server-operator`, policy.toml and the prompt. INACTIVE until the owner writes operator.toml, supplies a credential file and a budget;
                         nothing of that is created or defaulted here. sysop-exec (a proposal in the design) is not built
   --include proxy       Proxy (S6, Remote mode): needs --proxy-allow-networks 'CIDR [CIDR...]' (the owner's private networks, no default); the unit is enabled
@@ -160,7 +160,7 @@ USAGE
 # defaults and options
 FEEDERS_DIR="${INFRA_FEEDERS_DIR:-$HOME/FinnancialDaemon}"
 TRADING_DIR="${INFRA_TRADING_DIR:-$HOME/agentic_trading}"
-FD_HOME="${FINDAEMON_HOME:-$HOME/.findaemon}"
+FD_HOME="${FINNDAEMON_HOME:-$HOME/.findaemon}"
 TRADING_HOME_DIR="${TRADING_HOME:-$HOME/.trading}"
 INSTANCE="paper"
 PG_MODE=""            # empty = ask; no | existing | install
@@ -171,12 +171,12 @@ GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BE
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
 SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""
-SKIP_S11=1; SYSOP_USER="findaemon-sysop"   # the Server Operator (S11) is opt-in: --include operator (inactive until the owner supplies a credential and a budget)
+SKIP_S11=1; SYSOP_USER="finndaemon-sysop"   # the Server Operator (S11) is opt-in: --include operator (inactive until the owner supplies a credential and a budget)
 SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
-HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="findaemon-desk"
+HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="finndaemon-desk"
 YES=0; DRY=0
 INCLUDES=""; IP_WS=0; LH_HOME_OPT=""; LH_HOME=""; IP_RG_WHY=""; TOKEN_INST=""
-PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="findaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
+PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="finndaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
 OC_ARGS=()
 BACKUP_DIR=""; BACKUP_CAL="*-*-* 03:15:00"; OFFBOX_CMD=""; SCAN_CAL=""; TOKEN_DAYS=""; REGOC=0
 FEEDERS_SET=0; HOME_SET=0; TRHOME_SET=0; VERIFY_END=0; HAVE_SYSTEMD=0; PY_FOUND=1
@@ -225,7 +225,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --feeders-dir) need "$@"; FEEDERS_DIR="$2"; FEEDERS_SET=1; shift ;;
     --trading-dir) need "$@"; TRADING_DIR="$2"; shift ;;
-    --findaemon-home) need "$@"; FD_HOME="$2"; HOME_SET=1; shift ;;
+    --finndaemon-home|--findaemon-home) need "$@"; FD_HOME="$2"; HOME_SET=1; shift ;;
     --trading-home) need "$@"; TRADING_HOME_DIR="$2"; TRHOME_SET=1; shift ;;
     --profile) need "$@"; case "$2" in server|workstation|full|wsl) PROFILE="$2" ;; *) die "--profile takes: server, workstation, full or wsl" ;; esac; shift ;;
     --include) need "$@"; case "$2" in screener|hub|desk|proxy|operator|analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes screener, hub, desk, proxy, operator, analysts, registrar or trading" ;; esac; shift ;;
@@ -394,8 +394,8 @@ if [ "$PG_MODE" = install ]; then   # on Linux the installed server comes with t
 fi
 if [ "$SYSTEMD" = 1 ] && [ "$SERVER" = 0 ]; then die "--systemd belongs to the server path: add --server (or --profile server)"; fi
 if [ "$SERVER" = 1 ]; then
-  [ "$FEEDERS_SET" = 1 ] || FEEDERS_DIR="/opt/findaemon"
-  [ "$HOME_SET" = 1 ] || FD_HOME="/var/lib/findaemon"
+  [ "$FEEDERS_SET" = 1 ] || FEEDERS_DIR="/opt/FinnDaemon/lib"
+  [ "$HOME_SET" = 1 ] || FD_HOME="/opt/FinnDaemon/var"
   [ "$TRHOME_SET" = 1 ] || TRADING_HOME_DIR="$FD_HOME/trading"
   [ "$TRADING_DIR" = "$HOME/agentic_trading" ] && TRADING_DIR="$FEEDERS_DIR/agentic_trading"
   REGMCP=0   # no Claude Code on the server: no `claude mcp add`, no --register-mcp-run (OpenCode: --register-opencode)
@@ -623,14 +623,14 @@ wizard() {
     PG_HOST="localhost"
     if [ "$PG_USERCLUSTER" = 1 ]; then PG_PORT="${PG_PORT:-5432}"   # a cluster you own may listen on another port
     else [ -z "$PG_PORT" ] || [ "$PG_PORT" = 5432 ] || die "--pg-port ${PG_PORT} with --postgres install is only for --pg-user-cluster (an installed server listens on 5432); use --postgres existing for a server elsewhere"; PG_PORT="5432"; fi
-    if [ "$SERVER" = 1 ]; then PG_USER=""; else PG_USER="${PG_USER:-findaemon}"; fi
+    if [ "$SERVER" = 1 ]; then PG_USER=""; else PG_USER="${PG_USER:-finndaemon}"; fi
     [ "$PROFILE" != wsl ] || PREREQ_EXTRA="cron postgresql-$PGV postgresql-client-$PGV"
   fi
 
   if [ "$PG_MODE" = existing ]; then
     [ -n "$PG_HOST" ] || { ask "PostgreSQL host:" "localhost"; PG_HOST="$REPLY"; }
     [ -n "$PG_PORT" ] || { ask "PostgreSQL port:" "5432"; PG_PORT="$REPLY"; }
-    [ -n "$PG_USER" ] || { ask "PostgreSQL user (it should be allowed to create databases):" "findaemon"; PG_USER="$REPLY"; }
+    [ -n "$PG_USER" ] || { ask "PostgreSQL user (it should be allowed to create databases):" "finndaemon"; PG_USER="$REPLY"; }
     PG_PASS="${INFRA_PG_PASSWORD:-}"
     if [ -z "$PG_PASS" ]; then ask_secret "Password for $PG_USER (hidden):"; PG_PASS="$REPLY"; fi
     [ -n "$PG_PASS" ] || die "a password is needed (INFRA_PG_PASSWORD or the prompt)"
@@ -705,7 +705,7 @@ wizard() {
   [ "$SERVER" = 1 ] && REGMCP=0
   if [ "$SERVER" = 1 ]; then
     [ "$SYSTEMD" = 0 ] || [ "$HAVE_SYSTEMD" = 1 ] || [ "$DRY" = 1 ] || die "systemd is not running on this machine, so --systemd cannot be used"
-    if [ -n "$BACKUP_DIR" ]; then case "$BACKUP_DIR" in /home/*|/root/*) [ "$SYSTEMD" = 0 ] || die "the backup unit runs with ProtectHome=yes: choose a --backup-dir outside /home (e.g. /srv/findaemon-backup or a mounted disk)" ;; esac; fi
+    if [ -n "$BACKUP_DIR" ]; then case "$BACKUP_DIR" in /home/*|/root/*) [ "$SYSTEMD" = 0 ] || die "the backup unit runs with ProtectHome=yes: choose a --backup-dir outside /home (e.g. /srv/finndaemon-backup or a mounted disk)" ;; esac; fi
     [ -z "$OFFBOX_CMD" ] || [ -n "$BACKUP_DIR" ] || die "--offbox-cmd needs --backup-dir"
     [ "$SYSTEMD" = 1 ] || [ -z "$BACKUP_DIR$SCAN_CAL$TOKEN_DAYS" ] || note "backup/scan/token-check timers need the systemd units: they are not installed without --systemd"
     if [ "$PROFILE" = server ] && [ -z "$BACKUP_DIR" ]; then die "--profile server includes backups: give --backup-dir DIR (there is no default location)"; fi
@@ -714,12 +714,12 @@ wizard() {
   case "$TOKEN_NAME" in [a-z]*) ;; *) die "token name must start with a lowercase letter" ;; esac
   if printf '%s' "$TOKEN_NAME" | grep -qE '[^a-z0-9_-]'; then die "token name: lowercase letters, digits, - and _ only"; fi
   case "$INSTANCE" in paper|live) ;; *) die "--instance must be paper or live" ;; esac
-  # ONE instance for every DataFeeder/NewsFeeder/EventHub call, token and daemon. `bin/trading start data` (so bin/findaemon) serves the
+  # ONE instance for every DataFeeder/NewsFeeder/EventHub call, token and daemon. `bin/trading start data` (so bin/finndaemon) serves the
   # trading instance; the systemd units run the programs' own "default". The feeders' CLI default is "default": a separate store.
   [ -z "$RG_HOME_OPT" ] || [ "$SERVER" = 0 ] || die "--registrar-home is not for the server path (its data is under $FD_HOME/registrar)"
   if [ "$SERVER" = 1 ]; then
     RG_HOME="$(expand "$FD_HOME/registrar")"; AN_HOME="$(expand "$FD_HOME/analysts")"
-  else   # the real instances live in ~/.registrar and ~/.analysts; the old <findaemon home>/NAME only when the person passes it
+  else   # the real instances live in ~/.registrar and ~/.analysts; the old <finndaemon home>/NAME only when the person passes it
     RG_HOME="$(expand "${RG_HOME_OPT:-$HOME/.registrar}")"; AN_HOME="$(expand "${AN_HOME_OPT:-$HOME/.analysts}")"
   fi
   [ "$IP_WS" = 0 ] || ip_homes
@@ -730,7 +730,7 @@ wizard() {
   FI_FLAG=(); [ "$FI" = default ] || FI_FLAG=(--instance "$FI")
   DF_PORT=8703; [ "$FI" = live ] && DF_PORT=8803
   if [ "$OPERATE" = 1 ]; then
-    [ "$SERVER" = 1 ] || [ $SKIP_TR -eq 0 ] || die "--operate starts through agentic_trading's wrapper (bin/findaemon): do not skip trading, or use --start"
+    [ "$SERVER" = 1 ] || [ $SKIP_TR -eq 0 ] || die "--operate starts through agentic_trading's wrapper (bin/finndaemon): do not skip trading, or use --start"
     [ "$SERVER" = 1 ] || [ "$SYSTEMD" = 1 ] || USE_FD=1
   fi
   GROUPS_TXT="$(printf '%s\n' "$GROUPS_TXT" | awk 'NF >= 2')"
@@ -753,7 +753,7 @@ EOG
   if [ $SKIP_RG -eq 1 ] && { [ "$SEED_EX" = 1 ] || [ "$FIRST_RUN" = 1 ]; }; then note "--registrar-seed-examples / --first-run ignored: the Registrar is skipped"; SEED_EX=0; FIRST_RUN=0; fi
   if [ "$PG_MODE" != no ]; then
     local v
-    for v in "${PG_USER:-findaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"} $([ $SKIP_SC -eq 1 ] || echo "$PG_DB_SC") $([ $SKIP_HB -eq 1 ] || echo "$PG_DB_HB"); do
+    for v in "${PG_USER:-finndaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"} $([ $SKIP_SC -eq 1 ] || echo "$PG_DB_SC") $([ $SKIP_HB -eq 1 ] || echo "$PG_DB_HB"); do
       printf '%s' "$v" | grep -qE '^[a-z_][a-z0-9_]{0,62}$' || die "PostgreSQL role and database names: lowercase letters, digits and _ only (got '$v')"
     done
     printf '%s' "$PG_PORT" | grep -qE '^[0-9]+$' || die "PostgreSQL port must be a number"
@@ -780,7 +780,7 @@ summary() {
     note "  Operator      $([ $SKIP_OP -eq 1 ] && echo skipped || echo "${OPERATOR_DIR:-$FEEDERS_DIR/Operator} (rendered by Analysts' render_operator.sh), claude-mcp.json in $AN_HOME")"
     note "  links         ~/.local/bin/analysts (and registrar when installed)    daily cron: $([ -n "$DAILY_CRON" ] && echo "\"$DAILY_CRON\" (one tagged line)" || echo 'none (--daily-cron "SPEC" installs one; no default time)')"
   fi
-  [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 0 ] && note "PostgreSQL is left ON DEMAND (not started at boot or login): bin/findaemon pg start | stop | status"
+  [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 0 ] && note "PostgreSQL is left ON DEMAND (not started at boot or login): bin/finndaemon pg start | stop | status"
   [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 1 ] && note "PostgreSQL at boot (--postgres-boot): needs systemd$([ "$OS" = wsl2 ] && echo '; on WSL without systemd it cannot start at boot')"
   if [ $SKIP_RG -eq 1 ]; then note "Registrar     skipped${RG_SKIP_WHY:+: $RG_SKIP_WHY}"
   else note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only (database $PG_DB_RG + ${PG_DB_RG}_test, five roles, passwords asked hidden); no daemon, no unit: its jobs are cron/timer commands you schedule (docs/deploy_ubuntu.md)"; fi
@@ -800,7 +800,7 @@ summary() {
   [ -n "$DF_SYMBOLS" ] && note "DataFeeder history: $DF_SYMBOLS$([ $SKIP_RG -eq 0 ] && echo " + benchmark $BENCH") from the $HIST_PROVIDER adapter, $HIST_DAYS days (allow $HIST_DOMAIN; provider enabled with --backfill-days BEFORE the first collect; short histories extended by collect backfill with the daemon stopped around it)"
   [ "$SEED_EX" = 1 ] && note "Registrar EXAMPLE politics will be stored where none exists (universe.txt, predictor.json, rules.json + rules add, the example gate): examples, not recommendations; existing files and rows are never overwritten"
   [ "$FIRST_RUN" = 1 ] && note "Registrar first run: predictor replay null_random and rule_v0, walkforward, report over 2018-01-01..2024-12-31 (2025 holdout stays sealed); a research hint, not evidence"
-  note "start daemons: $([ "$START" = 1 ] && echo yes || echo no)$([ "$USE_FD" = 1 ] && echo ' (once, at the end: bin/findaemon start all; the engine stays off)')   register MCP: $([ "$REGMCP" = 1 ] && echo yes || echo no)   operational check at the end: $([ "$START" = 1 ] && [ "$NO_CHECK" = 0 ] && echo yes || echo no)"
+  note "start daemons: $([ "$START" = 1 ] && echo yes || echo no)$([ "$USE_FD" = 1 ] && echo ' (once, at the end: bin/finndaemon start all; the engine stays off)')   register MCP: $([ "$REGMCP" = 1 ] && echo yes || echo no)   operational check at the end: $([ "$START" = 1 ] && [ "$NO_CHECK" = 0 ] && echo yes || echo no)"
   if [ "$SERVER" = 1 ]; then
     note "systemd units: $([ "$SYSTEMD" = 1 ] && echo "yes (enabled; $([ "$START" = 1 ] && echo started || echo 'not started'))" || echo no)"
     note "backups: $([ -n "$BACKUP_DIR" ] && echo "$BACKUP_DIR at $BACKUP_CAL$([ -n "$OFFBOX_CMD" ] && echo ' + an off-box command (not shown)')" || echo 'none (no --backup-dir)')"
@@ -829,7 +829,7 @@ mac_pg_version() {   # the PostgreSQL major used on macOS: --pg-version; else a 
   local rv
   rv="$(env -u PG_VERSION "$DEPLOY_DIR/pgdemand.sh" --backend brew running 2>/dev/null)" || rv=""
   if [ -n "$PG_VERSION_OPT" ]; then
-    [ -z "$rv" ] || [ "$rv" = "$PG_VERSION_OPT" ] || die "PostgreSQL $rv is running here (Homebrew): --pg-version $PG_VERSION_OPT would run a client of another major against it. Stop it (bin/findaemon pg stop) or drop --pg-version"
+    [ -z "$rv" ] || [ "$rv" = "$PG_VERSION_OPT" ] || die "PostgreSQL $rv is running here (Homebrew): --pg-version $PG_VERSION_OPT would run a client of another major against it. Stop it (bin/finndaemon pg stop) or drop --pg-version"
     printf '%s' "$PG_VERSION_OPT"
   else env -u PG_VERSION "$DEPLOY_DIR/pgdemand.sh" --backend brew version; fi
 }
@@ -848,7 +848,7 @@ pg_prepare() {
       macos)
         local pgv; pgv="$(mac_pg_version)"
         if [ "$PG_BOOT" = 1 ]; then note "Homebrew: postgresql@$pgv, then brew services start (at login, --postgres-boot)"
-        else note "Homebrew: postgresql@$pgv; it then runs ON DEMAND (bin/findaemon pg start), not at login"; fi
+        else note "Homebrew: postgresql@$pgv; it then runs ON DEMAND (bin/finndaemon pg start), not at login"; fi
         if brew_has_pg "$pgv"; then note "Homebrew: postgresql@$pgv is already installed (nothing to install)"; else run brew install "postgresql@$pgv"; fi
         if [ "$PG_BOOT" = 1 ]; then run brew services start "postgresql@$pgv"
         else run "$DEPLOY_DIR/pgdemand.sh" --backend brew --pg-version "$pgv" start; fi
@@ -856,7 +856,7 @@ pg_prepare() {
           PATH="$(brew --prefix "postgresql@$pgv")/bin:$PATH"; export PATH   # the client of the SAME major as the server
           wait_pg
           local sv; sv="$(psql -X -q -At -d postgres -c 'SHOW server_version_num' 2>/dev/null | cut -c1-2)"
-          [ -z "$sv" ] || [ "$sv" = "$pgv" ] || die "the server answering on localhost:5432 is PostgreSQL $sv, but the client here is $pgv: not running psql across majors. Use --pg-version $sv, or stop that server (bin/findaemon pg stop)"
+          [ -z "$sv" ] || [ "$sv" = "$pgv" ] || die "the server answering on localhost:5432 is PostgreSQL $sv, but the client here is $pgv: not running psql across majors. Use --pg-version $sv, or stop that server (bin/finndaemon pg stop)"
           echo "+ psql -d postgres   (role $PG_USER created or its password reset; SQL on stdin)"
           printf '%s\n' "$sql" | psql -q -d postgres -v ON_ERROR_STOP=1 >/dev/null
         fi ;;
@@ -913,7 +913,7 @@ pg_prepare_wsl() {   # pg_prepare_wsl SQL
     if [ "$HAVE_SYSTEMD" = 1 ]; then plan_add systemctl enable postgresql
     else note "--postgres-boot needs systemd, which is not running here: PostgreSQL cannot be started at boot (see docs/wsl_ubuntu24.md, systemd)"; fi
   elif [ "$PG_FRESH" = 1 ]; then
-    plan_fn "stop the cluster apt just started: PostgreSQL runs ON DEMAND (bin/findaemon pg start)" pg_wsl_stop
+    plan_fn "stop the cluster apt just started: PostgreSQL runs ON DEMAND (bin/finndaemon pg start)" pg_wsl_stop
     [ "$HAVE_SYSTEMD" = 1 ] && plan_add systemctl disable postgresql
   else
     note "PostgreSQL $PGV was already installed: whether it runs, and whether it starts at boot, is left as you had it"
@@ -1001,7 +1001,7 @@ setup_feeder() {  # setup_feeder NAME DIR HOMEDIR DSNFILE KIND(data|news)
     [ -n "${NF_PICK:-}" ] && [ "${NF_ALLOW_SRC:-0}" = 1 ] && args+=(--allow-source-domains)
     for d in ${NF_WATCH:-}; do args+=(--watch "$d"); done
   fi
-  # no --start with systemd (the units start them), with --operate (bin/findaemon starts everything once, at the end) or when the
+  # no --start with systemd (the units start them), with --operate (bin/finndaemon starts everything once, at the end) or when the
   # history step below starts DataFeeder itself (the provider must be enabled before the first collect)
   if [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && ! { [ "$kind" = data ] && [ -n "$DF_SYMBOLS" ]; }; then args+=(--start); fi
   [ "$REGMCP" = 1 ] && args+=(--register-mcp-run)
@@ -1071,7 +1071,7 @@ EOG
   fi
   [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && want_start=1
   [ "$running" = 1 ] && want_start=0
-  [ "$want_start" = 1 ] && { dfc start || note "datafeeder did not start: bin/findaemon start data"; }
+  [ "$want_start" = 1 ] && { dfc start || note "datafeeder did not start: bin/finndaemon start data"; }
   return 0
 }
 
@@ -1183,7 +1183,7 @@ setup_proxy() {
   run "$dir/install.sh" --with-tests
   must_have "$dir/setup.sh"
   asvc "$dir/setup.sh" --home "$home"
-  note "Proxy: NOT done here (yours): $home/proxy.toml (every limit, address and port), the certificate and key (mode 600, owned by the service user); the unit findaemon-proxy is installed with your networks but enabled only when proxy.toml exists"
+  note "Proxy: NOT done here (yours): $home/proxy.toml (every limit, address and port), the certificate and key (mode 600, owned by the service user); the unit finndaemon-proxy is installed with your networks but enabled only when proxy.toml exists"
   return 0
 }
 
@@ -1229,7 +1229,7 @@ setup_analysts() {
   if [ "$START" = 1 ] && [ "$SYSTEMD" = 0 ] && [ "$USE_FD" = 0 ] && [ $SKIP_EH -eq 0 ]; then
     if [ "$DRY" -eq 1 ]; then note "(dry run) the waker is started only if a launcher and a rule are already set (analysts waker status)"
     elif waker_is_configured "$dir/.venv/bin/analysts" "$home"; then asvc "$dir/.venv/bin/analysts" --home "$home" --instance default waker start --token-file "$sec/waker.token"
-    else note "waker: not started: not configured (needs a launcher and a rule from you; commands printed below). Then: bin/findaemon start waker"; fi
+    else note "waker: not started: not configured (needs a launcher and a rule from you; commands printed below). Then: bin/finndaemon start waker"; fi
   fi
   note "the waker wakes nothing until YOU set limits, a rule and a launcher: analysts waker status (see docs/deploy_ubuntu.md)"
   return 0
@@ -1351,7 +1351,7 @@ registrar_first_run() {
   if exists_any "$o/report.txt"; then note "$o/report.txt exists: the first run was done (kept; delete it to repeat)"; return 0; fi
   if [ "$DRY" -eq 0 ]; then
     exists_any "$cfg/universe.txt" && exists_any "$cfg/predictor.json" || { note "first run skipped: $cfg/universe.txt and predictor.json are needed (--registrar-seed-examples, or your own files)"; return 0; }
-    curl -fsS --max-time 5 "http://127.0.0.1:$DF_PORT/v1/health" >/dev/null 2>&1 || { note "first run skipped: DataFeeder does not answer on port $DF_PORT (bin/findaemon start data), then re-run with --first-run"; return 0; }
+    curl -fsS --max-time 5 "http://127.0.0.1:$DF_PORT/v1/health" >/dev/null 2>&1 || { note "first run skipped: DataFeeder does not answer on port $DF_PORT (bin/finndaemon start data), then re-run with --first-run"; return 0; }
   fi
   asvc mkdir -p -m 750 "$o"
   local env=(env REGISTRAR_HOME="$home" DATAFEEDER_URL="http://127.0.0.1:$DF_PORT/v1") common=(--config "$cfg/predictor.json" --universe "$cfg/universe.txt" --from 2018-01-01 --to 2024-12-31)
@@ -1372,11 +1372,11 @@ setup_trading() {
   export DATAFEEDER_BIN="$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
   export NEWSFEEDER_BIN="$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder"
   export EVENTHUB_BIN="$FEEDERS_DIR/EventHub/.venv/bin/eventhub"
-  export FINDAEMON_HOME="$FD_HOME"
+  export FINNDAEMON_HOME="$FD_HOME"
   export TRADING_HOME="$TRADING_HOME_DIR"
   local tr=("$TRADING_DIR/bin/trading")
   if [ "$SERVER" = 1 ]; then   # the data homes belong to the service account: trading's setup runs as it, with the variables passed explicitly
-    tr=(env DATAFEEDER_BIN="$DATAFEEDER_BIN" NEWSFEEDER_BIN="$NEWSFEEDER_BIN" EVENTHUB_BIN="$EVENTHUB_BIN" FINDAEMON_HOME="$FD_HOME" TRADING_HOME="$TRADING_HOME_DIR" "$TRADING_DIR/bin/trading")
+    tr=(env DATAFEEDER_BIN="$DATAFEEDER_BIN" NEWSFEEDER_BIN="$NEWSFEEDER_BIN" EVENTHUB_BIN="$EVENTHUB_BIN" FINNDAEMON_HOME="$FD_HOME" TRADING_HOME="$TRADING_HOME_DIR" "$TRADING_DIR/bin/trading")
   fi
   asvc "${tr[@]}" init --instance "$INSTANCE"
 
@@ -1431,16 +1431,16 @@ verify_end() {
 }
 
 start_all() {   # --operate on a workstation: one canonical start, in order events, data, news, waker (the waker only if configured)
-  step "Start everything (bin/findaemon start all: events, data, news, waker; the trading engine stays off)"
-  run env FEEDERS_DIR="$FEEDERS_DIR" TRADING_DIR="$TRADING_DIR" FINDAEMON_HOME="$FD_HOME" REGISTRAR_HOME="$RG_HOME" TRADING_HOME="$TRADING_HOME_DIR" \
-    ANALYSTS_HOME="$AN_HOME" "$INFRA_DIR/bin/findaemon" --mode workstation start all || note "findaemon reported something not ready yet: the operational check below says what"
+  step "Start everything (bin/finndaemon start all: events, data, news, waker; the trading engine stays off)"
+  run env FEEDERS_DIR="$FEEDERS_DIR" TRADING_DIR="$TRADING_DIR" FINNDAEMON_HOME="$FD_HOME" REGISTRAR_HOME="$RG_HOME" TRADING_HOME="$TRADING_HOME_DIR" \
+    ANALYSTS_HOME="$AN_HOME" "$INFRA_DIR/bin/finndaemon" --mode workstation start all || note "finndaemon reported something not ready yet: the operational check below says what"
 }
 op_check() {   # the final table: PASS / WARN / FAIL; setup exits 1 only on a FAIL
-  step "Operational check (bin/findaemon check)"
+  step "Operational check (bin/finndaemon check)"
   local mode=workstation pgenv=(); [ "$SERVER" = 1 ] && mode=server
   [ "$PG_USERCLUSTER" = 1 ] && pgenv=(PGHOST="$PG_SOCK_DIR" PGPORT="$PG_PORT")   # the cluster you own: its own socket and port, not TCP 5432
-  run env FEEDERS_DIR="$FEEDERS_DIR" TRADING_DIR="$TRADING_DIR" FINDAEMON_HOME="$FD_HOME" REGISTRAR_HOME="$RG_HOME" FINDAEMON_CODE_DIR="$FEEDERS_DIR" FINDAEMON_USER="$SVC_USER" ANALYSTS_HOME="$AN_HOME" ${pgenv[@]+"${pgenv[@]}"} \
-    "$INFRA_DIR/bin/findaemon" --mode "$mode" --instance "$FI" check || OP_FAILED=1
+  run env FEEDERS_DIR="$FEEDERS_DIR" TRADING_DIR="$TRADING_DIR" FINNDAEMON_HOME="$FD_HOME" REGISTRAR_HOME="$RG_HOME" FINNDAEMON_CODE_DIR="$FEEDERS_DIR" FINNDAEMON_USER="$SVC_USER" ANALYSTS_HOME="$AN_HOME" ${pgenv[@]+"${pgenv[@]}"} \
+    "$INFRA_DIR/bin/finndaemon" --mode "$mode" --instance "$FI" check || OP_FAILED=1
   [ "$OP_FAILED" = 0 ] || say "   operational check: at least one FAIL: read the table above; nothing was rolled back"
 }
 
@@ -1462,13 +1462,13 @@ finish() {
   fi
   if [ "$SERVER" = 0 ] && { [ "$AN_HOME" != "$HOME/.analysts" ] || [ "$RG_HOME" != "$HOME/.registrar" ]; }; then
     say ""
-    say "   You chose non-default homes for the Analysts or the Registrar; export them where you run their CLIs (bin/findaemon reads them from the environment):"
+    say "   You chose non-default homes for the Analysts or the Registrar; export them where you run their CLIs (bin/finndaemon reads them from the environment):"
     say "     export ANALYSTS_HOME=\"$AN_HOME\"    export REGISTRAR_HOME=\"$RG_HOME\""
   fi
   if [ "$SERVER" = 0 ] && { [ "$FD_HOME" != "$HOME/.findaemon" ] || [ "$TRADING_HOME_DIR" != "$HOME/.trading" ] || [ "$FEEDERS_DIR" != "$HOME/FinnancialDaemon" ]; }; then
     say ""
     say "   You chose non-default folders. Add these to your shell profile so trading finds them:"
-    say "     export FINDAEMON_HOME=\"$FD_HOME\""
+    say "     export FINNDAEMON_HOME=\"$FD_HOME\""
     say "     export TRADING_HOME=\"$TRADING_HOME_DIR\""
     say "     export DATAFEEDER_BIN=\"$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder\""
     say "     export NEWSFEEDER_BIN=\"$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder\""
@@ -1485,8 +1485,8 @@ finish() {
     say "     - start the private hub (if not started): $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $LH_HOME --instance $LH_INSTANCE --port $LH_PORT start"
     say "     - the Server's token files for the Analysts are the Server owner's to make (commands are in the plan); check again: ./setup.sh --profile workstation --verify"
   else
-    say "     - start everything:  $INFRA_DIR/bin/findaemon start all    state and operational check:  $INFRA_DIR/bin/findaemon status   (or: check)"
-    [ "$PG_MODE" != no ] && say "     - PostgreSQL is ON DEMAND: start it before the feeders and the Registrar jobs: $INFRA_DIR/bin/findaemon pg start   (stop, status)  (jobs never start it)"
+    say "     - start everything:  $INFRA_DIR/bin/finndaemon start all    state and operational check:  $INFRA_DIR/bin/finndaemon status   (or: check)"
+    [ "$PG_MODE" != no ] && say "     - PostgreSQL is ON DEMAND: start it before the feeders and the Registrar jobs: $INFRA_DIR/bin/finndaemon pg start   (stop, status)  (jobs never start it)"
     [ $SKIP_RG -eq 0 ] && say "     - the Registrar commands need its home: export REGISTRAR_HOME=\"$RG_HOME\"   (its DataFeeder token and DSNs are read from there by default)"
   say "     - every datafeeder command needs the same instance as the daemon: datafeeder --instance $FI ... (its default instance is a separate store)"
     say "     - the engine and the IBKR paper link are not part of this installer: see $TRADING_DIR/README.md"
@@ -1534,7 +1534,7 @@ wsl_report
 [ "$VERIFY_END" = 1 ] && verify_end
 [ "$IP_WS" = 1 ] && ip_verify
 finish
-if [ "$PROFILE" = workstation ]; then note "no findaemon operational check: it looks for the Server's daemons, which are not installed by this profile (the Verification stage above is the check)"
+if [ "$PROFILE" = workstation ]; then note "no finndaemon operational check: it looks for the Server's daemons, which are not installed by this profile (the Verification stage above is the check)"
 elif [ "$START" = 1 ] && [ "$NO_CHECK" = 0 ]; then op_check
-else note "no operational check (daemons not started here): bin/findaemon start all, then bin/findaemon check"; fi
+else note "no operational check (daemons not started here): bin/finndaemon start all, then bin/finndaemon check"; fi
 [ "$VERIFY_FAILED" -eq 0 ] && [ "$OP_FAILED" -eq 0 ]

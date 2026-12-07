@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pgdemand.sh: PostgreSQL ON DEMAND. Start, stop and ask a local PostgreSQL by hand, so it does not run at boot or login.
-# Reached as `bin/findaemon pg start|stop|status|wait|init|detect`. It never enables anything at boot and never runs `brew services`.
+# Reached as `bin/finndaemon pg start|stop|status|wait|init|detect`. It never enables anything at boot and never runs `brew services`.
 #
 #   pgdemand.sh [--dry-run] [--backend NAME] [--pg-version N] [--data-dir DIR] [--sock-dir DIR] [--port N] CMD
 #   CMD: start | stop | status | wait | init | detect | version
@@ -161,7 +161,7 @@ do_init() {   # a cluster owned by you, no sudo
     run initdb -D "$UDIR" -U "$(id -un)" -E UTF8 --auth-local=trust --auth-host=scram-sha-256 || die "initdb failed"
   fi
   if [ "$DRY" = 1 ]; then echo "+ mkdir -p -m 700 $USOCK"; else mkdir -p "$USOCK"; chmod 700 "$USOCK"; fi
-  echo "pg init: socket folder $USOCK; it listens on localhost only; start it with: bin/findaemon pg start$([ "$USOCK" = "$HOME/.pgsock" ] || echo " (give the same --sock-dir)")"
+  echo "pg init: socket folder $USOCK; it listens on localhost only; start it with: bin/finndaemon pg start$([ "$USOCK" = "$HOME/.pgsock" ] || echo " (give the same --sock-dir)")"
 }
 
 BE="$(detect_backend)" || BE=""
@@ -176,7 +176,7 @@ if [ "$CMD" = init ]; then BE="${BACKEND:-user}"; do_init; exit 0; fi
 if [ "$CMD" = status ]; then
   if ! have pg_isready; then echo "postgresql: unknown (pg_isready is not installed)"; exit 3; fi
   if running; then echo "postgresql: running ($(where), backend ${BE:-unknown})"; exit 0; fi
-  echo "postgresql: stopped ($(where); start it on demand: bin/findaemon pg start)"; exit 1
+  echo "postgresql: stopped ($(where); start it on demand: bin/finndaemon pg start)"; exit 1
 fi
 if [ "$CMD" = wait ]; then do_wait; exit $?; fi
 
@@ -196,7 +196,7 @@ case "$CMD" in
       service) run $SUDO service postgresql start || die "service postgresql start failed" ;;
       systemctl) run $SUDO systemctl start postgresql || die "systemctl start postgresql failed" ;;
       user)
-        [ -f "$UDIR/PG_VERSION" ] || die "$UDIR is not initialised: run 'bin/findaemon pg init' first"
+        [ -f "$UDIR/PG_VERSION" ] || die "$UDIR is not initialised: run 'bin/finndaemon pg init' first"
         mkdir -p "$USOCK" 2>/dev/null
         run pg_ctl -D "$UDIR" -l "$UDIR/server.log" -o "-k $USOCK -p $PORT -c listen_addresses=localhost" start || die "pg_ctl start failed (see $UDIR/server.log)" ;;
       brew)

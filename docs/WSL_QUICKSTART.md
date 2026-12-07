@@ -1,6 +1,6 @@
 # Quickstart: install the whole stack (WSL Ubuntu 24.04, and the same on a Mac)
 
-Written 2026-11-24, updated 2026-11-25. To let a coding agent do it with you, tell it to read `../WSL_SETUP.md`. Read `docs/wsl_ubuntu24.md` for the reasons behind each step. The commands below come from `./setup.sh --help` and `bin/findaemon --help`.
+Written 2026-11-24, updated 2026-11-25. To let a coding agent do it with you, tell it to read `../WSL_SETUP.md`. Read `docs/wsl_ubuntu24.md` for the reasons behind each step. The commands below come from `./setup.sh --help` and `bin/finndaemon --help`.
 
 > **Honest status.** Nothing here has run on a real WSL or on a fresh machine. It is covered by tests with stubs. Run `--dry-run` first, read every line, and keep the
 > error text of anything that fails. Your politics (models, budget, timeout, wake limits, Lens, rules, candidate settings, cron time) are never filled in for you.
@@ -45,14 +45,14 @@ WSL is detected and the `wsl` profile is chosen (it says so). Every sudo step is
 - No sudo for Postgres at all: add `--pg-user-cluster` (your own cluster in `~/.pgdata`, port 5432 must be free or pass `--pg-port N`).
 
 ### 5. Line endings
-Every repository ships a `.gitattributes` that keeps LF line endings (added 2026-11-25). Nothing to do; `bin/findaemon check` names a checkout without it.
+Every repository ships a `.gitattributes` that keeps LF line endings (added 2026-11-25). Nothing to do; `bin/finndaemon check` names a checkout without it.
 
 ### 6. Start and check
 ```sh
 cd ~/FinnancialDaemon/InfraSetup
-bin/findaemon pg start        # PostgreSQL ON DEMAND; says when it needs sudo
-bin/findaemon start           # events, data, news (and the waker only if you configured it)
-bin/findaemon status          # one table + the operational check
+bin/finndaemon pg start        # PostgreSQL ON DEMAND; says when it needs sudo
+bin/finndaemon start           # events, data, news (and the waker only if you configured it)
+bin/finndaemon status          # one table + the operational check
 ```
 
 ### 7. Your politics (setup printed the commands; it runs none)
@@ -63,8 +63,8 @@ bin/findaemon status          # one table + the operational check
 
 #### Restoring the owner's saved settings (`profiles/owner`)
 ```sh
-bin/findaemon profile apply profiles/owner          # dry run: read every line
-bin/findaemon profile apply profiles/owner --yes    # apply
+bin/finndaemon profile apply profiles/owner          # dry run: read every line
+bin/finndaemon profile apply profiles/owner --yes    # apply
 ```
 Only the owner should apply it: these are one person's choices, not a recommendation. Anyone else makes their own folder. See `profiles/README.md`.
 
@@ -72,7 +72,7 @@ Only the owner should apply it: these are one person's choices, not a recommenda
 - Provider keys are yours to place (mode 600): `~/.findaemon/datafeeder/secrets/eodhd.token` and `tiingo.token`; `~/.findaemon/newsfeeder/secrets/eodhd.token` for the news counts. SEC sources need `newsfeeder contact set`.
 - Service tokens made by setup last 30 days; renew with each service's `tokens rotate`.
 - DataFeeder's daily level runs when the daemon starts and every 24 hours after. Start or restart it after 16:30 New York, or the evening radar sees the previous session.
-- Only one machine should make records: stop the old machine's waker and cron before you start them here. `bin/findaemon start` (all) starts the waker as soon as a launcher and a rule exist, including after a profile apply.
+- Only one machine should make records: stop the old machine's waker and cron before you start them here. `bin/finndaemon start` (all) starts the waker as soon as a launcher and a rule exist, including after a profile apply.
 - Auction monitor (optional, `agentic_trading/research/auction_flow/`): needs TWS or IB Gateway reachable at 127.0.0.1 (paper by default; live only with `--live-read-only`, market data only). Live imbalance needs an IBKR subscription; the closing report works without it. With TWS on Windows that likely means `networkingMode=mirrored` in `%UserProfile%\.wslconfig` (not verified).
 
 ### 9. Use it
@@ -80,7 +80,7 @@ The Operator is a Claude Code session: `cd ~/FinnancialDaemon/Operator && claude
 
 ### WSL specifics to remember
 - **cron** does not start by itself and stops when the WSL virtual machine idles. Start it: `sudo service cron start` (or `sudo systemctl start cron`). For a job with no Ubuntu window open, use Windows Task Scheduler: `wsl.exe -d Ubuntu -- /home/YOU/.analysts/bin/daily_after_close.sh`.
-- **PostgreSQL** never starts at boot or login: `bin/findaemon pg start|stop|status`.
+- **PostgreSQL** never starts at boot or login: `bin/finndaemon pg start|stop|status`.
 - **Windows** reaches the services on `localhost` (8701 news, 8703 data, 8704 events).
 - **A fresh machine starts empty**: no theses, no radar log. Those stay on the machine where they were made.
 
@@ -91,30 +91,30 @@ Yes, a Mac user follows the same order. What changes:
 2. **PostgreSQL**
    - You already run Postgres: use `--postgres existing` (and `--pg-host/--pg-port/--pg-user`). Nothing is installed or started for you.
    - You want it installed: `--postgres install` uses Homebrew, picks the version already installed or running (else 16), and does not start it at login (`brew services` is not used).
-   - Start and stop: `bin/findaemon pg start|stop|status`. It detects the Homebrew cluster and runs `pg_ctl` for you, with no sudo.
+   - Start and stop: `bin/finndaemon pg start|stop|status`. It detects the Homebrew cluster and runs `pg_ctl` for you, with no sudo.
 3. **No sudo and no `--approve-sudo`** on the workstation path.
 4. **An existing install is never overwritten.** Homes (`~/.analysts`, `~/.registrar`, `~/.findaemon`), tokens, `launchers.env` and launcher scripts that differ are kept (a diff is shown). Run `./setup.sh --dry-run` first and read it.
-5. **cron on macOS** does not run while the Mac sleeps and does not catch up. For a reliable daily job see `Analysts/docs/radar_notes.md` (`pmset repeat wake`, or launchd). If you already have a hand-made (untagged) cron line for `daily_after_close.sh`, `--daily-cron` stops with a message instead of adding a second line; `--adopt-daily-cron` replaces your line by the tagged one after printing a diff. `bin/findaemon check` recognises such a hand-made line.
+5. **cron on macOS** does not run while the Mac sleeps and does not catch up. For a reliable daily job see `Analysts/docs/radar_notes.md` (`pmset repeat wake`, or launchd). If you already have a hand-made (untagged) cron line for `daily_after_close.sh`, `--daily-cron` stops with a message instead of adding a second line; `--adopt-daily-cron` replaces your line by the tagged one after printing a diff. `bin/finndaemon check` recognises such a hand-made line.
 6. Notifications use `osascript`; on Linux they use `notify-send` when a desktop is present, else only a log line.
-7. Everything else is identical: launchers, `launchers.env`, `~/.local/bin` links, the Operator workspace, politics, `bin/findaemon`.
+7. Everything else is identical: launchers, `launchers.env`, `~/.local/bin` links, the Operator workspace, politics, `bin/finndaemon`.
 
 ## Part 3: start, stop and status (every daemon)
 
-One command for everything: `bin/findaemon`.
+One command for everything: `bin/finndaemon`.
 
 | What | Start | Stop | Status |
 |---|---|---|---|
-| All daemons, in dependency order (events, data, news, waker) | `bin/findaemon start` | `bin/findaemon stop` | `bin/findaemon status` |
-| One or several | `bin/findaemon start events data` | `bin/findaemon stop news` | `bin/findaemon status waker` |
-| Restart | `bin/findaemon restart [SERVICE...]` | | |
-| Operational check alone (PASS/WARN/FAIL/SKIP table) | | | `bin/findaemon check` |
-| PostgreSQL (on demand) | `bin/findaemon pg start` | `bin/findaemon pg stop` | `bin/findaemon pg status` (also `pg wait`, `pg init`, `pg detect`) |
-| Pause or resume the waker (it keeps running) | `analysts waker pause` | `analysts waker resume` | `bin/findaemon status waker` says `paused` |
-| The waker alone | `analysts waker start --token-file ~/.analysts/secrets/waker.token` (or `bin/findaemon start waker`) | `analysts waker stop` | `analysts waker status` |
+| All daemons, in dependency order (events, data, news, waker) | `bin/finndaemon start` | `bin/finndaemon stop` | `bin/finndaemon status` |
+| One or several | `bin/finndaemon start events data` | `bin/finndaemon stop news` | `bin/finndaemon status waker` |
+| Restart | `bin/finndaemon restart [SERVICE...]` | | |
+| Operational check alone (PASS/WARN/FAIL/SKIP table) | | | `bin/finndaemon check` |
+| PostgreSQL (on demand) | `bin/finndaemon pg start` | `bin/finndaemon pg stop` | `bin/finndaemon pg status` (also `pg wait`, `pg init`, `pg detect`) |
+| Pause or resume the waker (it keeps running) | `analysts waker pause` | `analysts waker resume` | `bin/finndaemon status waker` says `paused` |
+| The waker alone | `analysts waker start --token-file ~/.analysts/secrets/waker.token` (or `bin/finndaemon start waker`) | `analysts waker stop` | `analysts waker status` |
 
 SERVICE names: `events`, `data`, `news` (alias `feeds`), `waker`, `all`.
 
-- **Registrar** has no daemon. Its jobs are the cron entry. `findaemon status registrar` shows the result of `registrar doctor`.
+- **Registrar** has no daemon. Its jobs are the cron entry. `finndaemon status registrar` shows the result of `registrar doctor`.
 - **Trading engine** is frozen and is not part of `all`. Name `engine` explicitly to start it. `notify` is not part of `all` either.
 - **Waker** starts only when a launcher and at least one rule exist. Otherwise it is reported "not configured (needs your decision)", not as a failure.
 - **Order of a working session:** `pg start`, then `start`, then `status`. At the end: `stop`, then `pg stop`.
@@ -125,6 +125,6 @@ SERVICE names: `events`, `data`, `news` (alias `feeds`), `waker`, `all`.
 ## Part 4: first checks
 
 ```sh
-bin/findaemon check
+bin/finndaemon check
 ```
 Expect PASS for the three services and Postgres; WARN for politics not yet set; the waker "not configured" until you set a launcher and a rule. A failing news source (for example an SEC feed for a ticker without filings) is a WARN, not an install problem.
