@@ -131,6 +131,9 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
                         repository has no DBA script or migrate command): the units are installed, the intake unit is enabled only when its DSN file exists
   --desk-run-calendar EXPR   systemd OnCalendar of `desk run` (never `--dry-run`; no default; needs --include desk)
   --desk-user NAME      the Desk run job's OS user (default: findaemon-desk); no model credential is ever written by this script
+  --include operator    Server Operator (S11) minimum: OS user findaemon-sysop, the generated sudoers whitelist (validated by visudo, 0440), the launcher
+                        `server-operator`, policy.toml and the prompt. INACTIVE until the owner writes operator.toml, supplies a credential file and a budget;
+                        nothing of that is created or defaulted here. sysop-exec (a proposal in the design) is not built
   --include proxy       Proxy (S6, Remote mode): needs --proxy-allow-networks 'CIDR [CIDR...]' (the owner's private networks, no default); the unit is enabled
                         only when <home>/proxy/proxy.toml exists; no certificate or number is made here
   --token-check-days N  daily check that no token expires within N days (no default; empty = no check)
@@ -168,6 +171,7 @@ GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BE
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
 SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""
+SKIP_S11=1; SYSOP_USER="findaemon-sysop"   # the Server Operator (S11) is opt-in: --include operator (inactive until the owner supplies a credential and a budget)
 SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
 HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="findaemon-desk"
 YES=0; DRY=0
@@ -224,7 +228,7 @@ while [ $# -gt 0 ]; do
     --findaemon-home) need "$@"; FD_HOME="$2"; HOME_SET=1; shift ;;
     --trading-home) need "$@"; TRADING_HOME_DIR="$2"; TRHOME_SET=1; shift ;;
     --profile) need "$@"; case "$2" in server|workstation|full|wsl) PROFILE="$2" ;; *) die "--profile takes: server, workstation, full or wsl" ;; esac; shift ;;
-    --include) need "$@"; case "$2" in screener|hub|desk|proxy|analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes screener, hub, desk, proxy, analysts, registrar or trading" ;; esac; shift ;;
+    --include) need "$@"; case "$2" in screener|hub|desk|proxy|operator|analysts|registrar|trading) INCLUDES="$INCLUDES $2" ;; *) die "--include takes screener, hub, desk, proxy, operator, analysts, registrar or trading" ;; esac; shift ;;
     --local-hub-home) need "$@"; LH_HOME_OPT="$2"; shift ;;
     --analysts-home) need "$@"; AN_HOME_OPT="$2"; shift ;;
     --pg-version) need "$@"; PG_VERSION_OPT="$2"; shift ;;
@@ -364,6 +368,7 @@ if [ "$PROFILE" = server ]; then
   case " $INCLUDES " in *" hub "*) SKIP_HB=0 ;; esac
   case " $INCLUDES " in *" desk "*) SKIP_DK=0 ;; esac
   case " $INCLUDES " in *" proxy "*) SKIP_PX=0 ;; esac
+  case " $INCLUDES " in *" operator "*) SKIP_S11=0 ;; esac
   for p in analysts registrar trading; do
     case " $INCLUDES " in *" $p "*) ;; *) case "$p" in analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;; trading) SKIP_TR=1 ;; esac ;; esac
   done
@@ -371,7 +376,7 @@ if [ "$PROFILE" = server ]; then
   [ "$SKIP_SC" = 1 ] && [ -n "$SC_RUN_CAL$SC_GRADE_CAL$SC_DROP_CAL" ] && die "--screener-*-calendar needs --include screener"
   [ "$SKIP_AN" = 1 ] && [ -n "$SCAN_CAL" ] && die "--scan-calendar requests the Analysts' daily scan: the Analysts are a Workstation component, not in the Server profile (add --include analysts)"
 fi
-[ "$PROFILE" = server ] || case " $INCLUDES " in *" hub "*|*" desk "*|*" proxy "*) die "--include hub, desk and proxy are for --profile server only (Server components)" ;; esac
+[ "$PROFILE" = server ] || case " $INCLUDES " in *" hub "*|*" desk "*|*" proxy "*|*" operator "*) die "--include hub, desk, proxy and operator are for --profile server only (Server components)" ;; esac
 [ "$SKIP_HB" = 1 ] && [ -n "$HB_ING_CAL$HB_TRK_CAL" ] && die "--hub-*-calendar needs --include hub"
 [ "$SKIP_DK" = 1 ] && [ -n "$DK_RUN_CAL" ] && die "--desk-run-calendar needs --include desk"
 [ "$SKIP_PX" = 1 ] && [ -n "$PX_NETS" ] && die "--proxy-allow-networks needs --include proxy"
@@ -767,6 +772,7 @@ summary() {
   [ $SKIP_SC -eq 0 ] && note "Screener      $FEEDERS_DIR/Screener   data: $FD_HOME/screener   127.0.0.1:8705 (PostgreSQL only: database $PG_DB_SC + ${PG_DB_SC}_test; timers only for the calendars you give)"
   [ $SKIP_HB -eq 0 ] && note "Registrar-Hub (S13, 127.0.0.1:8707)  $FEEDERS_DIR/Registrar (plane hub)   data: $FD_HOME/registrar-hub   PostgreSQL only: database $PG_DB_HB + ${PG_DB_HB}_test; ingest/track timers only for the calendars you give; no owner number is set"
   [ $SKIP_DK -eq 0 ] && note "Desk (S12, intake 127.0.0.1:8706)  $FEEDERS_DIR/Desk   data: $FD_HOME/desk   run job as OS user $DESK_USER; its database and roles are NOT BUILT (no DBA script or migrate command in the Desk repository); the run timer only for a calendar you give; no model credential is written"
+  [ $SKIP_S11 -eq 0 ] && note "Server Operator (S11)  user $SYSOP_USER, sudoers whitelist generated from policy.toml, launcher server-operator; INACTIVE until you write operator.toml with a credential file and a budget (nothing is created or defaulted); sysop-exec is a proposal and is not built"
   [ $SKIP_PX -eq 0 ] && note "Proxy (S6, Remote mode)  $FEEDERS_DIR/Proxy   data: $FD_HOME/proxy   allowed networks: $PX_NETS; enabled only when proxy.toml exists (yours); no certificate is made here"
   note "Analysts      $([ $SKIP_AN -eq 1 ] && echo skipped || echo "$FEEDERS_DIR/Analysts   data: $AN_HOME   waker (needs rules, limits and a launcher from you before it wakes anything)")"
   if [ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ]; then

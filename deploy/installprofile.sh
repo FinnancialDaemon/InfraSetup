@@ -42,7 +42,8 @@ ip_plan() {   # printed inside the plan of --dry-run and of a real run
     *) note "  Desk (S12, 8706)     NOT installed by default (opt-in: built, never run live): add --include desk (--desk-run-calendar for the run timer)" ;; esac
     case " $INCLUDES " in *" proxy "*) note "  Proxy (S6)           installed (--include proxy): unit with your networks, enabled only when proxy.toml exists; certificate and limits stay yours" ;;
     *) note "  Proxy (S6)           NOT installed by default (opt-in: built, never run live): add --include proxy --proxy-allow-networks 'CIDR ...'; without it the Server stays on loopback (no Remote mode)" ;; esac
-    note "  S11 Server Operator and runbook S10  NOT BUILT: the Server is operated by hand; the user onboarding script is also not built, so a second user's tokens are made by hand"
+    case " $INCLUDES " in *" operator "*) note "  S11 Server Operator   installed (--include operator): user $SYSOP_USER, generated sudoers whitelist, launcher, policy, prompt; INACTIVE until you supply operator.toml, a credential file and a budget" ;; esac
+    note "  S11 Server Operator: opt-in (--include operator; its sysop-exec is a proposal and NOT BUILT); runbook S10 NOT BUILT: the Server is operated by hand; the user onboarding script is also not built, so a second user's tokens are made by hand"
     case " $INCLUDES " in *" analysts "*|*" registrar "*|*" trading "*)
       note "  --include: ${INCLUDES# } installed on the Server although they are not part of the Server profile (design.md 4.3, C1: Workstation components do not belong here)" ;;
     *) note "  Workstation components (Analysts, Registrar, trading) are not installed here: use --profile workstation on the person's own machine" ;; esac

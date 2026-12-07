@@ -11,6 +11,22 @@ LIBDIR="/usr/local/lib/findaemon"
 UNIT_DIR="${INFRA_UNIT_DIR:-/etc/systemd/system}"   # INFRA_UNIT_DIR: for the tests only
 PLAN_DESC=(); PLAN_CMD=()
 
+SUDOERS_DIR="${INFRA_SUDOERS_DIR:-/etc/sudoers.d}"   # INFRA_SUDOERS_DIR: for the tests only
+sysop_home() { printf '%s' "${SYSOP_HOME_DIR:-${FD_HOME}-sysop}"; }
+ud_s11_files() {
+  local o="$DEPLOY_DIR/operator" d="$LIBDIR/operator" h
+  sudo install -m 644 "$o/policy.py" "$o/policy.toml" "$d/" || return 1
+  sudo install -m 644 "$DEPLOY_DIR/../agents/server-operator.md" "$d/server-operator.md" || return 1
+  h="$(shasum -a 256 "$o/policy.toml" | cut -d' ' -f1)"; printf '%s  policy.toml\n' "$h" > "$WORK/policy.toml.sha256"
+  sudo install -m 644 "$WORK/policy.toml.sha256" "$d/policy.toml.sha256" || return 1
+  sudo install -m 755 "$DEPLOY_DIR/../bin/server-operator" /usr/local/bin/server-operator
+}
+ud_s11_sudoers() {
+  local f="$WORK/findaemon-sysop.sudoers"
+  "$PY" "$DEPLOY_DIR/operator/policy.py" sudoers --policy "$DEPLOY_DIR/operator/policy.toml" --user "$SYSOP_USER" > "$f" || return 1
+  visudo -cf "$f" >/dev/null || { echo "the generated sudoers file did not pass visudo -cf: nothing was installed" >&2; return 1; }
+  sudo install -m 440 -o root -g root "$f" "$SUDOERS_DIR/findaemon-sysop"
+}
 plan_reset() { PLAN_DESC=(); PLAN_CMD=(); }
 plan_add() {   # plan_add CMD ARGS...   (no redirections or pipes: each is one command, quoted safely)
   local q; q="$(printf '%q ' "$@")"
@@ -183,6 +199,16 @@ server_account() {
     plan_add useradd --system --user-group --home-dir "$FD_HOME" --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
   fi
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"
+  if [ $SKIP_S11 -eq 0 ]; then
+    # Server Operator (S11) minimum: its own account (home outside /home), its action-log folder, the launcher, the policy (with its recorded hash) and the prompt,
+    # and the generated sudoers whitelist. No credential, budget or operator.toml is made: the Operator stays inactive until the owner supplies them.
+    id "$SYSOP_USER" >/dev/null 2>&1 || plan_add useradd --system --user-group --home-dir "$(sysop_home)" --no-create-home --shell /usr/sbin/nologin "$SYSOP_USER"
+    plan_add install -d -m 700 -o "$SYSOP_USER" -g "$SYSOP_USER" "$(sysop_home)" "$(sysop_home)/.config" "$(sysop_home)/.config/server-operator"
+    plan_add install -d -m 750 -o "$SYSOP_USER" -g "$SYSOP_USER" "$FD_HOME/logs" "$FD_HOME/logs/operator" "$FD_HOME/logs/operator/reports"
+    plan_add install -d -m 755 "$LIBDIR/operator"
+    plan_fn "install -m 644 deploy/operator/policy.py, policy.toml (+ policy.toml.sha256) and agents/server-operator.md into $LIBDIR/operator; install -m 755 bin/server-operator /usr/local/bin/server-operator" ud_s11_files
+    plan_fn "generate the sudoers whitelist from policy.toml, check it with visudo -cf, then install -m 440 -o root -g root it as ${SUDOERS_DIR:-/etc/sudoers.d}/findaemon-sysop (exact argv, no wildcard; Setup's privileged commands are not in it)" ud_s11_sudoers
+  fi
   if [ $SKIP_DK -eq 0 ]; then id "$DESK_USER" >/dev/null 2>&1 || plan_add useradd --system --user-group --home-dir "$(desk_home)" --no-create-home --shell /usr/sbin/nologin "$DESK_USER"; fi
   for p in datafeeder newsfeeder eventhub screener registrar-hub proxy analysts registrar; do
     case "$p" in screener) [ $SKIP_SC -eq 1 ] && continue ;; registrar-hub) [ $SKIP_HB -eq 1 ] && continue ;; proxy) [ $SKIP_PX -eq 1 ] && continue ;; datafeeder) [ $SKIP_DF -eq 1 ] && continue ;; newsfeeder) [ $SKIP_NF -eq 1 ] && continue ;;
@@ -443,6 +469,7 @@ server_remove() {
   plan_add systemctl reset-failed
   sudoize_plan
   plan_run "removing the units"
+  [ $SKIP_S11 -eq 0 ] && note "kept (not removed silently): $SUDOERS_DIR/findaemon-sysop, the user $SYSOP_USER, /usr/local/bin/server-operator, $LIBDIR/operator and the action log; remove them by hand if you want them gone"
   note "kept: the user $SVC_USER, $FD_HOME (data, secrets), the backup folder, /etc/findaemon, $LIBDIR"
   note "(unit files are configuration this installer wrote; they are the only files removed)"
 }
