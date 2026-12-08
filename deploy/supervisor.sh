@@ -84,9 +84,13 @@ render_agent() {   # render_agent SERVICE: the plist of a daemon, by launchd.py
 }
 
 # ---- PostgreSQL -----------------------------------------------------------------------------------------------------------------------------
-PGD=("$HERE/pgdemand.sh" --backend brew); [ "$DRY" -eq 0 ] || PGD+=(--dry-run)
+PGO=(); if [ -f "$SRV/etc/postgres.env" ]; then   # --pg-port / --pg-version of the install (KEY=VALUE, written by setup.sh --mode C)
+  v="$(sed -n 's/^PGPORT=//p' "$SRV/etc/postgres.env" | tail -n 1)"; [ -z "$v" ] || PGO+=(--port "$v")
+  v="$(sed -n 's/^PG_VERSION=//p' "$SRV/etc/postgres.env" | tail -n 1)"; [ -z "$v" ] || PGO+=(--pg-version "$v")
+fi
+PGD=("$HERE/pgdemand.sh" --backend brew ${PGO[@]+"${PGO[@]}"}); [ "$DRY" -eq 0 ] || PGD+=(--dry-run)
 pg_start() {
-  if "$HERE/pgdemand.sh" --backend brew status >/dev/null 2>&1; then say "postgres: already running (left as is)"; return 0; fi
+  if "${PGD[@]}" status >/dev/null 2>&1; then say "postgres: already running (left as is)"; return 0; fi
   "${PGD[@]}" start || return 1
   [ "$DRY" -eq 1 ] || { mkdir -p "$RUN"; : > "$RUN/postgres.started"; }
 }
@@ -104,34 +108,45 @@ wait_health() {   # wait_health SERVICE: ready within WAIT_S seconds (a service 
   return 1
 }
 start_one() {
-  local s="$1" o p
+  local s="$1" o p h
   if [ "$s" = postgres ]; then pg_start; return; fi
   installed "$s" || { say "$s: not installed: nothing to start"; return 0; }
   p="$(port_of "$s")"
-  if [ "$DRY" -eq 0 ] && [ -n "$p" ] && [ "$(health "$s")" != "-" ]; then say "$s: already answering on port $p: left as is (stop it first to replace it)"; return 0; fi
-  if [ "$DRY" -eq 0 ] && [ -n "$p" ]; then o="$(port_owner "$p")"; [ -z "$o" ] || { echo "$s: FAIL port $p is held by $o: not started (nothing is stopped for you)"; return 1; }; fi
+  if [ "$DRY" -eq 0 ] && pid_alive "$s"; then   # ours and alive: idempotent (also for the Proxy, which has no port to ask)
+    if [ -z "$p" ] || [ "$(health "$s")" = ready ]; then say "$s: already running (pid $(pid_of "$s")): left as is (stop it first to replace it)"; return 0; fi
+    echo "$s: FAIL its process (pid $(pid_of "$s")) is alive but port $p is not ready: bin/finndaemon logs $s; bin/finndaemon stop $s"; return 1
+  fi
+  if [ "$DRY" -eq 0 ] && [ -n "$p" ]; then   # not ours: whatever holds the port is foreign, whatever /v1/health says
+    o="$(port_owner "$p")"; h="$(health "$s")"
+    if [ -n "$o" ] || [ "$h" != "-" ]; then echo "$s: FAIL port $p is held by ${o:-another process answering /v1/health ($h)}: not started (nothing is stopped for you)"; return 1; fi
+  fi
   render_agent "$s" || { echo "$s: FAIL could not write the agent plist"; return 1; }
   if [ "$DRY" -eq 0 ] && loaded "$s"; then echo "+ launchctl bootout $DOM/$(label "$s")"; launchctl bootout "$DOM/$(label "$s")" >/dev/null 2>&1; fi
   [ "$DRY" -eq 1 ] || rm -f "$(pidfile "$s")"
   run launchctl bootstrap "$DOM" "$PLD/$(label "$s").plist" || { echo "$s: FAIL launchctl bootstrap failed"; return 1; }
   [ "$DRY" -eq 1 ] && return 0
   if wait_health "$s"; then say "$s: started (pid $(pid_of "$s")$([ -n "$p" ] && echo ", port $p"))"; return 0; fi
+  echo "+ launchctl bootout $DOM/$(label "$s")   (it did not become healthy: not left loaded)"; launchctl bootout "$DOM/$(label "$s")" >/dev/null 2>&1
   echo "$s: FAIL did not become healthy within ${WAIT_S}s: bin/finndaemon logs $s"; return 1
 }
 stop_one() {
-  local s="$1" i=0 pid
+  local s="$1" i=0 pid p
   if [ "$s" = postgres ]; then pg_stop; return; fi
   installed "$s" || { say "$s: not installed: nothing to stop"; return 0; }
   if [ "$DRY" -eq 0 ] && ! loaded "$s" && ! pid_alive "$s"; then say "$s: not running"; rm -f "$(pidfile "$s")"; return 0; fi
-  pid="$(pid_of "$s")"
+  pid="$(pid_of "$s")"; p="$(port_of "$s")"
   echo "+ launchctl bootout $DOM/$(label "$s")"
   [ "$DRY" -eq 1 ] && return 0
   launchctl bootout "$DOM/$(label "$s")" >/dev/null 2>&1
-  while [ "$i" -lt "$WAIT_S" ]; do pid_alive "$s" || break; sleep 1; i=$((i + 1)); done
+  # wait for the process; with no pid file (a slow start, a deleted file) wait for the port to stop answering instead
+  while [ "$i" -lt "$WAIT_S" ]; do
+    if [ -n "$pid" ]; then pid_alive "$s" || break; else [ -z "$p" ] || [ "$(health "$s")" != "-" ] || break; [ -n "$p" ] || break; fi
+    sleep 1; i=$((i + 1))
+  done
   if pid_alive "$s"; then echo "$s: FAIL still running (pid $pid) after bootout: stop it by hand (kill $pid), it is not killed for you"; return 1; fi
   rm -f "$(pidfile "$s")"
-  if [ "$(health "$s")" != "-" ]; then echo "$s: FAIL its process is gone but port $(port_of "$s") still answers (another process?): lsof -nP -iTCP:$(port_of "$s") -sTCP:LISTEN"; return 1; fi
-  say "$s: stopped (process $pid gone)"
+  if [ -n "$p" ] && [ "$(health "$s")" != "-" ]; then echo "$s: FAIL its process is gone but port $p still answers (another process?): lsof -nP -iTCP:$p -sTCP:LISTEN"; return 1; fi
+  say "$s: stopped${pid:+ (process $pid gone)}"
 }
 
 # ---- status, check, logs --------------------------------------------------------------------------------------------------------------------
@@ -140,7 +155,7 @@ do_status() {
   printf '%-14s %-14s %-8s %-6s %s\n' service state health port pid
   for s in $LIST; do
     if [ "$s" = postgres ]; then
-      if "$HERE/pgdemand.sh" --backend brew status >/dev/null 2>&1; then state=running; else state=down; FAILED=1; fi
+      if "${PGD[@]}" status >/dev/null 2>&1; then state=running; else state=down; FAILED=1; fi
       printf '%-14s %-14s %-8s %-6s %s\n' postgres "$state" - "${PGPORT:-5432}" -; continue
     fi
     if ! installed "$s"; then printf '%-14s %-14s %-8s %-6s %s\n' "$s" "not installed" - - -; continue; fi
@@ -151,22 +166,25 @@ do_status() {
   done
 }
 do_check() {
-  local s h p bind n=0
+  local s h p bind n=0 badb bb
   echo "operational check (macOS, mode C)"; printf '%-5s %-16s %s\n' result item detail
   for s in $LIST; do
     if [ "$s" = postgres ]; then
-      if "$HERE/pgdemand.sh" --backend brew status >/dev/null 2>&1; then crow PASS postgres "answering (on demand)"; else crow WARN postgres "not running (on demand by design: bin/finndaemon pg start, or finndaemon start postgres)"; fi; continue
+      if "${PGD[@]}" status >/dev/null 2>&1; then crow PASS postgres "answering (on demand)"; else crow WARN postgres "not running (on demand by design: bin/finndaemon pg start, or finndaemon start postgres)"; fi; continue
     fi
     installed "$s" || { crow SKIP "$s" "not installed"; continue; }
     p="$(port_of "$s")"; h="$(health "$s")"
     if [ -z "$p" ]; then if pid_alive "$s"; then crow PASS "$s" "running (no health port known: it is your configuration)"; else crow FAIL "$s" "not running; bin/finndaemon start $s"; fi; continue; fi
     if [ "$h" = ready ]; then crow PASS "$s" "ready on port $p"; else crow FAIL "$s" "not healthy on port $p (health: $h); bin/finndaemon start $s"; continue; fi
     bind="$(have lsof && lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $9 }' | sort -u | tr '\n' ' ')"
-    case "$bind" in "") ;; *"*:"*|*0.0.0.0*) crow FAIL "$s-bind" "listens beyond loopback ($bind): loopback only is the rule" ;; *) crow PASS "$s-bind" "loopback only ($bind)" ;; esac
+    if [ -z "$bind" ]; then crow WARN "$s-bind" "cannot see the listener (lsof missing or not allowed): loopback not verified"
+    else badb=""; for bb in $bind; do case "$bb" in 127.0.0.1:*|"[::1]:"*|localhost:*) ;; *) badb="$badb $bb" ;; esac; done
+      if [ -z "$badb" ]; then crow PASS "$s-bind" "loopback only ($bind)"; else crow FAIL "$s-bind" "listens beyond loopback:$badb (127.0.0.1, ::1 and localhost only)"; fi
+    fi
   done
-  for n in "$SRV:server" "$WS:ws"; do
-    if [ -d "${n%%:*}" ]; then
-      if "$HERE/layout.sh" check --prefix "${n%%:*}" --kind user --no-owner >/dev/null 2>&1; then crow PASS "layout-${n##*:}" "folders and modes as designed (secrets 700/600)"; else crow FAIL "layout-${n##*:}" "layout.sh check reports problems: $HERE/layout.sh check --prefix ${n%%:*} --kind user"; fi
+  for n in "$SRV|server" "$WS|ws"; do
+    if [ -d "${n%%|*}" ]; then
+      if "$HERE/layout.sh" check --prefix "${n%%|*}" --kind user --no-owner >/dev/null 2>&1; then crow PASS "layout-${n##*|}" "folders and modes as designed (secrets 700/600)"; else crow FAIL "layout-${n##*|}" "layout.sh check reports problems: $HERE/layout.sh check --prefix ${n%%|*} --kind user"; fi
     fi
   done
   echo "result: $CP PASS, $CW WARN, $CF FAIL, $CS SKIP"; [ "$CF" -eq 0 ]
@@ -200,8 +218,10 @@ job_cmd() {   # job_cmd NAME: sets JCMD and JENV; returns 1 for an unknown job
 }
 JOBS="screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup"
 do_jobs() {
-  local sub="${1:-}" a n e out tmp JCMD=() JENV=() bad=0; shift 2>/dev/null
+  local sub="${1:-}" a n e out tmp JCMD=() JENV=() bad=0 lrc=0; shift 2>/dev/null
   [ "$sub" = install ] || die "usage: jobs install NAME=CALENDAR ...   (jobs: $JOBS; no default calendar exists)"
+  case " $* " in *" backup="*) [ -n "$BK" ] || die "the backup job needs --backup-dir" ;; esac   # before any temp folder exists
+  [ -z "$BK" ] || BK="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$BK")"   # absolute: launchd runs the job elsewhere
   [ $# -gt 0 ] || { echo "jobs: no calendar given: nothing is scheduled (calendars are yours; no default)"; return 0; }
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/finnjobs.XXXXXX")"
   for a in "$@"; do   # validate everything before anything is written (a calendar launchd cannot honour exactly is refused)
@@ -217,9 +237,10 @@ do_jobs() {
     run install -m 644 "$tmp/$n.plist" "$out"
     run ln -sfn "$out" "$LA/finndaemon.$n.plist"
     [ "$DRY" -eq 1 ] || launchctl bootout "$DOM/finndaemon.$n" >/dev/null 2>&1
-    run launchctl bootstrap "$DOM" "$LA/finndaemon.$n.plist" || echo "jobs: launchctl bootstrap failed for $n" >&2
+    run launchctl bootstrap "$DOM" "$LA/finndaemon.$n.plist" || { echo "jobs: launchctl bootstrap failed for $n" >&2; lrc=1; }
   done
   rm -rf "$tmp"
+  return $lrc
 }
 
 # ---- dispatch ---------------------------------------------------------------------------------------------------------------------------------
@@ -235,7 +256,10 @@ case "$CMD" in
 esac
 case "$CMD" in
   start) for s in $ORD; do start_one "$s" || { FAILED=1; echo "start stopped at $s: the services after it depend on it and were not started"; break; }; done ;;
-  stop) for s in $REV; do stop_one "$s" || FAILED=1; done ;;
+  stop) for s in $REV; do
+      if [ "$s" = postgres ] && [ "$FAILED" -ne 0 ]; then echo "postgres: left running: a service above did not stop and may still use it"; continue; fi
+      stop_one "$s" || FAILED=1
+    done ;;
   status) do_status ;;
   check) do_check; exit $? ;;
   logs) do_logs "$@" ;;

@@ -10,6 +10,7 @@ if not a: sys.exit(64)
 cmd = a[0]
 def label_of(t): return t.split("/", 2)[-1] if "/" in t else t
 if cmd == "bootstrap":
+    if os.environ.get("STUB_BOOTSTRAP_FAIL") == "1": sys.exit(5)
     p = plistlib.load(open(a[2], "rb")); lab = p["Label"]
     if os.path.exists(os.path.join(st, lab)): sys.exit(37)
     pid = ""

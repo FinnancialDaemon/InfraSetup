@@ -40,10 +40,12 @@ E2
 cat > "$T/bin/psql" <<'E2'
 #!/bin/bash
 echo "psql $*" >> "$CALLS"
+[ -z "${PSQL_FAIL_ROLE:-}" ] || case "$*" in *"-U $PSQL_FAIL_ROLE "*) exit 1 ;; esac
 exit 0
 E2
 cat > "$T/bin/pg_isready" <<'E2'
 #!/bin/bash
+echo "pg_isready $*" >> "$CALLS"
 [ -e "$STUB_T/pgup" ]
 E2
 cat > "$T/bin/pg_ctl" <<'E2'
@@ -79,7 +81,7 @@ if [ -n "\$f" ]; then ( umask 077; echo stub-not-a-token > "\$f" ); fi
 exit 0
 E2
   done
-  printf '#!/bin/sh\necho "%s pip $*" >> "$LOG"\n' "$1" > "$d/.venv/bin/pip"; printf '#!/bin/sh\nexit 0\n' > "$d/.venv/bin/python"
+  printf '#!/bin/sh\necho "%s pip $*" >> "$LOG"\n[ -z "${FAIL_PIP:-}" ] || exit 1\n' "$1" > "$d/.venv/bin/pip"; printf '#!/bin/sh\nexit 0\n' > "$d/.venv/bin/python"
   printf '[project]\nname = "stub"\n' > "$d/pyproject.toml"; echo "-- stub DBA script" > "$d/scripts/create_pg_role.sql"
   chmod +x "$d/install.sh" "$d/setup.sh" "$d/.venv/bin/"*
   git -C "$d" add -A; git -C "$d" -c user.email=t@t -c user.name=t commit -qm init
@@ -96,7 +98,7 @@ host() {
     PORTS="38801 38803 38804 38805" PGPORT=45432 INFRA_PG_PASSWORD="$PW" STUB_OPT="$OPT" STUB_EXEC="${STUB_EXEC:-0}" "$@"
 }
 inst() { : > "$LOG"; : > "$CALLS"; host bash "$ROOT/setup.sh" "$@" </dev/null > "$T/out" 2>&1; }
-mutating_calls() { grep -v "^brew --prefix\|^brew list\|^launchctl list\|^launchctl print" "$CALLS" | grep -q .; }   # lookups only: brew --prefix, brew list, launchctl list/print
+mutating_calls() { grep -v "^brew --prefix\|^brew list\|^launchctl list\|^launchctl print\|^pg_isready" "$CALLS" | grep -q .; }   # lookups only: brew --prefix, brew list, launchctl list/print
 no_pw_leak() { ! grep -rq -- "$PW" "$T/out" "$LOG" "$CALLS" 2>/dev/null; }
 
 echo "# the stack manifest (share/stack.manifest, --manifest PATH)"
@@ -226,6 +228,7 @@ check "no sudo was needed or called, and no brew install" '! grep -q "^sudo" "$C
 check "both prefixes exist; the symlink points at the versioned prefix; the Server prefix is yours" '[ -d "$SRV/lib" ] && [ -d "$WS/lib" ] && [ "$(readlink "$LINK")" = "$SRV" ] && [ -O "$SRV" ]'
 check "layout: secrets 700, component secrets 700, var/run and var/log exist; var/<c>/secrets is a link into etc/secrets/<c>" \
   '[ "$(mode_of "$SRV/etc/secrets")" = 700 ] && [ "$(mode_of "$SRV/etc/secrets/desk")" = 700 ] && [ "$(mode_of "$SRV/etc/secrets/desk-intake")" = 700 ] && [ -d "$SRV/var/run" ] && [ -d "$SRV/var/log" ] && [ "$(readlink "$SRV/var/datafeeder/secrets")" = ../../etc/secrets/datafeeder ] && [ "$(mode_of "$WS/etc/secrets/analysts")" = 700 ]'
+check "libexec carries the Desk role script and the pg choice file is written" '[ -f "$SRV/share/libexec/desk_create_pg_roles.sql" ] && grep -q "^PG_VERSION=17" "$SRV/etc/postgres.env"'
 check "layout.sh check passes on both prefixes (the same checker verify.sh uses)" 'bash "$ROOT/deploy/layout.sh" check --prefix "$SRV" --kind user --no-owner >/dev/null && bash "$ROOT/deploy/layout.sh" check --prefix "$WS" --kind user --no-owner >/dev/null'
 check "every component was cloned on the branch the manifest names" 'for row in DataFeeder:main Screener:v2.1-rules Registrar:v2.1-hub-rules Desk:v2.1-hosts Predictor:build-predictor Analysts:v2.1-operator-tools; do [ "$(git -C "$SRV/lib/${row%%:*}" branch --show-current)" = "${row#*:}" ] || { echo $row; exit 1; }; done; [ ! -e "$SRV/lib/Proxy" ]'
 check "each component ran its own install.sh / setup.sh with the home inside the prefix" \
@@ -310,7 +313,7 @@ check "the private hub agent runs --home <ws>/var/eventhub-local --instance loca
 SUPO status; rc=$?
 check "status: all running with health ready, pid and port shown, exit 0" '[ $rc -eq 0 ] && grep -q "^events  *running  *ready  *$EVENTS_PORT " "$T/out" && grep -q "^desk  *running  *ready  *$DESK_PORT " "$T/out" && grep -q "^events-local  *running  *ready  *$LOCAL_HUB_PORT " "$T/out"'
 SUPO start; rc=$?
-check "a second start leaves a running daemon alone and starts nothing new" '[ $rc -eq 0 ] && grep -q "already answering" "$T/out" && [ "$(grep -c "^launchctl bootstrap" "$CALLS")" = 8 ]'
+check "a second start leaves a running daemon alone and starts nothing new" '[ $rc -eq 0 ] && grep -q "already running" "$T/out" && [ "$(grep -c "^launchctl bootstrap" "$CALLS")" = 8 ]'
 SUPO check; rc=$?
 check "check: PASS rows for each daemon, loopback binding and the layout of the prefix; exit 0" '[ $rc -eq 0 ] && grep -q "^PASS  events .*ready" "$T/out" && grep -q "^PASS  events-bind .*loopback" "$T/out" && grep -q "^result: .* 0 FAIL" "$T/out"'
 SUPO logs events -n 5; rc=$?
@@ -340,6 +343,7 @@ SUPO stop events data news
 mv "$SP/lib/NewsFeeder/.venv/bin/newsfeeder" "$T/nf.keep"; printf '#!/bin/sh\nexec sleep 60\n' > "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"; chmod +x "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"
 FINNDAEMON_WAIT_S=3 SUPO start data news screener; rc=$?
 check "a daemon that never answers: FAIL after the wait, logs pointer, and the services after it are not started" '[ $rc -ne 0 ] && grep -q "^news: FAIL did not become healthy" "$T/out" && grep -q "start stopped at news" "$T/out" && ! grep -q "^screener: started" "$T/out"'
+check "a daemon that never became healthy is booted out again (not left loaded)" '[ ! -e "$LD_STATE/finndaemon.news" ]'
 FINNDAEMON_WAIT_S=3 SUPO stop data news screener
 mv "$T/nf.keep" "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"
 SUPO start events; STUB_NOKILL=1 FINNDAEMON_WAIT_S=2 SUP stop events > "$T/out" 2>&1; rc=$?
@@ -387,6 +391,81 @@ host bash "$ROOT/bin/finndaemon" --mode workstation status --dry-run > "$T/out" 
 check "without a prefix the workstation/server paths are unchanged (events/data/news rows)" 'grep -q "^events " "$T/out" && ! grep -q "events-local" "$T/out"'
 check "the supervisor helpers all pass bash -n and bash 3.2 syntax constructs (no associative arrays, no mapfile, no \${x,,})" 'for f in macos_c.sh macos_pg.sh macos_preflight.sh manifest.sh supervisor.sh smoke_macos.sh; do bash -n "$ROOT/deploy/$f" || exit 1; ! grep -E "declare -A|mapfile|readarray|\\$\{[A-Za-z_]+(,,|\^\^)" "$ROOT/deploy/$f" >/dev/null || exit 1; done'
 [ -x /bin/bash ] && check "the new scripts also parse under /bin/bash (3.2 on macOS)" 'for f in macos_c.sh macos_pg.sh macos_preflight.sh manifest.sh supervisor.sh smoke_macos.sh; do /bin/bash -n "$ROOT/deploy/$f" || exit 1; done'
+
+
+echo "# review round (agy findings, verified)"
+# 1 and 6: a re-run with the prefix and symlink in place needs no sudo; a different live version is left alone
+fresh; chmod 555 "$OPT"
+STUB_EXEC=1 inst --mode C --yes --approve-sudo --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
+STUB_EXEC=1 inst --mode C --yes --approve-sudo --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc2=$?
+check "re-run with the prefix and symlink already in place: exit 0 and no sudo, no unprivileged ln in a root-owned /opt" '[ $rc -eq 0 ] && [ $rc2 -eq 0 ] && ! grep -q "^sudo" "$CALLS"'
+chmod 755 "$OPT"; mkdir -p "$OPT/FinnDaemon-2.0"; rm -f "$LINK"; ln -s "$OPT/FinnDaemon-2.0" "$LINK"; ln -sfn /live/finn "$WS/bin/finn"; rm -f "${LA:?}"/*
+inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17 --calendar 'screener-run=*-*-* 18:30'; rc=$?
+check "another version is live on the symlink: it is not flipped, the Workstation links and the job agents are not touched, exit 0" '[ $rc -eq 0 ] && [ "$(readlink "$LINK")" = "$OPT/FinnDaemon-2.0" ] && [ "$(readlink "$WS/bin/finn")" = /live/finn ] && [ -z "$(ls "$LA")" ] && ! grep -q "^launchctl bootstrap" "$CALLS" && grep -q "NOT replaced" "$T/out"'
+# 2: a failing step stops the install
+fresh
+FAIL_PIP=1 inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
+check "a failing pip install stops the install with a non-zero exit and names the command; nothing after it ran" '[ $rc -ne 0 ] && grep -q "failed (exit 1)" "$T/out" && ! grep -q "^Predictor setup.sh" "$LOG" && ! grep -q "^done" "$T/out"'
+# 7: a relative backup dir is made absolute for the job
+fresh; mkdir -p "$T/cwd"
+( cd "$T/cwd" && host bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" --backup-dir ./relbk jobs install 'backup=*-*-* 03:00' ) > "$T/out" 2>&1; rc=$?
+check "a relative --backup-dir is canonicalised before it goes into the plist" '[ $rc -eq 0 ] && [ "$(pq "$LA/finndaemon.backup.plist" "d.ProgramArguments[-3]")" = "$T/cwd/relbk" ]'
+STUB_BOOTSTRAP_FAIL=1 host bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" jobs install 'hub-track=*-*-* 03:30' > "$T/out" 2>&1; rc=$?
+check "a launchctl bootstrap failure of a job returns non-zero" '[ $rc -ne 0 ] && grep -q "bootstrap failed" "$T/out"'
+# 3, 4, 5: PostgreSQL step
+fresh; brewpg 17; mkdir -p "$SRV/var/run" "$SRV/etc/secrets/"{datafeeder,registrar-hub,desk,desk-intake}; chmod -R 700 "$SRV/etc"
+for c in DataFeeder Registrar; do mkdir -p "$SRV/lib/$c/scripts"; echo "-- stub" > "$SRV/lib/$c/scripts/create_pg_role.sql"; done
+printf '#!/bin/sh\necho "keg-psql $*" >> "$CALLS"\n' > "$BREWP/opt/postgresql@17/bin/psql"; chmod +x "$BREWP/opt/postgresql@17/bin/psql"
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; rc=$?
+check "roles uses the keg-only psql of the formula, and records a server it started (marker) so finndaemon stop will stop it" '[ $rc -eq 0 ] && grep -q "^keg-psql " "$CALLS" && [ -f "$SRV/var/run/postgres.started" ]'
+rm -f "$SRV/var/run/postgres.started"; : > "$T/pgup"
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1
+check "a server that was already up gets no marker" '[ ! -f "$SRV/var/run/postgres.started" ]'
+brewpg; rm -f "$T/pgup"
+host bash "$ROOT/deploy/macos_pg.sh" --dry-run --srv "$SRV" --lib "$SRV/lib" roles > "$T/out" 2>&1; rc=$?
+check "--dry-run without any PostgreSQL does not die: it prints the steps and the whole role plan" '[ $rc -eq 0 ] && grep -q "brew install postgresql@17" "$T/out" && grep -q "dbname=registrar_hub" "$T/out"'
+brewpg 17; mkdir -p "$BREWP/opt/postgresql@17/bin"; rm -f "$T/pgup"
+PSQL_FAIL_ROLE=registrar_ro host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components registrar-hub roles > "$T/out" 2>&1; rc=$?
+check "Hub: a password that does not confirm (role 3 of 5) leaves NO partial db.env, release.env or test.env" '[ $rc -ne 0 ] && [ ! -e "$SRV/etc/secrets/registrar-hub/db.env" ] && [ ! -e "$SRV/etc/secrets/registrar-hub/release.env" ] && [ -z "$(ls -A "$SRV/etc/secrets/registrar-hub")" ]'
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components registrar-hub roles > "$T/out" 2>&1; rc=$?
+check "Hub: the retry writes all three files complete (four DSNs in db.env, the release DSN in release.env), mode 600" '[ $rc -eq 0 ] && [ "$(grep -c "^REGISTRAR_" "$SRV/etc/secrets/registrar-hub/db.env")" = 4 ] && [ "$(grep -c "^REGISTRAR_" "$SRV/etc/secrets/registrar-hub/release.env")" = 1 ] && [ "$(mode_of "$SRV/etc/secrets/registrar-hub/db.env")" = 600 ]'
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components desk roles > "$T/out" 2>&1; cp "$SRV/etc/secrets/desk/pg_run.dsn" "$T/run.before"; : > "$CALLS"
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components desk roles > "$T/out" 2>&1; rc=$?
+check "Desk: a re-run resets no password (no set_password) and keeps both DSN files" '[ $rc -eq 0 ] && ! grep -q "set_password=1" "$CALLS" && cmp -s "$T/run.before" "$SRV/etc/secrets/desk/pg_run.dsn" && grep -q "no password was reset" "$T/out"'
+printf 'PGPORT=45433\n' > "$SP/etc/postgres.env"; : > "$CALLS"
+SUPO status postgres
+check "the supervisor uses the PostgreSQL port the install recorded (etc/postgres.env)" 'grep -q "^pg_isready .*-p 45433" "$CALLS"'
+rm -f "$SP/etc/postgres.env"
+# 8: proxy idempotent, foreign /v1/health listener
+mkdaemon Proxy finnproxy "$SP/var/proxy"; : > "$CALLS"
+SUPO start proxy; SUPO start proxy; rc=$?
+check "start twice on a Proxy (no port): the second start leaves it alone, no second bootstrap, no bootout" '[ $rc -eq 0 ] && grep -q "^proxy: already running" "$T/out" && [ "$(grep -c "^launchctl bootstrap" "$CALLS")" = 1 ] && ! grep -q "^launchctl bootout" "$CALLS"'
+SUPO stop proxy
+python3 -c "
+import http.server,json
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        b=json.dumps({'status':'degraded'}).encode(); self.send_response(200); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self,*a): pass
+http.server.HTTPServer(('127.0.0.1',$DATA_PORT),H).serve_forever()" & FOREIGN=$!
+sleep 1; : > "$CALLS"
+SUPO start data; rc=$?
+check "a foreign listener that answers /v1/health with a status is NOT taken for our daemon: FAIL, nothing started" '[ $rc -ne 0 ] && grep -q "^data: FAIL port $DATA_PORT is held by" "$T/out" && ! grep -q "finndaemon.data.plist" "$CALLS"'
+kill $FOREIGN 2>/dev/null; wait $FOREIGN 2>/dev/null
+# 9: PostgreSQL is not stopped under a service that would not stop
+: > "$T/pgup"; : > "$SP/var/run/postgres.started"; SUPO start events
+STUB_NOKILL=1 FINNDAEMON_WAIT_S=2 SUP stop events postgres > "$T/out" 2>&1; rc=$?
+check "stop: a service that did not stop keeps PostgreSQL running (and the marker)" '[ $rc -ne 0 ] && [ -e "$T/pgup" ] && [ -f "$SP/var/run/postgres.started" ] && grep -q "postgres: left running: a service above did not stop" "$T/out"'
+pid="$(cat "$SP/var/run/events.pid")"; kill "$pid" 2>/dev/null; sleep 1; rm -f "$LD_STATE"/finndaemon.events "$SP/var/run/events.pid" "$SP/var/run/postgres.started"
+# 10: loopback allowlist and colons in a prefix path
+mkdir -p "$T/lsof2"; printf '#!/bin/sh\nprintf "COMMAND PID USER FD TYPE DEVICE SIZE NODE NAME\\npython 1 me 5u IPv4 0 0 TCP 192.168.1.20:%%s (LISTEN)\\n" "$EVENTS_PORT"\n' > "$T/lsof2/lsof"; chmod +x "$T/lsof2/lsof"
+SUPO start events
+host env PATH="$T/lsof2:$T/bin:$PATH" FINNDAEMON_WS_PREFIX="$SW" bash "$ROOT/bin/finndaemon" --prefix "$SP" check events > "$T/out" 2>&1; rc=$?
+check "check: a listener on a LAN address is a FAIL (allowlist 127.0.0.1, ::1, localhost), not a PASS" '[ $rc -ne 0 ] && grep -q "^FAIL  events-bind .*192.168.1.20" "$T/out"'
+SUPO stop events
+ln -s "$SP" "$T/pre:fix"
+host env FINNDAEMON_WS_PREFIX="$SW" bash "$ROOT/bin/finndaemon" --prefix "$T/pre:fix" check events > "$T/out" 2>&1
+check "a colon in the prefix path does not skip the layout check" 'grep -q "layout-server" "$T/out"'
 
 echo
 echo "$pass passed, $fail failed"

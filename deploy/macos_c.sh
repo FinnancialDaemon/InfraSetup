@@ -21,7 +21,8 @@ DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; PROXY=0; CALS=
 die() { echo "setup (macOS mode C): $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 note() { echo "   $*"; }
-run() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@"; }
+run() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@" || die "failed (exit $?): $*"; }   # a failed step stops the install: nothing after it runs on a broken base
+runok() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@"; }   # a step whose failure is only reported
 while [ $# -gt 0 ]; do
   case "$1" in
     --mode) [ "${2:-}" = C ] || die "this path is --mode C"; shift ;;
@@ -44,6 +45,7 @@ PY="${PYTHON:-python3.12}"
 MF_ARGS=(); [ -z "$MF" ] || MF_ARGS=(--manifest "$MF")
 [ -z "$MF" ] || [ -f "$MF" ] || die "--manifest $MF: file not found"
 phys() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]).casefold())' "$1"; }
+BK="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$BK")"   # absolute: a job runs with another working directory
 bkp="$(phys "$BK")"
 for pfx in "$SRV" "$WS" "$LINK"; do
   pp="$(phys "$pfx")"
@@ -78,23 +80,26 @@ step "2. Stack manifest (component, repository, branch)"
 "$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} print || die "the manifest is invalid (above)"
 [ "$PROXY" = 1 ] || note "the Proxy line is not used: add --include proxy to install it"
 
+if [ "$DRY" -eq 0 ] && [ "$YES" -eq 0 ]; then printf 'Proceed with the install as described above (the next step may use sudo, only with --approve-sudo)? [y/N] '; read -r r </dev/tty; case "$r" in y|Y|yes) ;; *) die "stopped by you" ;; esac; fi
 step "3. Server prefix ($SRV): the one step that may need sudo"
-need_sudo=1; [ -d "$SRV" ] && [ -O "$SRV" ] && need_sudo=0
-[ -d "$OPT" ] && [ -w "$OPT" ] && need_sudo=0
 cur=""; [ -L "$LINK" ] && cur="$(readlink "$LINK")"
-if [ "$need_sudo" = 1 ]; then
-  note "owner step approved with --approve-sudo (after you read this): create the folder and give it to you, and point the symlink at it"
-  S=(sudo)
-else S=(); note "no sudo needed ($OPT is writable by you or the prefix is already yours)"; fi
-if [ "$need_sudo" = 1 ] && [ "$SUDO_OK" = 0 ]; then
-  echo "+ sudo install -d -o $ME -g $GRP $SRV"; echo "+ sudo ln -sfn $SRV $LINK"
-  [ "$DRY" -eq 1 ] || die "the sudo step needs your approval: read the two commands above, then re-run with --approve-sudo (--yes never approves sudo)"
+DEFER=0; { [ -n "$cur" ] && [ "$cur" != "$SRV" ]; } && DEFER=1
+opt_w=0; [ -d "$OPT" ] && [ -w "$OPT" ] && opt_w=1
+dir_sudo=1; { [ -d "$SRV" ] && [ -O "$SRV" ]; } || [ "$opt_w" = 1 ] && dir_sudo=0
+link_needed=0; [ "$DEFER" = 0 ] && [ "$cur" != "$SRV" ] && link_needed=1
+link_sudo=0; [ "$link_needed" = 1 ] && [ "$opt_w" = 0 ] && link_sudo=1
+if [ "$dir_sudo" = 1 ] || [ "$link_sudo" = 1 ]; then
+  note "owner step approved with --approve-sudo (after you read this): only the commands marked sudo below need it"
+else note "no sudo needed ($OPT is writable by you, or the prefix and its symlink are already in place)"; fi
+if { [ "$dir_sudo" = 1 ] || [ "$link_sudo" = 1 ]; } && [ "$SUDO_OK" = 0 ]; then
+  [ "$dir_sudo" = 0 ] || echo "+ sudo install -d -o $ME -g $GRP $SRV"
+  [ "$link_sudo" = 0 ] || echo "+ sudo ln -sfn $SRV $LINK"
+  [ "$DRY" -eq 1 ] || die "the sudo step needs your approval: read the commands above, then re-run with --approve-sudo (--yes never approves sudo)"
 else
-  run ${S[@]+"${S[@]}"} install -d -o "$ME" -g "$GRP" "$SRV" || die "could not create $SRV"
-  if [ -z "$cur" ] || [ "$cur" = "$SRV" ]; then run ${S[@]+"${S[@]}"} ln -sfn "$SRV" "$LINK" || die "could not make the symlink $LINK"
-  else note "$LINK points at $cur: not flipped by an install (./setup.sh upgrade --mode C does)"; fi
+  if [ "$dir_sudo" = 1 ]; then run sudo install -d -o "$ME" -g "$GRP" "$SRV"; else run install -d -o "$ME" -g "$GRP" "$SRV"; fi
+  if [ "$link_needed" = 1 ]; then if [ "$link_sudo" = 1 ]; then run sudo ln -sfn "$SRV" "$LINK"; else run ln -sfn "$SRV" "$LINK"; fi
+  elif [ "$DEFER" = 1 ]; then note "$LINK points at $cur (another version): not flipped, and nothing of that live install is touched: its Workstation links and job agents are left as they are; ./setup.sh upgrade --mode C switches"; fi
 fi
-if [ "$DRY" -eq 0 ] && [ "$YES" -eq 0 ]; then printf 'Proceed with the install as described above? [y/N] '; read -r r </dev/tty; case "$r" in y|Y|yes) ;; *) die "stopped by you" ;; esac; fi
 RT="$SRV"; [ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$SRV" ] && RT="$LINK"   # runtime paths in plists name the symlink when it is ours
 
 step "4. Layout (user-owned, no sudo): bin lib share etc var in both prefixes; secrets 700, files 600"
@@ -115,8 +120,8 @@ mkpart() {
 mkpart "$SRV" $SRVCOMPS
 mkpart "$WS" $WSCOMPS
 run install -m 644 "$ROOT/share/VERSION" "$SRV/share/VERSION"
-run install -m 644 "$ROOT/share/VERSION" "$WS/share/VERSION"
-for f in macos_preflight.sh macos_pg.sh manifest.sh supervisor.sh pgdemand.sh launchd.py layout.sh mkdsn.py pgrun.py backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py profile.py wslcheck.sh; do
+[ "$DEFER" = 1 ] || run install -m 644 "$ROOT/share/VERSION" "$WS/share/VERSION"
+for f in desk_create_pg_roles.sql macos_preflight.sh macos_pg.sh manifest.sh supervisor.sh pgdemand.sh launchd.py layout.sh mkdsn.py pgrun.py backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py profile.py wslcheck.sh; do
   [ -f "$HERE/$f" ] || continue; run install -m 755 "$HERE/$f" "$SRV/share/libexec/$f"
 done
 run install -m 644 "$ROOT/share/stack.manifest" "$SRV/share/stack.manifest"
@@ -132,6 +137,7 @@ if [ "$pgrc" -ne 0 ]; then
   else die "no Homebrew PostgreSQL: do the steps above yourself, or re-run with --approve-brew"; fi
 fi
 
+if [ "$DRY" -eq 0 ] && { [ -n "$PGV" ] || [ -n "$PGP" ]; }; then ( umask 077; { [ -z "$PGP" ] || echo "PGPORT=$PGP"; [ -z "$PGV" ] || echo "PG_VERSION=$PGV"; } > "$SRV/etc/postgres.env" ); fi   # the supervisor reads it
 step "6. Checkouts (one code checkout under $SRV/lib, from the manifest)"
 SYNC=(DataFeeder NewsFeeder EventHub Screener Registrar Desk Predictor Analysts); [ "$PROXY" = 0 ] || SYNC+=(Proxy)
 "$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} $([ "$DRY" -eq 0 ] || echo --dry-run) sync "$SRV/lib" "${SYNC[@]}" || die "a checkout failed (above): nothing after it was run"
@@ -174,7 +180,7 @@ mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" screener "$HV/scr
 echo "-- Registrar-Hub (S13, 8707; the Registrar checkout, plane hub)"
 venv "$L/Registrar" "[test]"
 run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
-run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
+runok env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
 echo "-- Predictor (S14, 8708)"
 must "$L/Predictor/pyproject.toml"
@@ -196,19 +202,22 @@ mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" analysts "$WV/ana
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" waker "$WV/analysts/secrets/waker.token" read,ack "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" eventhub-manual "$WV/analysts/secrets/eventhub-manual.token" publish manual local
 run install -d -m 750 "$WS/bin"
+if [ "$DEFER" = 1 ]; then note "another version is live on $LINK: the links in $WS/bin are NOT repointed (./setup.sh upgrade --mode C does)"; else
 for t in analysts finn; do
-  if [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Analysts/.venv/bin/$t $WS/bin/$t"; else ln -sfn "$L/Analysts/.venv/bin/$t" "$WS/bin/$t"; fi
-done
+  if [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Analysts/.venv/bin/$t $WS/bin/$t"; else ln -sfn "$L/Analysts/.venv/bin/$t" "$WS/bin/$t" || die "could not link $t"; fi
+done; fi
 echo "-- personal Registrar (W7): code and home only"
 run install -d -m 750 "$WV/registrar"
-if [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Registrar/.venv/bin/registrar $WS/bin/registrar"; else ln -sfn "$L/Registrar/.venv/bin/registrar" "$WS/bin/registrar"; fi
+if [ "$DEFER" = 1 ]; then :; elif [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Registrar/.venv/bin/registrar $WS/bin/registrar"; else ln -sfn "$L/Registrar/.venv/bin/registrar" "$WS/bin/registrar" || die "could not link registrar"; fi
 note "no database, roles or migrate for the personal Registrar: its role names equal the Hub's and one PostgreSQL role is never shared between a Server and a Workstation database (R2); QUESTION to the owner"
 note "Workstation Scheduler (W11): not built yet (design.md 5.2: to build); nothing to install"
 
 step "9. Service management (user-level launchd agents; started on demand by the supervisor)"
 SUP=("$HERE/supervisor.sh" --prefix "$RT" --ws-prefix "$WS"); [ "$DRY" -eq 0 ] || SUP+=(--dry-run)
-"${SUP[@]}" agents
-if [ "${#CALS[@]}" -gt 0 ]; then "${SUP[@]}" --backup-dir "$BK" jobs install "${CALS[@]}" || die "the jobs were not installed (above)"
+if [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh agents   (writes finndaemon.<component>.plist for each installed daemon into $SRV/share/launchd-user)"; else "${SUP[@]}" agents || die "the agent plists could not be written (above)"; fi
+if [ "${#CALS[@]}" -gt 0 ] && [ "$DEFER" = 1 ]; then note "another version is live: its job agents in ~/Library/LaunchAgents are NOT replaced; install your calendars with ./setup.sh upgrade --mode C"
+elif [ "${#CALS[@]}" -gt 0 ] && [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh jobs install ${CALS[*]}   (validated above; each becomes a StartCalendarInterval agent linked into $LA)"
+elif [ "${#CALS[@]}" -gt 0 ]; then "${SUP[@]}" --backup-dir "$BK" jobs install "${CALS[@]}" || die "the jobs were not installed (above)"
 else note "no --calendar given: no job is scheduled (Screener run/grade/drop, Predictor train/score, Hub ingest/track, Desk run and the backups stay manual until you give a calendar)"; fi
 
 step "10. What is yours to do next (nothing below was done or defaulted)"

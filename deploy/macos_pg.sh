@@ -51,16 +51,25 @@ case "$CMD" in
 esac
 # ---- roles ---------------------------------------------------------------------------------------------------------------------------------
 [ -n "$SRV" ] && [ -n "$LIB" ] || die "roles needs --srv PREFIX and --lib CODEDIR"
-[ -n "$INSTALLED" ] || { install_steps; die "no PostgreSQL to make roles in"; }
+if [ -z "$INSTALLED" ]; then
+  install_steps
+  if [ "$DRY" -eq 1 ]; then echo "(dry run) once PostgreSQL is installed the roles below would be made"; INSTALLED="$WANT"; USED="$WANT"; else die "no PostgreSQL to make roles in"; fi
+fi
 ADMIN="$(id -un)"; DEPLOY="$HERE"
-PSQLA=(psql -X -q -h localhost -p "$PORT" -U "$ADMIN" -d postgres -v ON_ERROR_STOP=1)
+# Homebrew's versioned postgresql@N formulae are keg-only: their psql is not on PATH
+PSQL=psql; [ -n "$BP" ] && [ -x "$BP/opt/postgresql@$USED/bin/psql" ] && PSQL="$BP/opt/postgresql@$USED/bin/psql"
+[ -z "$BP" ] || [ ! -d "$BP/opt/postgresql@$USED/bin" ] || PATH="$BP/opt/postgresql@$USED/bin:$PATH"
+PSQLA=("$PSQL" -X -q -h localhost -p "$PORT" -U "$ADMIN" -d postgres -v ON_ERROR_STOP=1)
+WAS_UP=0; "$HERE/pgdemand.sh" --backend brew --port "$PORT" status >/dev/null 2>&1 && WAS_UP=1
 run "${PGD[@]}" start || die "PostgreSQL did not start"
+# a server started here is recorded as ours, so `finndaemon stop` stops it and does not leave it running
+if [ "$WAS_UP" = 0 ] && [ "$DRY" -eq 0 ] && [ -d "$SRV/var/run" ]; then : > "$SRV/var/run/postgres.started"; fi
 ask_pw() {   # ask_pw ROLE DB: the password once more (hidden), proven by connecting; sets PW
   local tries=0 pw=""
   while [ "$tries" -lt 3 ]; do
     if [ -n "${INFRA_PG_PASSWORD:-}" ]; then pw="$INFRA_PG_PASSWORD"
     else printf 'Type the same password of role %s once more, hidden (it goes into a mode-600 DSN file): ' "$1" >&2; IFS= read -r -s pw </dev/tty; echo >&2; fi
-    if [ -n "$pw" ] && PGPASSWORD="$pw" psql -X -At -h localhost -p "$PORT" -U "$1" -d "$2" -c 'select 1' >/dev/null 2>&1; then PW="$pw"; return 0; fi
+    if [ -n "$pw" ] && PGPASSWORD="$pw" "$PSQL" -X -At -h localhost -p "$PORT" -U "$1" -d "$2" -c 'select 1' >/dev/null 2>&1; then PW="$pw"; return 0; fi
     echo "that password does not connect as role $1; try again" >&2; tries=$((tries + 1))
   done
   PW=""; return 1
@@ -79,33 +88,40 @@ one_role() {   # one_role COMPONENT PROJECT NAME: role and database NAME (the pr
     mkdsn "$n" --out "$sec/pg.dsn:$n" --out "$sec/pg-test.dsn:${n}_test"; echo "$proj: DSN files written (mode 600, not shown) in $sec"
   else echo "$proj: $sec/pg.dsn already exists (kept); grants re-asserted"; fi
 }
-hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, release.env, test.env
-  local db=registrar_hub sec="$SRV/etc/secrets/registrar-hub" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var tvar file
-  [ -f "$sec/db.env" ] && have=1
+hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, release.env, test.env (written together, only when all five passwords were confirmed)
+  local db=registrar_hub sec="$SRV/etc/secrets/registrar-hub" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var tvar file tmp
+  [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && [ -f "$sec/test.env" ] && have=1
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Registrar-Hub: psql will ask for the passwords of FIVE roles (hidden, each typed twice)"
   run "${PSQLA[@]}" -v "dbname=$db" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $db"
   run "${PSQLA[@]}" -v "dbname=${db}_test" -f "$script" || die "the DBA script failed for ${db}_test"
-  if [ "$have" = 1 ]; then echo "Registrar-Hub: $sec/db.env already exists (kept); grants re-asserted"; return 0; fi
+  if [ "$have" = 1 ]; then echo "Registrar-Hub: $sec/db.env, release.env and test.env already exist (kept); grants re-asserted"; return 0; fi
   if [ "$DRY" -eq 1 ]; then echo "(dry run) then each role's password is asked once more and written to $sec/db.env, release.env and test.env (mode 600)"; return 0; fi
+  tmp="$sec/.new.$$"; rm -rf "$tmp"; mkdir -m 700 "$tmp" || die "could not make $tmp"
+  [ -f "$sec/db.env" ] && echo "Registrar-Hub: a partial $sec/db.env from an earlier try is replaced only when all five passwords are confirmed"
   for r in registrar_owner:REGISTRAR_OWNER_DSN:REGISTRAR_TEST_OWNER_DSN:db.env registrar_app:REGISTRAR_DSN:REGISTRAR_TEST_APP_DSN:db.env \
            registrar_ro:REGISTRAR_RO_DSN:REGISTRAR_TEST_RO_DSN:db.env predictor_app:REGISTRAR_PREDICTOR_DSN:REGISTRAR_TEST_PREDICTOR_DSN:db.env \
            registrar_release:REGISTRAR_RELEASE_DSN:REGISTRAR_TEST_RELEASE_DSN:release.env; do
     role="${r%%:*}"; r="${r#*:}"; var="${r%%:*}"; r="${r#*:}"; tvar="${r%%:*}"; file="${r#*:}"
-    ask_pw "$role" "$db" || die "could not confirm the password for $role; re-run: it asks again"
-    mkdsn "$role" --env-out "$sec/$file:$var:$db" --env-out "$sec/test.env:$tvar:${db}_test"
+    ask_pw "$role" "$db" || { rm -rf "$tmp"; die "could not confirm the password for $role; nothing was written; re-run: it asks again"; }
+    mkdsn "$role" --env-out "$tmp/$file:$var:$db" --env-out "$tmp/test.env:$tvar:${db}_test"
   done
+  for file in db.env release.env test.env; do mv -f "$tmp/$file" "$sec/$file" || die "could not move $file"; done
+  rm -rf "$tmp"
   echo "Registrar-Hub: db.env, release.env and test.env written (mode 600, not shown) in $sec"
 }
 desk_roles() {
-  local db=desk script="$DEPLOY/desk_create_pg_roles.sql" sec="$SRV/etc/secrets/desk" isec="$SRV/etc/secrets/desk-intake" args
+  local db=desk script="$DEPLOY/desk_create_pg_roles.sql" sec="$SRV/etc/secrets/desk" isec="$SRV/etc/secrets/desk-intake" args have=0 pw=()
   args=(-v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run)
-  echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"
-  run "${PSQLA[@]}" -v "dbname=$db" "${args[@]}" -v set_password=1 -f "$script" || die "the Desk DBA script failed"
+  [ -f "$sec/pg_run.dsn" ] && [ -f "$isec/pg_intake.dsn" ] && have=1
+  if [ "$have" = 0 ] && { [ -f "$sec/pg_run.dsn" ] || [ -f "$isec/pg_intake.dsn" ]; }; then die "only one of $sec/pg_run.dsn and $isec/pg_intake.dsn exists (an earlier try stopped half way): remove it, then re-run (the passwords are asked again)"; fi
+  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"
+  run "${PSQLA[@]}" -v "dbname=$db" "${args[@]}" ${pw[@]+"${pw[@]}"} -f "$script" || die "the Desk DBA script failed"
   run "${PSQLA[@]}" -v "dbname=${db}_test" "${args[@]}" -f "$script" || die "the Desk DBA script failed for ${db}_test"
+  if [ "$have" = 1 ]; then echo "Desk: pg_run.dsn and pg_intake.dsn already exist (kept); no password was reset"; return 0; fi
   if [ "$DRY" -eq 1 ]; then echo "(dry run) then the password of desk_run is asked once more into $sec/pg_run.dsn and desk_intake's into $isec/pg_intake.dsn as DESK_PG_DSN_INTAKE=... (mode 600); pg_owner.dsn is NOT written (the DDL owner's connection stays yours)"; return 0; fi
   ask_pw desk_run "$db" || die "could not confirm the password for desk_run"; mkdsn desk_run --out "$sec/pg_run.dsn:$db"
   ask_pw desk_intake "$db" || die "could not confirm the password for desk_intake"; mkdsn desk_intake --env-out "$isec/pg_intake.dsn:DESK_PG_DSN_INTAKE:$db"
-  echo "Desk: pg_run.dsn and pg_intake.dsn written (mode 600, not shown); pg_owner.dsn is NOT written: make it yourself where you run the Desk's DDL"
+  echo "Desk: pg_run.dsn and pg_intake.dsn written (mode 600, not shown); pg_owner.dsn is NOT written: make it yourself where you run the Desk's DDL (its password was set in this run; desk_owner is yours)"
 }
 for c in $COMPS; do
   case "$c" in

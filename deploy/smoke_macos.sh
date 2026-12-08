@@ -42,7 +42,7 @@ except Exception: print("")')" = ready ]; then row PASS "$n health" "ready on $p
     case "$bind" in
       "") row FAIL "$n loopback" "no listener found on $p" ;;
       *"*:"*|*0.0.0.0*) row FAIL "$n loopback" "bound beyond loopback: $bind" ;;
-      *) badb=""; for b in $bind; do case "$b" in 127.0.0.1:*|"[::1]:"*) ;; *) badb="$badb $b" ;; esac; done
+      *) badb=""; for b in $bind; do case "$b" in 127.0.0.1:*|"[::1]:"*|localhost:*) ;; *) badb="$badb $b" ;; esac; done
          if [ -z "$badb" ]; then row PASS "$n loopback" "$bind"; else row FAIL "$n loopback" "not loopback only:$badb"; fi ;;
     esac
   else row FAIL "$n loopback" "lsof not found: cannot check"; fi

@@ -85,7 +85,7 @@ Settings that stay yours (unset means the component refuses and names the key; n
 - DataFeeder / NewsFeeder: symbols, providers, allowed domains, sources, contact.
 - Screener: profile (hash), run/grade/drop calendars, settings.
 - Registrar-Hub: `max_filing_lag_sessions`, `calendar_symbol`, `min_sample_size`, `confidence_level`, `bootstrap_seed`, `bootstrap_resamples`, the gate criteria `gate_*`.
-- Predictor: `min_sample_size`, `hub.url`, `hub.token_file`, `screener.url`, `screener.token_file`, `evaluation.train_months|test_months|step_months`, `holdout.start|end`, `http.timeout_s`, rate limit and lockout (`predictor config set|unset|show`, approved; see "not working yet").
+- Predictor: `min_sample_size`, `hub.url`, `hub.token_file`, `screener.url`, `screener.token_file`, `evaluation.train_months|test_months|step_months`, `holdout.start|end`, `http.timeout_s`, rate limit and lockout (`predictor config set|unset|show`).
 - Desk: `analyst_host`, `counsel_host`, `host.<role>.endpoint|command|workdir|time_limit_seconds|credential_file|credential_env|model`, `feeder_url.<DataFeeder|NewsFeeder|Screener|Registrar-Hub>`, `price_in_per_mtok.<vendor>`, `price_out_per_mtok.<vendor>`, budget pools, quotas, caps; the model credential file (mode 600 under `etc/secrets/desk/`), never written by a script.
 - Analysts: the launchers' model names, budget, timeout, the waker's limits, rules and launcher; the daily schedule.
 - Proxy (if installed): `proxy.toml`, certificate, allowed networks.
@@ -118,7 +118,7 @@ Old homes (`~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon`) ar
 - **The Desk has no host configured**: its `analyst_host` / `counsel_host` are unset, so a run refuses and names the key. Its database role script exists; the Desk's own migration/DDL step is the Desk's, run by you as the owner role (`pg_owner.dsn` is never written here).
 - **Personal Registrar has no database.** Its five role names equal the Registrar-Hub's, and one PostgreSQL role is never shared between a Server and a Workstation database; the Hub already owns those names in this cluster. Open question to the owner (a second cluster, or another scheme).
 - **Workstation Scheduler (W11) is not built** (design.md 5.2). **Workstation containers (5.1) are not built**; mode C runs natively, which the blueprint calls a development convenience.
-- **`predictor config set|unset|show` is approved but not in the Predictor build yet**: until it is, `train` and `score` refuse and name the key. The Predictor's `train` and `score` jobs have no schedule (yours, section 5).
+- **Predictor settings are yours and unset**: `predictor config set|unset|show` exists on the `build-predictor` branch, but the installer sets no key, so `train` and `score` refuse and name the first missing key until you set them. The Predictor's `train` and `score` jobs have no schedule (yours, section 5).
 - **EventHub kinds and tokens first**: the Hub relay and the Screener cannot publish until the kinds are registered and the publish tokens exist (section 4).
 - **TimescaleDB is not installed** on this Mac; DataFeeder uses plain PostgreSQL tables.
 - **Nothing here has run on a real Mac**: sudo, `brew`, `launchctl bootstrap gui/<uid>`, Homebrew's `pg_ctl`, the launchd calendar behaviour, and each component's real `install.sh`/`setup.sh` on the v2.1 branches are exercised only by stubs. Run the dry run, then the install, one stage at a time, and report what differs.
