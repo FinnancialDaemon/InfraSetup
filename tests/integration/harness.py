@@ -363,9 +363,9 @@ def last_session_before_today(today: date | None = None) -> date:
     return d
 
 
-# Dates the seeded calendar treats as closed (so the synthetic history has no bar there). Only the two US market holidays that
-# fall in the default look-back window; the Screener profile lists the same two as holidays.
-HOLIDAYS = (date(2026, 9, 7), date(2026, 11, 26))
+# Dates the seeded calendar treats as closed (so the synthetic history has no bar there): the 2026 NYSE full-day holidays, listed in the
+# Screener profile too.
+HOLIDAYS = tuple(date(2026, m, d) for m, d in ((1, 1), (1, 19), (2, 16), (4, 3), (5, 25), (6, 19), (7, 3), (9, 7), (11, 26), (12, 25)))
 
 
 def sessions(end: date, n: int) -> list[date]:
@@ -505,3 +505,31 @@ def seed_quote(comp: Comp, symbol: str, price: float, prev_close: float, ts: str
         con.commit()
     finally:
         con.close()
+
+
+def seed_future_bars(comp: Comp, symbols: list[str], past_days: list[date], future_days: list[date], ingest_time: datetime) -> None:
+    """Synthetic bars for sessions AFTER `past_days`, continuing the same seeded walk, arriving now (ingest_time = `ingest_time`)."""
+    con = sqlite3.connect(comp.home / "instances" / "default" / "market.db", timeout=30)
+    ing = ingest_time.isoformat()
+    try:
+        for sym in symbols:
+            for ts, o, h, l, c, v in synthetic_bars(sym, list(past_days) + list(future_days))[len(past_days):]:
+                con.execute("INSERT OR REPLACE INTO bars (symbol, timeframe, ts, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?,?)",
+                            (sym, "1d", ts, o, h, l, c, v))
+                con.execute("INSERT INTO bars_log (symbol, timeframe, ts, ingest_time, source, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (sym, "1d", ts, ing, "synthetic", o, h, l, c, v))
+        con.commit()
+    finally:
+        con.close()
+
+
+def registrar_at(comp: Comp, at: datetime, *args: str, timeout: int = 120) -> Result:
+    """Run the Registrar-Hub's own CLI (`registrar.cli.main`, plane hub) with the Registrar's application clock frozen at `at` (UTC), the
+    way its own tests simulate time. There is no clock flag on the CLI; the database's ingest_time stays real, the DataFeeder is asked
+    `asof=at`, so only bars known at `at` are visible (the bars' ingest_time are seeded one evening after each session)."""
+    code = ("import sys\nfrom datetime import datetime\nfrom registrar import clock, cli\n"
+            "at = datetime.fromisoformat(sys.argv[1])\n"
+            "with clock.frozen(at):\n    sys.exit(cli.main(['--plane', 'hub'] + sys.argv[2:]))\n")
+    p = subprocess.run([str(python_of(comp.spec.repo)), "-c", code, at.isoformat(), *args], capture_output=True, text=True, timeout=timeout,
+                       env=comp.full_env(), cwd=str(comp.root))
+    return Result(p.returncode, p.stdout, p.stderr)

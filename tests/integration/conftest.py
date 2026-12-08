@@ -44,7 +44,7 @@ class World:
         self.pg: H.Pg | None = None
         self.c: dict[str, H.Comp] = {}
         self.session = H.last_session_before_today()
-        self.days = H.sessions(self.session, 90)
+        self.days = H.sessions(self.session, 200)
         self.tokens: dict[str, Path] = {}        # "<component>" -> a read token file of the test client
         self.tmp_finn = tmp / "finn"
 
@@ -172,7 +172,7 @@ class World:
         body["note"] = "integration test profile: TEST values, not a recommendation"
         body["name"] = "it_profile"
         body["eod"].update({"benchmark": "SPY", "completeness_pct": 95, "not_before_ny": "17:00", "min_bars": 60})
-        body["snapshot"]["holidays"] = sorted({d.isoformat() for d in H.HOLIDAYS} | {"2026-12-25"})
+        body["snapshot"]["holidays"] = sorted(d.isoformat() for d in H.HOLIDAYS)
         st = body["pipelines"]["swing"]["strategies"][0]
         st.update({"name": "liquid", "filters": [{"field": "avg_dollar_volume", "op": ">=", "value": "1000000"}],
                    "rank_by": {"field": "rel_volume", "order": "desc"}, "max_ideas": 3})
@@ -268,9 +268,8 @@ class World:
         return out
 
 
-@pytest.fixture(scope="session")
-def world(tmp_path_factory):
-    tmp = Path(os.path.realpath(tmp_path_factory.mktemp("fi")))      # physical path: the services refuse a symlinked ancestor
+def _world(tmp_path_factory, label):
+    tmp = Path(os.path.realpath(tmp_path_factory.mktemp(label)))      # physical path: the services refuse a symlinked ancestor
     w = World(tmp)
     try:
         w.build()
@@ -279,6 +278,18 @@ def world(tmp_path_factory):
         w.shutdown()
         left = w.leaks()
         assert not left, f"leaked processes: {left}"
+
+
+@pytest.fixture(scope="session")
+def world(tmp_path_factory):
+    """Layers 1 and 2: the shared throwaway world."""
+    yield from _world(tmp_path_factory, "fi")
+
+
+@pytest.fixture(scope="session")
+def world_wf(tmp_path_factory):
+    """Layers 3 and 4: a SECOND, separate throwaway world (own PostgreSQL, homes, ports), so the workflow tests may mutate state freely."""
+    yield from _world(tmp_path_factory, "wf")
 
 
 @pytest.fixture(scope="session")
@@ -317,3 +328,10 @@ def audit_rows(comp: H.Comp, user: str) -> list:
     r = comp.token("audit", "--user", user, "--json")
     assert r.rc == 0, H.scrub(r.err)
     return json.loads(r.out)
+
+
+@pytest.fixture(scope="session")
+def chain(world_wf):
+    """The Server chain run once on the layer 3/4 world (see chain.py)."""
+    import chain as chain_mod
+    return chain_mod.run_chain(world_wf)
