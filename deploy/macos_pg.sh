@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
 # PostgreSQL for the macOS install (mode C): Homebrew postgresql@N, its normal cluster, left untouched. We only create databases and roles in it.
-#   macos_pg.sh [--dry-run] [--approve-brew] [--pg-version N] [--port N] --srv PREFIX --lib CODEDIR [--components "A B ..."] detect | install | roles
+#   macos_pg.sh [--dry-run] [--approve-brew] [--pg-version N] [--port N] --srv PREFIX [--ws WSPREFIX] --lib CODEDIR [--components "A B ..."] detect | install | roles
 #   detect   the Homebrew PostgreSQL formula in use (an installed one wins), or the owner's install steps when there is none (nothing is installed)
 #   install  `brew install postgresql@N` ONLY with --approve-brew; without it the steps are printed and nothing runs
 #   roles    start the server on demand if it is down (pgdemand.sh, no brew services), then per component the project's own scripts/create_pg_role.sql
 #            as the Homebrew superuser (you); the passwords are typed at psql's hidden prompt, asked once more to write the DSN file, never printed.
 #            DSN files go to PREFIX/etc/secrets/<component>/ (mode 600, user-owned; an existing file is kept). Components: datafeeder newsfeeder screener
-#            predictor registrar-hub desk. The personal Registrar is NOT made here (its roles would collide with the Hub's in one cluster, R2).
+#            predictor registrar-hub desk registrar-personal. The personal Registrar (the Workstation's) gets its OWN database registrar_personal and its
+#            own five roles registrar_personal_owner|app|ro|release|predictor in the SAME cluster (the Registrar's role script with
+#            -v role_prefix=registrar_personal): roles are cluster-wide and the Hub already owns the plain names. DSN files in WSPREFIX/etc/secrets/registrar/:
+#            db.env (REGISTRAR_OWNER_DSN REGISTRAR_DSN REGISTRAR_RO_DSN REGISTRAR_PREDICTOR_DSN) and release.env (REGISTRAR_RELEASE_DSN only), mode 600,
+#            never overwritten. No second cluster, no _test database; `registrar migrate` is not run here.
 # Bash 3.2 compatible. Test hooks: INFRA_PG_PASSWORD (a password for the prompts), INFRA_UNAME_S.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-DRY=0; APPROVE=0; PGV=""; PORT="${PGPORT:-5432}"; SRV=""; LIB=""; COMPS="datafeeder newsfeeder screener predictor registrar-hub desk"; CMD=""
+DRY=0; APPROVE=0; PGV=""; PORT="${PGPORT:-5432}"; SRV=""; WS="${FINNDAEMON_WS_PREFIX:-$HOME/FinnDaemon}"; LIB=""; COMPS="datafeeder newsfeeder screener predictor registrar-hub desk registrar-personal"; CMD=""
 die() { echo "macos_pg: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;; --approve-brew) APPROVE=1 ;;
     --pg-version) PGV="${2:-}"; shift ;; --port) PORT="${2:-}"; shift ;;
-    --srv) SRV="${2:-}"; shift ;; --lib) LIB="${2:-}"; shift ;; --components) COMPS="${2:-}"; shift ;;
+    --srv) SRV="${2:-}"; shift ;; --ws) WS="${2:-}"; shift ;; --lib) LIB="${2:-}"; shift ;; --components) COMPS="${2:-}"; shift ;;
     detect|install|roles) CMD="$1" ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
   shift
@@ -109,6 +113,26 @@ hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, 
   rm -rf "$tmp"
   echo "Registrar-Hub: db.env, release.env and test.env written (mode 600, not shown) in $sec"
 }
+personal_roles() {   # the personal Registrar: database registrar_personal and five roles registrar_personal_* in the SAME cluster; db.env and release.env in the Workstation prefix
+  local db=registrar_personal pre=registrar_personal sec="$WS/etc/secrets/registrar" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var file tmp
+  [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && have=1
+  [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the Registrar checkout must exist first"
+  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "personal Registrar: psql will ask for the passwords of FIVE roles ${pre}_* (hidden, each typed twice), in database $db of the existing cluster on port $PORT"
+  run "${PSQLA[@]}" -v "dbname=$db" -v "role_prefix=$pre" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $db"
+  if [ "$have" = 1 ]; then echo "personal Registrar: $sec/db.env and release.env already exist (kept, never overwritten); grants re-asserted. registrar migrate is not run here"; return 0; fi
+  if [ "$DRY" -eq 1 ]; then echo "(dry run) then each role's password is asked once more and written to $sec/db.env and release.env (mode 600); registrar migrate is not run here"; return 0; fi
+  [ -d "$sec" ] || ( umask 077; mkdir -p "$sec" ) || die "could not make $sec"
+  tmp="$sec/.new.$$"; rm -rf "$tmp"; mkdir -m 700 "$tmp" || die "could not make $tmp"
+  [ -f "$sec/db.env" ] && echo "personal Registrar: a partial $sec/db.env from an earlier try is replaced only when all five passwords are confirmed"
+  for r in owner:REGISTRAR_OWNER_DSN:db.env app:REGISTRAR_DSN:db.env ro:REGISTRAR_RO_DSN:db.env predictor:REGISTRAR_PREDICTOR_DSN:db.env release:REGISTRAR_RELEASE_DSN:release.env; do
+    role="${pre}_${r%%:*}"; r="${r#*:}"; var="${r%%:*}"; file="${r#*:}"
+    ask_pw "$role" "$db" || { rm -rf "$tmp"; die "could not confirm the password for $role; nothing was written; re-run: it asks again"; }
+    mkdsn "$role" --env-out "$tmp/$file:$var:$db"
+  done
+  for file in db.env release.env; do mv -f "$tmp/$file" "$sec/$file" || die "could not move $file"; done
+  rm -rf "$tmp"
+  echo "personal Registrar: db.env and release.env written (mode 600, not shown) in $sec; database $db, roles ${pre}_owner|app|ro|release|predictor; registrar migrate is not run here"
+}
 desk_roles() {
   local db=desk script="$DEPLOY/desk_create_pg_roles.sql" sec="$SRV/etc/secrets/desk" isec="$SRV/etc/secrets/desk-intake" args have=0 pw=()
   args=(-v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run)
@@ -131,7 +155,7 @@ for c in $COMPS; do
     predictor) one_role predictor Predictor predictor ;;
     registrar-hub) hub_roles ;;
     desk) desk_roles ;;
+    registrar-personal) personal_roles ;;
     *) die "unknown component '$c'" ;;
   esac
 done
-echo "personal Registrar: no database is made here: its roles (registrar_owner, registrar_app ...) have the same names as the Hub's and one PostgreSQL role is never shared between a Server database and a Workstation database (QUESTION to the owner: a second cluster, or another scheme)"

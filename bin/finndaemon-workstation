@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# finndaemon-workstation: start, stop and see the status of the WORKSTATION services of this install. Its FIRST output line is always: WORKSTATION
+#
+#   finndaemon-workstation start  [SERVICE...]     start (default: the whole Workstation set)
+#   finndaemon-workstation stop   [SERVICE...]     stop (default: the whole Workstation set)
+#   finndaemon-workstation status [SERVICE...]     state of each (exit 1 when something is down)
+#   finndaemon-workstation check  [SERVICE...]     the operational check
+#   finndaemon-workstation logs   [SERVICE] [-n N] the last N log lines of one service (default 50), or of each service of the set
+#
+# The Workstation set: postgres (the personal Registrar database lives in the PostgreSQL service), events-local (the private EventHub, 8714), waker,
+# operator-tools (the finn commands: no daemon). Only those that exist as finndaemon services are passed to finndaemon; the others are reported by
+# name and skipped. The Server's services are started with finndaemon-server, never from here.
+# This is a thin wrapper over `finndaemon` (same directory, else $FINNDAEMON_PREFIX/bin, else /opt/FinnDaemon/bin; or FINNDAEMON_BIN): it adds no logic
+# of its own about services, sudo or secrets, and finndaemon itself is unchanged. A service this finndaemon does not know is reported, not hidden.
+# Bash 3.2 compatible.
+set -u
+ROLE=WORKSTATION; OTHER=finndaemon-server; ME=finndaemon-workstation
+MINE="postgres events-local waker operator-tools"
+THEIRS="events data news screener registrar-hub predictor desk proxy"
+echo "$ROLE"
+
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+die() { echo "$ME: $*" >&2; exit 2; }
+# finndaemon, through any chain of symlinks of this script
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in /*) SELF="$LINK" ;; *) SELF="$(dirname "$SELF")/$LINK" ;; esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd)"
+FD="${FINNDAEMON_BIN:-}"
+if [ -z "$FD" ]; then
+  for c in "$HERE/finndaemon" ${FINNDAEMON_PREFIX:+"$FINNDAEMON_PREFIX/bin/finndaemon"} "${INFRA_OPT_ROOT:-/opt}/FinnDaemon/bin/finndaemon"; do
+    [ -x "$c" ] && { FD="$c"; break; }
+  done
+fi
+VERB="${1:-}"
+case "$VERB" in
+  -h|--help) usage; exit 0 ;;
+  start|stop|status|check|logs) shift ;;
+  "") usage >&2; exit 2 ;;
+  *) echo "$ME: unknown command '$VERB' (start|stop|status|check|logs)" >&2; usage >&2; exit 2 ;;
+esac
+[ -n "$FD" ] || die "finndaemon not found (looked next to this script, in \$FINNDAEMON_PREFIX/bin and in ${INFRA_OPT_ROOT:-/opt}/FinnDaemon/bin; or set FINNDAEMON_BIN)"
+# the supervisor (macOS modes B and C) knows postgres and events-local; the older finndaemon knows the waker and runs PostgreSQL through `pg`
+FDP="$(cd "$(dirname "$FD")/.." 2>/dev/null && pwd)"
+SUP=0
+if [ -n "${FINNDAEMON_PREFIX:-}" ] || { [ -f "$FDP/share/libexec/supervisor.sh" ] && [ -d "$FDP/var/run" ]; }; then SUP=1; fi
+if [ "$SUP" = 1 ]; then KNOWN="postgres events events-local data news screener registrar-hub predictor desk proxy"
+else KNOWN="postgres events data news screener predictor registrar-hub desk proxy waker"; fi
+why() {   # why NAME: why this finndaemon does not know it
+  case "$1" in
+    operator-tools) echo "the Operator Tools are the finn commands, not a service" ;;
+    waker) echo "no waker entry in this install's supervisor" ;;
+    events-local) echo "no supervisor in this install, so no private EventHub entry" ;;
+    *) echo "not a service of this install" ;;
+  esac
+}
+has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
+# the services asked for (named, or the whole set); a name of the other role or of nowhere is refused before anything runs
+pick() {   # pick NAME...: sets SEL (in the set's order)
+  local n; SEL=""
+  for n in "$@"; do
+    has "$MINE" "$n" || { has "$THEIRS" "$n" && die "$n belongs to the other role: use $OTHER"; die "unknown service '$n' ($MINE)"; }
+  done
+  if [ $# -eq 0 ]; then SEL="$MINE"; else SEL="$*"; fi
+}
+split() {   # split: KN = the selection finndaemon knows, UNK = the rest (each reported)
+  local n; KN=""; UNK=""
+  for n in $SEL; do if has "$KNOWN" "$n"; then KN="$KN $n"; else UNK="$UNK $n"; fi; done
+  for n in $UNK; do echo "$n: finndaemon does not know it here ($(why "$n")): skipped"; done
+}
+RC=0
+fd() { "$FD" "$@" || RC=1; }
+unit_of() { case "$1" in events) echo finndaemon-eventhub ;; data) echo finndaemon-datafeeder ;; news) echo finndaemon-newsfeeder ;; *) echo "finndaemon-$1" ;; esac; }
+
+if [ "$VERB" = logs ]; then
+  S=""; N=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -n) N="${2:-}"; [ $# -ge 2 ] || die "-n takes a number"; shift ;;
+      -*) die "unknown option $1" ;;
+      *) [ -z "$S" ] || die "logs takes one service"; S="$1" ;;
+    esac
+    shift
+  done
+  if [ -n "$N" ]; then case "$N" in *[!0-9]*) die "-n takes a number" ;; esac; fi
+  logone() {   # logone SERVICE
+    if [ "$SUP" = 1 ]; then if [ -n "$N" ]; then fd logs "$1" -n "$N"; else fd logs "$1"; fi
+    else echo "this finndaemon has no logs command (no --prefix install): journalctl -u $(unit_of "$1") -n ${N:-50} --no-pager"; fi
+  }
+  if [ -n "$S" ]; then
+    pick "$S"
+    if [ "$S" = postgres ]; then echo "postgres: its log is the PostgreSQL server log, not a finndaemon log: see: $(basename "$FD") pg status"; exit 0; fi
+    SEL="$S"; split
+    for s in $KN; do logone "$s"; done
+    exit "$RC"
+  fi
+  pick; split
+  for s in $KN; do [ "$s" = postgres ] && continue; echo "== $s"; logone "$s"; done
+  exit "$RC"
+fi
+
+pick "$@"; split
+[ "$ROLE" = WORKSTATION ] && [ "$VERB" = stop ] && has "$KN" postgres && echo "note: PostgreSQL also serves the Server components when both run on this machine (mode C): stopping it stops their database too"
+if [ "$SUP" = 1 ]; then
+  [ -z "$KN" ] || fd "$VERB" $KN
+else
+  PG=0; has "$KN" postgres && PG=1
+  REST=""; for s in $KN; do [ "$s" = postgres ] || REST="$REST $s"; done
+  case "$VERB" in
+    start) [ "$PG" = 0 ] || fd pg start; [ -z "$REST" ] || fd start $REST ;;
+    stop) [ -z "$REST" ] || fd stop $REST; [ "$PG" = 0 ] || fd pg stop ;;
+    status) [ "$PG" = 0 ] || fd pg status; [ -z "$REST" ] || fd status $REST ;;
+    check) [ -z "$REST" ] || fd check $REST ;;
+  esac
+fi
+exit "$RC"

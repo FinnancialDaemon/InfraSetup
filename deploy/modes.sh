@@ -185,7 +185,7 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   plan_add install -d -m 751 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"   # 751: the desk and sysop users traverse var to their own folders (their folders stay 750/700)
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/run"
   plan_add install -d -m 751 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/log"
-  [ -z "$OFFBOX_CMD" ] || plan_add install -d -m 710 -o "$SVC_USER" -g "$SVC_USER" "$PFX/etc/secrets/backup"
+  plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$PFX/etc/secrets/backup"   # always: offbox.cmd (600) is the owner's file, the installer never creates it without --offbox-cmd
   for c in $(modes_srv_comps); do
     if [ "$c" = desk ]; then
       plan_add install -d -m 700 -o "$DESK_USER" -g "$DESK_USER" "$PFX/etc/secrets/desk"   # the run job's credential files only
@@ -226,7 +226,7 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
     [ "$DEFER_LINKS" = 1 ] || plan_add ln -sfn "$SRV_LINK/share/sudoers/finndaemon-sysop" "$SUDOERS_DIR/finndaemon-sysop"
   fi
   plan_add install -m 644 -o root -g "$ROOT_GRP" "$INFRA_DIR/share/VERSION" "$PFX/share/VERSION"
-  for c in finndaemon findaemon; do plan_add install -m 755 -o root -g "$ROOT_GRP" "$INFRA_DIR/bin/$c" "$PFX/bin/$c"; done
+  for c in finndaemon findaemon finndaemon-server; do plan_add install -m 755 -o root -g "$ROOT_GRP" "$INFRA_DIR/bin/$c" "$PFX/bin/$c"; done   # mode A: the Server script
   for c in backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py pgrun.py mkdsn.py layout.sh; do plan_add install -m 755 -o root -g "$ROOT_GRP" "$DEPLOY_DIR/$c" "$LIBDIR/$c"; done
   if [ "$SKIP_PR" -eq 0 ]; then
     { printf '#!/bin/sh\n# the Predictor resolves its home as $FINNDAEMON_HOME/predictor\nFINNDAEMON_HOME="${FINNDAEMON_HOME:-'; printf '%q' "$SRV_LINK/var"; printf '}" exec '; printf '%q' "$SRV_LINK/lib/Predictor/.venv/bin/predictor"; printf ' "$@"\n'; } > "$WORK/predictor.launcher"
@@ -246,8 +246,8 @@ modes_seal() {   # the last step of a mode A install: bin lib share are root:$RO
   local c
   for c in $(modes_srv_comps) desk-intake backup sysop; do
     [ -d "$PFX/etc/secrets/$c" ] || [ "$DRY" = 1 ] || continue
-    case "$c" in desk-intake) [ "$SKIP_DK" -eq 0 ] || continue ;; backup) [ -n "$OFFBOX_CMD" ] || continue ;; sysop) [ "$SKIP_S11" -eq 0 ] || continue ;; esac
-    case "$c" in desk|sysop) plan_add chmod 700 "$PFX/etc/secrets/$c" ;; *) plan_add chmod 710 "$PFX/etc/secrets/$c" ;; esac
+    case "$c" in desk-intake) [ "$SKIP_DK" -eq 0 ] || continue ;; sysop) [ "$SKIP_S11" -eq 0 ] || continue ;; esac
+    case "$c" in desk|sysop|backup) plan_add chmod 700 "$PFX/etc/secrets/$c" ;; *) plan_add chmod 710 "$PFX/etc/secrets/$c" ;; esac
   done
   plan_add chown -R root:$ROOT_GRP "$PFX/bin" "$PFX/lib" "$PFX/share"
   plan_add chmod -R go-w "$PFX/bin" "$PFX/lib" "$PFX/share"
@@ -281,6 +281,9 @@ modes_user_part() {   # modes_user_part PREFIX COMPONENT:HOME...: folders with m
   done
   run install -m 644 "$INFRA_DIR/share/VERSION" "$pfx/share/VERSION"
   local f; for f in finndaemon findaemon; do run install -m 755 "$INFRA_DIR/bin/$f" "$pfx/bin/$f"; done
+  # B: the Workstation script; C: the Server script in the Server prefix and the Workstation script in the Workstation prefix
+  if [ "$pfx" = "$WS_PREFIX" ]; then run install -m 755 "$INFRA_DIR/bin/finndaemon-workstation" "$pfx/bin/finndaemon-workstation"
+  else run install -m 755 "$INFRA_DIR/bin/finndaemon-server" "$pfx/bin/finndaemon-server"; fi
 }
 modes_user_layout() {   # B and C: after the summary, before any component
   [ "$IMODE" = B ] || [ "$IMODE" = C ] || return 0
@@ -293,6 +296,7 @@ modes_user_layout() {   # B and C: after the summary, before any component
   if [ "$IMODE" = C ]; then
     specs=(); for c in $(modes_srv_comps); do specs+=("$c:$FD_HOME/$c"); done
     modes_user_part "$SRV_PREFIX" ${specs[@]+"${specs[@]}"}
+    run install -d -m 700 "$SRV_PREFIX/etc/secrets/backup"   # the owner's offbox.cmd (600) goes here; never created by this installer
   fi
 }
 
@@ -316,7 +320,7 @@ modes_user_units() {   # modes B and C on Linux and WSL2: systemctl --user units
       -e 's#^WantedBy=finndaemon.target#WantedBy=default.target#' -e '/^PartOf=finndaemon.target/d' "$out"; rm -f "$out.bak"
     files="$files $f"
   done
-  [ -n "$files" ] || { note "no unit to link"; return 0; }
+  if [ -z "$files" ]; then note "no unit to link"; modes_ws_jobs; return 0; fi
   local lpfx="$pfx"; [ "$IMODE" = C ] && lpfx="$SRV_LINK"   # the link names the symlink, so an upgrade that flips it switches the units
   run install -d -m 755 "$pfx/share/systemd-user"
   for f in $files; do run install -m 644 "$WORK/units-user/$f" "$pfx/share/systemd-user/$f"; done
@@ -326,6 +330,36 @@ modes_user_units() {   # modes B and C on Linux and WSL2: systemctl --user units
     run systemctl --user daemon-reload
   fi
   note "linked, not enabled or started: nothing runs until you enable it (systemctl --user enable --now NAME). To survive logout run, yourself:  loginctl enable-linger $(id -un)   (WSL2: needs systemd enabled; NOT VERIFIED)"
+  modes_ws_jobs
+}
+modes_ws_jobs() {   # --calendar NAME=EXPR (Linux and WSL2, modes B and C): a user service and timer per Workstation job the owner gave a calendar for; no default exists
+  [ -n "${WS_CALS:-}" ] || return 0
+  local c n e cmd envs f files="" reg fin lib
+  lib="$FEEDERS_DIR"; [ "$IMODE" != C ] || lib="$(modes_swap_prefix "$FEEDERS_DIR")"   # mode C: through the symlink, so an upgrade flip switches the code
+  reg="$lib/Registrar/.venv/bin/registrar"; fin="$lib/Analysts/.venv/bin/finn"
+  step "E2. Workstation job timers (systemd --user, in $WS_PREFIX/share/systemd-user; only the calendars you gave)"
+  mkdir -p "$WORK/units-ws"
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    n="${c%%=*}"; e="${c#*=}"
+    case "$n" in
+      personal-label) cmd="$reg label"; envs="Environment=REGISTRAR_HOME=$RG_HOME" ;;
+      personal-track) cmd="$reg track"; envs="Environment=REGISTRAR_HOME=$RG_HOME" ;;
+      submissions-poll) cmd="$fin submissions poll"; envs="Environment=FINN_AGENT_ROLE=scheduler"; [ -z "${FINN_HOME:-}" ] || envs="$envs
+Environment=FINN_HOME=$FINN_HOME" ;;
+    esac
+    printf '[Unit]\nDescription=FinnancialDaemon Workstation job %s\n\n[Service]\nType=oneshot\n%s\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nExecStart=%s\n' "$n" "$envs" "$cmd" > "$WORK/units-ws/finndaemon-$n.service"
+    printf '[Unit]\nDescription=FinnancialDaemon Workstation job %s schedule (set by you)\n\n[Timer]\nOnCalendar=%s\nPersistent=false\n\n[Install]\nWantedBy=timers.target\n' "$n" "$e" > "$WORK/units-ws/finndaemon-$n.timer"
+    files="$files finndaemon-$n.service finndaemon-$n.timer"
+  done <<EOCAL
+$WS_CALS
+EOCAL
+  run install -d -m 755 "$WS_PREFIX/share/systemd-user"
+  for f in $files; do run install -m 644 "$WORK/units-ws/$f" "$WS_PREFIX/share/systemd-user/$f"; done
+  for f in $files; do run systemctl --user link "$WS_PREFIX/share/systemd-user/$f"; done
+  run systemctl --user daemon-reload
+  for f in $files; do case "$f" in *.timer) run systemctl --user enable --now "$f" ;; esac; done
+  note "each timer carries exactly the calendar you gave; the job runs the project's own command (registrar label, registrar track, finn submissions poll) and nothing else"
 }
 modes_launchd_plists() {   # macOS mode A: one plist per wanted daemon (KeepAlive) and per job with an owner's calendar, in share/launchd, linked into LaunchDaemons
   step "E. launchd daemons (macOS mode A; kept in share/launchd and linked into $LAUNCHD_DIR; NOT VERIFIED on a real Mac)"
@@ -337,6 +371,7 @@ modes_launchd_plists() {   # macOS mode A: one plist per wanted daemon (KeepAliv
     [ "$u" = waker ] && continue
     lbl="com.finndaemon.$u"; user="$SVC_USER"; [ "$u" = desk ] && user="$SVC_USER"
     render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/plists/$u.service"
+    [ "$u" != predictor ] || predictor_proxy_env "$WORK/plists/$u.service"
     python3 "$DEPLOY_DIR/launchd.py" render --unit "$WORK/plists/$u.service" --label "$lbl" --code-dir "$UNIT_CODE" --home "$UNIT_HOME" --secrets-dir "$UNIT_SECRETS" --log-dir "$UNIT_HOME/log" --user "$user" --out "$WORK/plists/$lbl.plist" || die "could not render the plist of $u"
     jobs="$jobs $lbl"
   done

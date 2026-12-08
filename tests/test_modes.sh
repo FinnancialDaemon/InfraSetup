@@ -568,5 +568,142 @@ check "the wrapper is a plain /bin/sh script (no BASH_ENV, SHELLOPTS or PATH loo
 echo "# the sysop log directory and the Server Operator keep working with the prefix"
 check "bin/server-operator reads FINNDAEMON_HOME and writes its action log under <home>/log/operator" 'grep -q "FINNDAEMON_HOME" "$ROOT/bin/server-operator" && grep -q "\"log\", \"operator\"" "$ROOT/bin/server-operator"'
 
+echo "# v2.1 build 2026-12-08: personal database in mode C (Linux): registrar_personal, role prefix, no second cluster"
+fresh
+INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-port 5433 --pg-user me --pg-admin-user me; rc=$?
+check "mode C: the Registrar role script runs ONCE on the existing server (the port given) with -v dbname=registrar_personal -v role_prefix=registrar_personal" \
+  '[ $rc -eq 0 ] && grep -q "^+ psql .*-p 5433 .*-v dbname=registrar_personal -v role_prefix=registrar_personal -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out"'
+check "mode C: no _test database for the personal one, no plain-name database, no migrate or doctor on a database whose roles the migrations do not know yet" \
+  '! grep -q "registrar_personal_test\|dbname=registrar_test\|dbname=registrar " "$T/out" && ! grep -q "^+ env REGISTRAR_HOME=.* migrate" "$T/out" && grep -qi "registrar migrate is not run" "$T/out"'
+check "mode C: the DSN files named in the plan are db.env (four) and release.env (one) in the Workstation prefix, test.env is not" 'grep -q "written to .*var/registrar/secrets/db.env and release.env (mode 600)" "$T/out" && ! grep -q "and test.env (mode 600)" "$T/out"'
+fresh
+INFRA_PG_PASSWORD=x lin --mode B --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-port 5433 --pg-user me --pg-admin-user me; rc=$?
+check "mode B (a Workstation with its own database service) is unchanged: plain database registrar and the plain role names, no prefix" \
+  '[ $rc -eq 0 ] && grep -q "^+ psql .*-v dbname=registrar -v set_password=1" "$T/out" && ! grep -q "role_prefix" "$T/out" && grep -q "dbname=registrar_test" "$T/out"'
+# the DSN writer of the prefixed database, run on stubs (the passwords are typed at psql's prompt on a real run, so the writer is exercised alone)
+fresh; mkdir -p "$T/pdsn"; chmod 700 "$T/pdsn"
+( set -u; SERVER=0; PY=python3; DEPLOY_DIR="$ROOT/deploy"; PG_HOST=localhost; PG_PORT=5433; SVC_USER=x; LIBDIR="$ROOT/deploy"; DRY=0; YES=1; PG_PASS=""
+  note() { :; }; die() { echo "DIE $*"; exit 1; }; . "$ROOT/deploy/ubuntu.sh"
+  pg_read_pw() { PG_PASS="pw-$1"; return 0; }
+  rg_write_dsns_prefixed "$T/pdsn" registrar_personal registrar_personal ) > "$T/out" 2>&1; rc=$?
+check "the prefixed DSN writer makes db.env (owner, app, ro, predictor) and release.env (release only), mode 600, database registrar_personal, port from --pg-port, nothing else" \
+  '[ $rc -eq 0 ] && [ "$(mode_of "$T/pdsn/db.env")" = 600 ] && [ "$(mode_of "$T/pdsn/release.env")" = 600 ] && [ "$(cut -d= -f1 "$T/pdsn/db.env" | tr "\n" " ")" = "REGISTRAR_OWNER_DSN REGISTRAR_DSN REGISTRAR_RO_DSN REGISTRAR_PREDICTOR_DSN " ] && [ "$(cut -d= -f1 "$T/pdsn/release.env")" = REGISTRAR_RELEASE_DSN ] && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://registrar_personal_predictor:pw-registrar_personal_predictor@localhost:5433/registrar_personal$" "$T/pdsn/db.env" && grep -q "^REGISTRAR_RELEASE_DSN=postgresql://registrar_personal_release:" "$T/pdsn/release.env" && [ ! -e "$T/pdsn/test.env" ]'
+check "the writer never prints a password" '! grep -q "pw-registrar" "$T/out"'
+
+echo "# v2.1 build: --predictor-train-calendar and --predictor-score-calendar (Linux systemd OnCalendar; no default)"
+fresh
+lin --mode A --yes --dry-run --backup-dir "$BK" --include predictor --predictor-train-calendar 'Mon..Fri *-*-* 04:00:00' --predictor-score-calendar '*-*-* 18:30:00'; rc=$?
+check "both calendars with --include predictor: the job units and timers are planned and the two timers enabled" \
+  '[ $rc -eq 0 ] && for k in finndaemon-predictor-train.service finndaemon-predictor-train.timer finndaemon-predictor-score.service finndaemon-predictor-score.timer; do grep -q "$P/share/systemd/$k" "$T/out" || exit 1; done && grep -q "systemctl enable .*finndaemon-predictor-train.timer .*finndaemon-predictor-score.timer\|systemctl enable .*finndaemon-predictor-score.timer .*finndaemon-predictor-train.timer" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include predictor
+check "without them: no Predictor timer at all and a note says how to ask for one (no default)" '! grep -q "finndaemon-predictor-train\|finndaemon-predictor-score" "$T/out" && grep -q "no Predictor train timer: pass --predictor-train-calendar" "$T/out" && grep -q "no Predictor score timer: pass --predictor-score-calendar" "$T/out"'
+# the units themselves, rendered by the installer's own functions (a stubbed run cannot make the roles: they ask for passwords at a terminal)
+rend() {   # rend TEMPLATE [PROXY(0|1)]: render a unit like server_systemd does, print it
+  ( set -u; UNIT_AN_HOME=/a; UNIT_HOME="$LINK/var"; UNIT_CODE="$LINK/lib"; UNIT_SECRETS="$LINK/etc/secrets"; BACKUP_DIR=/b; BACKUP_CAL=x; SCAN_CAL=x; DESK_USER=d; HB_ING_CAL=x; HB_TRK_CAL=x; DK_RUN_CAL=x; PX_NETS=x
+    SC_RUN_CAL=x; SC_GRADE_CAL=x; SC_DROP_CAL=x; SVC_USER=finndaemon; TOKEN_DAYS=0; PR_TRAIN_CAL='Mon..Fri *-*-* 04:00:00'; PR_SCORE_CAL='*-*-* 18:30:00'; SKIP_PX="$((1 - ${2:-0}))"
+    die() { echo "DIE $*"; exit 1; }; . "$ROOT/deploy/ubuntu.sh"
+    render_unit "$ROOT/deploy/systemd/$1" "$T/rend.out"; case "$1" in finndaemon-predictor*.service) predictor_proxy_env "$T/rend.out" ;; esac; cat "$T/rend.out" )
+}
+rend finndaemon-predictor-train.timer > "$T/u1"; rend finndaemon-predictor-score.timer > "$T/u2"; rend finndaemon-predictor-train.service > "$T/u3"
+check "the train and score timers carry exactly the owner's calendar, the train service runs predictor train from the symlink, no placeholder is left" \
+  'grep -qx "OnCalendar=Mon..Fri \*-\*-\* 04:00:00" "$T/u1" && grep -qx "OnCalendar=\*-\*-\* 18:30:00" "$T/u2" && grep -q "^ExecStart=$LINK/lib/Predictor/.venv/bin/predictor --home $LINK/var/predictor train" "$T/u3" && ! grep -q "@[A-Z_]*@" "$T/u1" "$T/u2" "$T/u3"'
+rend finndaemon-predictor.service 1 > "$T/u4"; rend finndaemon-predictor-score.service 1 > "$T/u5"; rend finndaemon-predictor.service 0 > "$T/u6"
+check "with the Proxy installed the Predictor's daemon and job units get Environment=FINNDAEMON_PROXY_INSTALLED=1 right after the FINNDAEMON_HOME line (they already carry Environment= lines)" \
+  'grep -qx "Environment=FINNDAEMON_PROXY_INSTALLED=1" "$T/u4" "$T/u5" && [ "$(grep -n "FINNDAEMON_PROXY_INSTALLED" "$T/u4" | cut -d: -f1)" = "$(( $(grep -n "^Environment=FINNDAEMON_HOME=" "$T/u4" | cut -d: -f1) + 1 ))" ]'
+check "without the Proxy the Predictor's unit does not carry it" '! grep -q "FINNDAEMON_PROXY_INSTALLED" "$T/u6"'
+check "server_systemd and the macOS mode A plist step call predictor_proxy_env for the Predictor" 'grep -q "predictor_proxy_env \"\$WORK/units/finndaemon-\$u.service\"" "$ROOT/deploy/ubuntu.sh" && grep -q "predictor_proxy_env \"\$WORK/plists/\$u.service\"" "$ROOT/deploy/modes.sh"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include predictor --include proxy --proxy-allow-networks '10.0.0.0/8' --predictor-score-calendar '*-*-* 18:00:00'; rc=$?
+check "dry run with the Proxy: the Predictor score timer and its unit are in the plan, the other job timer is not" '[ $rc -eq 0 ] && grep -q "share/systemd/finndaemon-predictor-score.timer" "$T/out" && ! grep -q "share/systemd/finndaemon-predictor-train.timer" "$T/out"'
+check "uninstall knows the new units (ALL_UNITS lists both job timers and services)" 'grep -q "finndaemon-predictor-train.timer" "$ROOT/deploy/ubuntu.sh" && grep -q "finndaemon-predictor-score.service" "$ROOT/deploy/ubuntu.sh"'
+
+echo "# v2.1 build: etc/secrets/backup (700) always, offbox.cmd never made by the installer, FINNDAEMON_OFFBOX_CMD_FILE default"
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK"; rc=$?
+check "mode A without --offbox-cmd: etc/secrets/backup exists, mode 700, finndaemon:finndaemon, and NO offbox.cmd was created" \
+  '[ $rc -eq 0 ] && [ -d "$P/etc/secrets/backup" ] && [ "$(mode_of "$P/etc/secrets/backup")" = 700 ] && grep -q "^$P/etc/secrets/backup finndaemon finndaemon 700" "$OWN" && [ ! -e "$P/etc/secrets/backup/offbox.cmd" ]'
+check "the seal step asserts the folder as 700 (not 710) and the backup unit reads FINNDAEMON_OFFBOX_CMD_FILE from it" 'grep -q "FINNDAEMON_OFFBOX_CMD_FILE=$LINK/etc/secrets/backup/offbox.cmd" "$P/share/systemd/finndaemon-backup.service" && grep -q "chmod 700 $P/etc/secrets/backup" "$T/out"'
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --offbox-cmd 'echo SECRETREMOTE'; rc=$?
+check "--offbox-cmd still works, and the installer warns that the command shows in the process list and names the file to use instead" \
+  '[ $rc -eq 0 ] && grep -q "WARNING: --offbox-cmd" "$T/out" && grep -q "process list" "$T/out" && grep -q "etc/secrets/backup/offbox.cmd" "$T/out" && [ -f "$P/etc/secrets/backup/offbox.cmd" ] && [ "$(mode_of "$P/etc/secrets/backup/offbox.cmd")" = 600 ] && ! grep -q "SECRETREMOTE" "$T/out"'
+mkdir -p "$T/ob/var/newsfeeder/instances/default" "$T/ob/etc/secrets/backup"; python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('create table t(x)'); c.commit()" "$T/ob/var/newsfeeder/instances/default/news.db"; chmod 700 "$T/ob/etc/secrets/backup"; ( umask 077; printf 'echo ran > "%s"\n' "$T/ob/marker" > "$T/ob/etc/secrets/backup/offbox.cmd" )
+env -u FINNDAEMON_OFFBOX_CMD_FILE bash "$ROOT/deploy/backup.sh" --home "$T/ob/var" --backup-dir "$T/ob/bk" > "$T/out" 2>&1; rc=$?
+check "backup.sh with no variable and no flag reads <prefix>/etc/secrets/backup/offbox.cmd (the home is <prefix>/var)" '[ $rc -eq 0 ] && [ -f "$T/ob/marker" ] && grep -q "off-box ok" "$T/out"'
+rm -f "$T/ob/marker"; mkdir -p "$T/ob2/var/newsfeeder/instances/default"; cp "$T/ob/var/newsfeeder/instances/default/news.db" "$T/ob2/var/newsfeeder/instances/default/news.db"
+env -u FINNDAEMON_OFFBOX_CMD_FILE bash "$ROOT/deploy/backup.sh" --home "$T/ob2/var" --backup-dir "$T/ob2/bk" > "$T/out" 2>&1
+check "with no such file there is no off-box step: local copy only" '! grep -q "off-box ok" "$T/out" && grep -q "no off-box command set" "$T/out"'
+env -u FINNDAEMON_OFFBOX_CMD_FILE bash "$ROOT/deploy/backup.sh" --home "$T/ob2/var" --backup-dir "$T/ob2/bk2" --offbox-cmd 'true' > "$T/out" 2>&1
+check "backup.sh --offbox-cmd warns too (process list), without echoing the command" 'grep -q "process list" "$T/out" && ! grep -q "off-box command: true" "$T/out"'
+mkdir -p "$T/lay/etc/secrets/backup" "$T/lay/var" "$T/lay/bin" "$T/lay/lib" "$T/lay/share"; chmod 751 "$T/lay/etc" "$T/lay/var"; chmod 710 "$T/lay/etc/secrets"; chmod 700 "$T/lay/etc/secrets/backup"; ( umask 077; echo x > "$T/lay/etc/secrets/backup/offbox.cmd" )
+bash "$ROOT/deploy/layout.sh" check --prefix "$T/lay" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout.sh: etc/secrets/backup at 700 holding a 600 offbox.cmd passes in a Server prefix" '[ $rc -eq 0 ]'
+chmod 710 "$T/lay/etc/secrets/backup"
+bash "$ROOT/deploy/layout.sh" check --prefix "$T/lay" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout.sh: etc/secrets/backup at 710 is a FAIL (the case for backup wants 700)" '[ $rc -ne 0 ] && grep -q "secrets/backup is mode 710, expected 700" "$T/out"'
+chmod 700 "$T/lay/etc/secrets/backup"; chmod 644 "$T/lay/etc/secrets/backup/offbox.cmd"
+bash "$ROOT/deploy/layout.sh" check --prefix "$T/lay" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout.sh: a readable offbox.cmd (not 600) is a FAIL naming the file" '[ $rc -ne 0 ] && grep -q "offbox.cmd" "$T/out"'
+
+echo "# v2.1 build: a mode-less --yes prints DEPRECATED and still runs the old install"
+fresh
+lin --yes --dry-run --postgres no; rc=$?
+check "mode-less --yes: one DEPRECATED line naming --mode A|B|C and 'removal in v2.2', then the old install runs as today (same exit code)" \
+  '[ $rc -eq 0 ] && [ "$(grep -c "^DEPRECATED" "$T/out")" = 1 ] && grep "^DEPRECATED" "$T/out" | grep -q -- "--mode A|B|C" && grep "^DEPRECATED" "$T/out" | grep -q "removal in v2.2" && grep -q "== 1. This machine\|This machine" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK"
+check "with --mode there is no DEPRECATED line" '! grep -q "DEPRECATED" "$T/out"'
+lin --profile server --yes --dry-run --backup-dir "$BK"
+check "the --profile alias keeps its own alias note and no DEPRECATED line (it is not mode-less)" '! grep -q "^DEPRECATED" "$T/out" && grep -q "alias of --mode" "$T/out"'
+lin --dry-run --postgres no
+check "without --yes there is no DEPRECATED line (the wizard asks for the mode)" '! grep -q "^DEPRECATED" "$T/out"'
+
+echo "# v2.1 build: --min-disk-gb on setup.sh (no default; WARN only)"
+mkdir -p "$T/dfbin"; printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 9000000 1 2097152 1%% /\\n"\n' > "$T/dfbin/df"; chmod +x "$T/dfbin/df"
+fresh
+for bad in 0 -1 2.5 abc ""; do
+  lin --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb "$bad"; rc=$?
+  check "--min-disk-gb '$bad' is refused naming the flag, before any plan" '[ $rc -ne 0 ] && grep -q -- "--min-disk-gb" "$T/out" && ! grep -q "== 1. This machine" "$T/out"'
+done
+: > "$LOG"; : > "$CALLS"
+env PATH="$T/dfbin:$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" bash "$SETUP" --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb 3 </dev/null > "$T/out" 2>&1; rc=$?
+check "--min-disk-gb 3 with 2 GB free: WARN rows for the prefix and the PostgreSQL data disk in the plan, the dry run still succeeds (never FAIL)" '[ $rc -eq 0 ] && grep -q "WARN  min-disk-prefix .*2 GB free" "$T/out" && grep -q "WARN  min-disk-postgres" "$T/out" && ! grep -q "FAIL  min-disk" "$T/out"'
+env PATH="$T/dfbin:$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" bash "$SETUP" --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb 2 </dev/null > "$T/out" 2>&1; rc=$?
+check "--min-disk-gb 2 with exactly 2 GB free: PASS rows" '[ $rc -eq 0 ] && grep -q "PASS  min-disk-prefix" "$T/out" && grep -q "PASS  min-disk-postgres" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK"
+check "without the flag: no minimum row at all (no number is invented)" '! grep -q "min-disk" "$T/out"'
+check "the help text lists --min-disk-gb with its no-default rule" 'bash "$SETUP" --help 2>&1 | grep -A1 -- "--min-disk-gb" | grep -qi "no default"'
+
+echo "# v2.1 build: the two role scripts are installed per mode (A server, B workstation, C both)"
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK"
+check "mode A: finndaemon-server in <prefix>/bin, no workstation script, nothing in \$HOME/FinnDaemon" '[ -x "$P/bin/finndaemon-server" ] && [ ! -e "$P/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-workstation" ]'
+fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
+check "mode B: finndaemon-workstation in \$HOME/FinnDaemon/bin, no server script" '[ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ]'
+fresh; STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"
+check "mode C: finndaemon-server in the Server prefix bin and finndaemon-workstation in the Workstation prefix bin" '[ -x "$P/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ]'
+
+echo "# v2.1 build: --calendar for the Workstation jobs on Linux (systemd --user timers; no default schedule)"
+fresh
+lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
+check "mode B dry run: a user service and timer per given job, kept in the Workstation prefix, linked with systemctl --user, the timers enabled" \
+  '[ $rc -eq 0 ] && for k in finndaemon-personal-label.service finndaemon-personal-label.timer finndaemon-submissions-poll.service finndaemon-submissions-poll.timer; do grep -q "install -m 644 .* $WS/share/systemd-user/$k" "$T/out" || exit 1; grep -q "systemctl --user link $WS/share/systemd-user/$k" "$T/out" || exit 1; done && grep -q "systemctl --user enable --now finndaemon-personal-label.timer" "$T/out" && ! grep -q "finndaemon-personal-track" "$T/out"'
+fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK" --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'personal-track=*-*-* 19:30:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
+U="$WS/share/systemd-user"
+check "stubbed run: three units pairs; each timer holds exactly the owner's calendar; no default timer exists for anything else" \
+  '[ $rc -eq 0 ] && grep -qx "OnCalendar=Mon..Fri \*-\*-\* 19:00:00" "$U/finndaemon-personal-label.timer" && grep -qx "OnCalendar=\*-\*-\* 19:30:00" "$U/finndaemon-personal-track.timer" && grep -qx "OnCalendar=\*-\*-\* 08:15:00" "$U/finndaemon-submissions-poll.timer" && [ "$(ls "$U"/*.timer | wc -l | tr -d " ")" = 3 ]'
+check "the services run the project commands: registrar label, registrar track (REGISTRAR_HOME = the personal home, no --plane hub), finn submissions poll with FINN_AGENT_ROLE=scheduler" \
+  'grep -q "^ExecStart=$WS/lib/Registrar/.venv/bin/registrar label$" "$U/finndaemon-personal-label.service" && grep -q "^ExecStart=$WS/lib/Registrar/.venv/bin/registrar track$" "$U/finndaemon-personal-track.service" && grep -qx "Environment=REGISTRAR_HOME=$WS/var/registrar" "$U/finndaemon-personal-track.service" && grep -q "^ExecStart=$WS/lib/Analysts/.venv/bin/finn submissions poll$" "$U/finndaemon-submissions-poll.service" && grep -qx "Environment=FINN_AGENT_ROLE=scheduler" "$U/finndaemon-submissions-poll.service" && ! grep -q "hub" "$U/finndaemon-personal-label.service"'
+check "units hold no secret and the timers are linked and enabled by the user manager only" '! grep -q "postgresql://\|token" "$U"/finndaemon-personal-* "$U"/finndaemon-submissions-poll.* && grep -q "^systemctl --user enable --now finndaemon-submissions-poll.timer" "$CALLS" && ! grep -q "^sudo" "$CALLS"'
+fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
+check "without --calendar no Workstation job unit exists" '[ ! -e "$WS/share/systemd-user/finndaemon-personal-label.timer" ] && ! grep -q "personal-label" "$CALLS"'
+fresh; lin --mode C --yes --dry-run --backup-dir "$BK" --calendar 'personal-track=*-*-* 19:30:00'; rc=$?
+check "mode C: the units live in the Workstation prefix and reach the code through the Server symlink (an upgrade flip switches them)" '[ $rc -eq 0 ] && grep -q "install -m 644 .* $WS/share/systemd-user/finndaemon-personal-track.timer" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'screener-run=*-*-* 19:30:00'; rc=$?
+check "a Server job name is refused on Linux and the Workstation job names are listed" '[ $rc -ne 0 ] && grep -q "personal-label" "$T/out" && grep -q "screener-run" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --calendar 'personal-label=*-*-* 19:30:00'; rc=$?
+check "--calendar in mode A is refused (the Server has its own calendar flags)" '[ $rc -ne 0 ] && grep -q "mode B or --mode C" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'personal-label=*-*-* 19:30; rm -rf /'; rc=$?
+check "an expression with shell characters is refused" '[ $rc -ne 0 ] && grep -q "calendar expressions" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'personal-label='; rc=$?
+check "an empty expression is refused (no default exists)" '[ $rc -ne 0 ] && grep -q "no default" "$T/out"'
+mac --mode B --yes --dry-run --backup-dir "$BK" --calendar 'personal-label=*-*-* 19:30:00'; rc=$?
+check "on macOS --mode B does not schedule (launchd agents are mode C)" '[ $rc -ne 0 ] && grep -q "mode C" "$T/out"'
+
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

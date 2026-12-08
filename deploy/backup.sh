@@ -7,6 +7,7 @@
 # backup stops at once and keeps the .partial snapshot.
 #
 #   deploy/backup.sh --backup-dir DIR [--home DIR] [--offbox-cmd CMD | env FINNDAEMON_OFFBOX_CMD_FILE=FILE] [--dry-run]
+#   (default off-box file: <prefix>/etc/secrets/backup/offbox.cmd, mode 600, yours; --offbox-cmd shows the command in the process list)
 #
 # Rules: it NEVER deletes or overwrites anything (retention is yours: it only prints a prune suggestion); folders are mode 700,
 # files 600; no default backup directory; a failure exits non-zero and says so on stderr (journald when run by systemd);
@@ -29,7 +30,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --backup-dir) [ $# -ge 2 ] || die "--backup-dir needs a value"; BACKUP_DIR="$2"; shift ;;
     --home) [ $# -ge 2 ] || die "--home needs a value"; HOME_DIR="$2"; shift ;;
-    --offbox-cmd) [ $# -ge 2 ] || die "--offbox-cmd needs a value"; OFFBOX_CMD="$2"; shift ;;
+    --offbox-cmd) [ $# -ge 2 ] || die "--offbox-cmd needs a value"; OFFBOX_CMD="$2"; echo "backup: WARNING: --offbox-cmd shows the command in the process list while this runs; safer: put it in <prefix>/etc/secrets/backup/offbox.cmd (mode 600), the default file" >&2; shift ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "backup: unknown option: $1" >&2; exit 2 ;;
@@ -38,6 +39,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$BACKUP_DIR" ] || { echo "backup: --backup-dir is required (there is no default)" >&2; exit 2; }
 [ -d "$HOME_DIR" ] || die "data home not found: $HOME_DIR"
+# default file: <prefix>/etc/secrets/backup/offbox.cmd (the data home is <prefix>/var); FINNDAEMON_OFFBOX_CMD_FILE overrides it. The installer never creates it.
+[ -n "$OFFBOX_FILE" ] || OFFBOX_FILE="$(cd "$HOME_DIR/.." && pwd)/etc/secrets/backup/offbox.cmd"
 if [ -z "$OFFBOX_CMD" ] && [ -n "$OFFBOX_FILE" ] && [ -f "$OFFBOX_FILE" ]; then OFFBOX_CMD="$(cat "$OFFBOX_FILE")"; fi
 
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }

@@ -174,7 +174,7 @@ check "DSNs written to etc/secrets/<component>/ at mode 600: pg.dsn pg-test.dsn,
   'for f in datafeeder/pg.dsn datafeeder/pg-test.dsn newsfeeder/pg.dsn screener/pg.dsn predictor/pg.dsn registrar-hub/db.env registrar-hub/release.env registrar-hub/test.env desk/pg_run.dsn desk-intake/pg_intake.dsn; do [ -f "$SRV/etc/secrets/$f" ] && [ "$(mode_of "$SRV/etc/secrets/$f")" = 600 ] || { echo "$f"; exit 1; }; done'
 check "pg_owner.dsn is never written and the intake file holds DESK_PG_DSN_INTAKE=" '[ ! -e "$SRV/etc/secrets/desk/pg_owner.dsn" ] && grep -q "^DESK_PG_DSN_INTAKE=" "$SRV/etc/secrets/desk-intake/pg_intake.dsn"'
 check "the password is never printed, logged or put in an argument list" 'no_pw_leak'
-check "the personal Registrar gets no database here and the output says why (R2) and that it is a question" 'grep -q "personal Registrar: no database" "$T/out" && grep -q "QUESTION" "$T/out"'
+check "the personal Registrar gets its own database registrar_personal with its own five role names on the same cluster (no QUESTION left)" 'grep -q "role_prefix=registrar_personal" "$CALLS" && ! grep -q "QUESTION" "$T/out"'
 cp "$SRV/etc/secrets/datafeeder/pg.dsn" "$T/pg.dsn.before"
 : > "$CALLS"; host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; rc=$?
 check "a re-run keeps an existing DSN file, asks no password and re-asserts the grants" '[ $rc -eq 0 ] && cmp -s "$T/pg.dsn.before" "$SRV/etc/secrets/datafeeder/pg.dsn" && grep -q "already exists (kept)" "$T/out" && ! grep -q "set_password=1" "$CALLS"'
@@ -466,6 +466,100 @@ SUPO stop events
 ln -s "$SP" "$T/pre:fix"
 host env FINNDAEMON_WS_PREFIX="$SW" bash "$ROOT/bin/finndaemon" --prefix "$T/pre:fix" check events > "$T/out" 2>&1
 check "a colon in the prefix path does not skip the layout check" 'grep -q "layout-server" "$T/out"'
+
+echo "# v2.1 build 2026-12-08: personal Registrar database on the existing cluster (registrar_personal)"
+fresh; brewpg 17
+mkdir -p "$SRV/etc/secrets/"{datafeeder,newsfeeder,screener,predictor,registrar-hub,desk,desk-intake} "$WS/etc/secrets/registrar" "$SRV/var/run"; chmod -R 700 "$SRV/etc" "$WS/etc"
+for c in DataFeeder NewsFeeder Screener Predictor Registrar; do mkdir -p "$SRV/lib/$c/scripts"; echo "-- stub" > "$SRV/lib/$c/scripts/create_pg_role.sql"; done
+host bash "$ROOT/deploy/macos_pg.sh" --dry-run --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components registrar-personal roles > "$T/out" 2>&1; rc=$?
+check "personal roles --dry-run: the Registrar role script with -v role_prefix=registrar_personal -v dbname=registrar_personal, nothing run, no file written" \
+  '[ $rc -eq 0 ] && grep -q "^+ psql .*-v dbname=registrar_personal .*-v role_prefix=registrar_personal\|^+ psql .*-v role_prefix=registrar_personal .*-v dbname=registrar_personal" "$T/out" && ! grep -q "^psql" "$CALLS" && [ ! -e "$WS/etc/secrets/registrar/db.env" ]'
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components registrar-personal roles > "$T/out" 2>&1; rc=$?
+check "personal roles: one psql call on the EXISTING cluster (same port, no initdb, no second cluster), script from the Registrar checkout, set_password for the first run" \
+  '[ $rc -eq 0 ] && grep -q "psql .*-p 45432 .*-d postgres .*-v role_prefix=registrar_personal .*-f $SRV/lib/Registrar/scripts/create_pg_role.sql" "$CALLS" && grep -q "psql .*-v dbname=registrar_personal .*-v set_password=1" "$CALLS" && ! grep -qi "initdb" "$CALLS" "$T/out"'
+check "no database registrar_personal_test and nothing for registrar_hub is made by the personal step" '! grep -q "registrar_personal_test" "$CALLS" && ! grep -q "dbname=registrar_hub" "$CALLS"'
+check "db.env holds exactly the four DSN variables, release.env only REGISTRAR_RELEASE_DSN, both mode 600 in the Workstation prefix" \
+  '[ "$(mode_of "$WS/etc/secrets/registrar/db.env")" = 600 ] && [ "$(mode_of "$WS/etc/secrets/registrar/release.env")" = 600 ] && [ "$(cut -d= -f1 "$WS/etc/secrets/registrar/db.env" | sort | tr "\n" " ")" = "REGISTRAR_DSN REGISTRAR_OWNER_DSN REGISTRAR_PREDICTOR_DSN REGISTRAR_RO_DSN " ] && [ "$(cut -d= -f1 "$WS/etc/secrets/registrar/release.env")" = REGISTRAR_RELEASE_DSN ]'
+check "each variable names its own role and the database registrar_personal on the cluster port (roles registrar_personal_owner|app|ro|predictor|release)" \
+  'f="$WS/etc/secrets/registrar/db.env"; g="$WS/etc/secrets/registrar/release.env"; grep -q "^REGISTRAR_OWNER_DSN=postgresql://registrar_personal_owner:.*@localhost:45432/registrar_personal$" "$f" && grep -q "^REGISTRAR_DSN=postgresql://registrar_personal_app:" "$f" && grep -q "^REGISTRAR_RO_DSN=postgresql://registrar_personal_ro:" "$f" && grep -q "^REGISTRAR_PREDICTOR_DSN=postgresql://registrar_personal_predictor:" "$f" && grep -q "^REGISTRAR_RELEASE_DSN=postgresql://registrar_personal_release:" "$g"'
+check "each of the five passwords is proven by connecting as that role to registrar_personal" 'for r in owner app ro predictor release; do grep -q "psql .*-U registrar_personal_$r -d registrar_personal" "$CALLS" || exit 1; done'
+check "the Hub's files are not touched by the personal step and the password is not leaked" '[ ! -e "$SRV/etc/secrets/registrar-hub/db.env" ] && no_pw_leak'
+cp "$WS/etc/secrets/registrar/db.env" "$T/db.before"; : > "$CALLS"
+host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components registrar-personal roles > "$T/out" 2>&1; rc=$?
+check "a re-run never overwrites the DSN files, asks no password, re-asserts the grants" '[ $rc -eq 0 ] && cmp -s "$T/db.before" "$WS/etc/secrets/registrar/db.env" && grep -q "already exist" "$T/out" && ! grep -q "set_password=1" "$CALLS"'
+: > "$CALLS"; host bash "$ROOT/deploy/macos_pg.sh" --dry-run --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles > "$T/out" 2>&1
+check "the default component list includes the personal database (and the Hub's stays)" 'grep -q "role_prefix=registrar_personal" "$T/out" && grep -q "dbname=registrar_hub" "$T/out" && ! grep -q "QUESTION" "$T/out"'
+fresh; brewpg 17
+inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17 --pg-port 5439; rc=$?
+check "setup.sh --mode C --pg-port 5439 --pg-version 17: the personal DSNs name port 5439 and registrar_personal; psql uses -p 5439; one cluster only" \
+  '[ $rc -eq 0 ] && grep -q "@localhost:5439/registrar_personal$" "$WS/etc/secrets/registrar/db.env" && grep -q "psql .*-p 5439 .*role_prefix=registrar_personal" "$CALLS" && ! grep -qi "initdb" "$CALLS" && [ "$(mode_of "$WS/etc/secrets/registrar/db.env")" = 600 ]'
+check "mode C installs finndaemon-server in the Server prefix bin and finndaemon-workstation in the Workstation prefix bin (and not the other way round)" '[ -x "$SRV/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ] && [ ! -e "$SRV/bin/finndaemon-workstation" ]'
+check "the installed scripts work from there: the Server script reaches the prefix finndaemon, the Workstation script (no finndaemon beside it) finds /opt/FinnDaemon/bin through INFRA_OPT_ROOT" 'host bash "$SRV/bin/finndaemon-server" status events > "$T/o1" 2>&1; head -n 1 "$T/o1" | grep -qx SERVER && { host bash "$WS/bin/finndaemon-workstation" status events-local > "$T/o2" 2>&1; head -n 1 "$T/o2" | grep -qx WORKSTATION; } && grep -q "^events-local " "$T/o2"'
+check "mode C: the personal home reads its DSNs through var/registrar/secrets (link) and layout.sh passes on both prefixes" '[ -f "$WS/var/registrar/secrets/db.env" ] && [ -f "$WS/var/registrar/secrets/release.env" ] && bash "$ROOT/deploy/layout.sh" check --prefix "$WS" --kind user --no-owner >/dev/null'
+check "mode C output no longer asks the owner a question about the personal database; it names registrar_personal and says migrate is not run" 'grep -q "registrar_personal" "$T/out" && ! grep -q "QUESTION to the owner" "$T/out"'
+check "mode C installs the personal DSN step before any component uses it, and prints no password" 'no_pw_leak'
+
+echo "# v2.1 build: jobs personal-label, personal-track, submissions-poll (launchd agents; calendars are the owner's)"
+fresh; mkdir -p "$SW/var/registrar" "$SW/var/finn"
+mkdaemon Analysts finn "$SW/var/analysts"
+: > "$CALLS"
+host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" jobs install 'personal-label=Mon..Fri *-*-* 19:00' 'personal-track=*-*-* 19:30' 'submissions-poll=*-*-* 08:15' > "$T/out" 2>&1; rc=$?
+check "the three workstation job names are accepted: three agents linked and loaded, no default exists" '[ $rc -eq 0 ] && [ -L "$LA/finndaemon.personal-label.plist" ] && [ -L "$LA/finndaemon.personal-track.plist" ] && [ -L "$LA/finndaemon.submissions-poll.plist" ] && [ "$(ls "$LA" | wc -l | tr -d " ")" = 3 ]'
+check "personal-label runs registrar label and personal-track registrar track with REGISTRAR_HOME in the Workstation prefix (the personal plane, no --plane hub)" \
+  '[ "$(pq "$LA/finndaemon.personal-label.plist" "d.ProgramArguments[-1]")" = label ] && [ "$(pq "$LA/finndaemon.personal-label.plist" "d.ProgramArguments[-2].endswith(\"/Registrar/.venv/bin/registrar\")")" = True ] && [ "$(pq "$LA/finndaemon.personal-track.plist" "d.ProgramArguments[-1]")" = track ] && [ "$(pq "$LA/finndaemon.personal-track.plist" "d.EnvironmentVariables.REGISTRAR_HOME")" = "$SW/var/registrar" ] && ! pq "$LA/finndaemon.personal-label.plist" "d.ProgramArguments" | grep -q "hub"'
+check "submissions-poll runs finn submissions poll with FINN_AGENT_ROLE=scheduler (the role roles.py gives the scheduler)" \
+  '[ "$(pq "$LA/finndaemon.submissions-poll.plist" "\" \".join(d.ProgramArguments[-2:])")" = "submissions poll" ] && [ "$(pq "$LA/finndaemon.submissions-poll.plist" "d.ProgramArguments[-3].endswith(\"/Analysts/.venv/bin/finn\")")" = True ] && [ "$(pq "$LA/finndaemon.submissions-poll.plist" "d.EnvironmentVariables.FINN_AGENT_ROLE")" = scheduler ]'
+check "the calendars are exactly the owner's and no job plist holds a DSN or a token" '[ "$(pq "$LA/finndaemon.submissions-poll.plist" "d.StartCalendarInterval.Hour")" = 8 ] && [ "$(pq "$LA/finndaemon.submissions-poll.plist" "d.StartCalendarInterval.Minute")" = 15 ] && ! grep -rq "postgresql://\|token" "$LA"/'
+host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" jobs install > "$T/out" 2>&1
+check "jobs with no calendar still schedule nothing" 'grep -q "nothing is scheduled" "$T/out"'
+host env bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" jobs install 'x=*-*-* 01:00' > "$T/out" 2>&1
+check "an unknown job name lists the three new jobs" 'grep -q "personal-label" "$T/out" && grep -q "submissions-poll" "$T/out"'
+fresh
+inst --mode C --yes --dry-run --backup-dir "$BK" --calendar 'personal-label=*-*-* 19:00' --calendar 'submissions-poll=every 5 minutes'; rc=$?
+check "setup.sh --mode C validates the new job calendars up front like the others (an inexact one is refused)" '[ $rc -ne 0 ] && grep -q "cannot convert" "$T/out"'
+inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17 --calendar 'personal-track=*-*-* 19:30'; rc=$?
+check "setup.sh --mode C --calendar personal-track=... installs that one agent (its REGISTRAR_HOME is the Workstation personal home)" '[ $rc -eq 0 ] && [ -L "$LA/finndaemon.personal-track.plist" ] && [ "$(ls "$LA" | wc -l | tr -d " ")" = 1 ] && [ "$(pq "$LA/finndaemon.personal-track.plist" "d.EnvironmentVariables.REGISTRAR_HOME")" = "$WS/var/registrar" ]'
+
+echo "# v2.1 build: FINNDAEMON_PROXY_INSTALLED in the Predictor's agent (the plist generation already has an environment mechanism)"
+rm -rf "$SP/lib/Proxy" "$SP/var/proxy"
+host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" agents > "$T/out" 2>&1
+check "without the Proxy the Predictor agent has no FINNDAEMON_PROXY_INSTALLED" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
+mkdaemon Proxy finnproxy "$SP/var/proxy"
+host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" agents > "$T/out" 2>&1
+check "with the Proxy installed the Predictor agent gets FINNDAEMON_PROXY_INSTALLED=1 and the other agents do not" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.FINNDAEMON_PROXY_INSTALLED")" = 1 ] && [ "$(pq "$SP/share/launchd-user/finndaemon.desk.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
+host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" jobs install 'predictor-score=*-*-* 05:00' > "$T/out" 2>&1; rc=$?
+check "the Predictor's score job gets the same signal when the Proxy is installed" '[ $rc -eq 0 ] && [ "$(pq "$LA/finndaemon.predictor-score.plist" "d.EnvironmentVariables.FINNDAEMON_PROXY_INSTALLED")" = 1 ]'
+rm -rf "$SP/lib/Proxy" "$SP/var/proxy"
+
+echo "# v2.1 build: --min-disk-gb (WARN only, no default, a positive whole number)"
+mkdir -p "$T/dfbin"; printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 9000000 1 2097152 1%% /\\n"\n' > "$T/dfbin/df"; chmod +x "$T/dfbin/df"
+dfh() { host env PATH="$T/dfbin:$T/bin:$PATH" "$@"; }
+dfh bash "$ROOT/bin/finndaemon" doctor --mode C > "$T/out" 2>&1; rc=$?
+check "doctor without --min-disk-gb only reports the free space (no minimum row, no WARN about disk)" '[ $rc -eq 0 ] && grep -q "^PASS  disk " "$T/out" && ! grep -q "min-disk" "$T/out"'
+dfh bash "$ROOT/bin/finndaemon" doctor --mode C --min-disk-gb 3 > "$T/out" 2>&1; rc=$?
+check "doctor --min-disk-gb 3 with 2 GiB free: WARN (never FAIL) for the prefix and for the PostgreSQL data disk, exit 0" '[ $rc -eq 0 ] && grep -q "^WARN  min-disk-prefix .*2 GB free.*3" "$T/out" && grep -q "^WARN  min-disk-postgres " "$T/out" && ! grep -q "^FAIL  min-disk" "$T/out"'
+dfh bash "$ROOT/bin/finndaemon" doctor --mode C --min-disk-gb 2 > "$T/out" 2>&1; rc=$?
+check "doctor --min-disk-gb 2 with exactly 2 GiB free: not below, PASS rows" '[ $rc -eq 0 ] && grep -q "^PASS  min-disk-prefix " "$T/out" && grep -q "^PASS  min-disk-postgres " "$T/out"'
+for bad in 0 -3 1.5 abc "" 007; do
+  dfh bash "$ROOT/bin/finndaemon" doctor --mode C --min-disk-gb "$bad" > "$T/out" 2>&1; rc=$?
+  check "doctor --min-disk-gb '$bad' is refused and the message names the flag" '[ $rc -ne 0 ] && grep -q -- "--min-disk-gb" "$T/out" && ! grep -q "^result:" "$T/out"'
+done
+fresh
+inst --mode C --yes --dry-run --backup-dir "$BK" --min-disk-gb 0; rc=$?
+check "setup.sh --mode C --min-disk-gb 0 is refused up front naming the flag" '[ $rc -ne 0 ] && grep -q -- "--min-disk-gb" "$T/out" && ! grep -q "Plan: macOS" "$T/out"'
+: > "$LOG"; : > "$CALLS"; dfh bash "$ROOT/setup.sh" --mode C --yes --dry-run --backup-dir "$BK" --min-disk-gb 3 </dev/null > "$T/out" 2>&1; rc=$?
+check "setup.sh --mode C --min-disk-gb 3 dry run: the preflight step shows the WARN rows and the install plan still runs to its end" '[ $rc -eq 0 ] && grep -q "^WARN  min-disk-prefix" "$T/out" && grep -q "done (dry run" "$T/out"'
+inst --mode C --yes --dry-run --backup-dir "$BK"
+check "no --min-disk-gb on setup.sh: no minimum row at all (no invented number)" '! grep -q "min-disk" "$T/out"'
+
+echo "# v2.1 build: the start timeout prints the last log lines and the exact command to wait longer"
+mv "$SP/lib/NewsFeeder/.venv/bin/newsfeeder" "$T/nf.keep2"; printf '#!/bin/sh\necho "news-stub: waiting for the database"; exec sleep 60\n' > "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"; chmod +x "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"
+FINNDAEMON_WAIT_S=3 SUPO start news; rc=$?
+check "on timeout: the FAIL line, the last log lines of that service, and the exact command with FINNDAEMON_WAIT_S" \
+  '[ $rc -ne 0 ] && grep -q "^news: FAIL did not become healthy within 3s" "$T/out" && grep -q "news-stub: waiting for the database" "$T/out" && grep -q "last lines of $SP/var/log/news.log" "$T/out" && grep -q "FINNDAEMON_WAIT_S=[0-9][0-9]* .*finndaemon.* start news" "$T/out"'
+check "the wait-longer command is a real command: its number is above the wait that just failed, nothing else is invented" 'n="$(sed -n "s/.*FINNDAEMON_WAIT_S=\([0-9][0-9]*\) .*/\1/p" "$T/out" | head -n 1)"; [ -n "$n" ] && [ "$n" -gt 3 ]'
+FINNDAEMON_WAIT_S=3 SUPO stop news
+mv "$T/nf.keep2" "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"
 
 echo
 echo "$pass passed, $fail failed"

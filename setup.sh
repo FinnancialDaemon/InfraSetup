@@ -134,10 +134,21 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
   --approve-sudo        let --yes run the sudo steps (you read them with --dry-run first); without it --yes refuses them
   --allow-deadsnakes    Ubuntu 22.04: allow the deadsnakes PPA for Python 3.12 (otherwise asked, or refused with --yes)
   --backup-dir DIR      where nightly backups go (required for backups, no default); --backup-calendar EXPR (default: *-*-* 03:15:00)
-  --offbox-cmd CMD      run after each local backup, e.g. an rclone or scp command (no default; stored in /opt/FinnDaemon/etc/offbox.cmd)
+  --offbox-cmd CMD      run after each local backup, e.g. an rclone or scp command (no default). It is stored in <prefix>/etc/secrets/backup/offbox.cmd (mode 600);
+                        WARNING: the command shows in the process list while this script runs. The folder etc/secrets/backup (700) is always made and the
+                        installer NEVER creates offbox.cmd without this flag: you can write that file yourself, it is the default of FINNDAEMON_OFFBOX_CMD_FILE
   --scan-calendar EXPR  systemd OnCalendar for `analysts waker scan` (no default; empty = no scan timer)
   --screener-run-calendar EXPR | --screener-grade-calendar EXPR | --screener-drop-calendar EXPR
                         systemd OnCalendar of the Screener's run, grade and drop jobs (no defaults: no calendar, no timer; needs --include screener)
+  --predictor-train-calendar EXPR | --predictor-score-calendar EXPR
+                        systemd OnCalendar of the Predictor's train and score jobs (Linux, no defaults: no calendar, no timer; needs --include predictor;
+                        on macOS use --calendar predictor-train=EXPR / predictor-score=EXPR in mode C)
+  --min-disk-gb N       WARN (never FAIL) when fewer than N GB are free on the prefix disk or the PostgreSQL data disk (same flag on `finndaemon doctor`).
+                        No default: without it the free space is only reported. N is a positive whole number
+  --calendar NAME=EXPR  a Workstation job's schedule (repeatable; user-level timers: systemd --user on Linux and WSL2 in --mode B or C, launchd agents on
+                        macOS mode C; no default schedule exists). Jobs: personal-label (registrar label), personal-track (registrar track),
+                        submissions-poll (finn submissions poll). On macOS mode C it also takes the Server jobs: screener-run screener-grade screener-drop
+                        predictor-train predictor-score hub-ingest hub-track desk-run backup (see docs/macos_setup.md)
   --pg-db-screener NAME database and role name of the Screener (default: screener)
   --include hub         Registrar-Hub (S13, 8707, database registrar_hub; the Registrar checkout in plane hub): unit finndaemon-registrar-hub, relay unit,
                         backup, finndaemon entries. Cannot be combined with --include registrar (same cluster-wide registrar_* roles)
@@ -159,7 +170,8 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
   --verify              only run deploy/verify.sh (services, health, roles, Postgres + Timescale test suites on <db>_test)
   uninstall | --remove-systemd   stop and disable the units and remove their files; data, users and backups are never touched
 Mode
-  --yes                 ask nothing: use the options above and the defaults (SQLite, no clones skipped)
+  --yes                 ask nothing: use the options above and the defaults (SQLite, no clones skipped). Without --mode A|B|C this is the older mode-less
+                        install and prints a DEPRECATED line (removal in v2.2): name the mode
   --dry-run             print every step, change nothing
   -h, --help            this text
 
@@ -186,7 +198,7 @@ FEEDER_INSTANCE=""; FI="default"; FI_FLAG=(); OPERATE=0; USE_FD=0; NO_CHECK=0; O
 GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BENCH="SPY"; SEED_EX=0; FIRST_RUN=0
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
-SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""
+SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""; PR_TRAIN_CAL=""; PR_SCORE_CAL=""; WS_CALS=""; MIN_DISK_GB=""; HAVE_MD=0; PG_PERSONAL=0
 SKIP_S11=1; SYSOP_USER="finndaemon-sysop"   # the Server Operator (S11) is opt-in: --include operator (inactive until the owner supplies a credential and a budget)
 SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
 HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="finndaemon-desk"
@@ -283,13 +295,18 @@ while [ $# -gt 0 ]; do
     --allow-deadsnakes) ALLOW_DEADSNAKES=1 ;;
     --backup-dir) need "$@"; BACKUP_DIR="$2"; shift ;;
     --backup-calendar) need "$@"; BACKUP_CAL="$2"; shift ;;
-    --offbox-cmd) need "$@"; OFFBOX_CMD="$2"; shift ;;
+    --offbox-cmd) need "$@"; OFFBOX_CMD="$2"; echo "WARNING: --offbox-cmd puts the command in this script's argument list: it shows in the process list (ps) and in your shell history while it runs. Safer: write it into <prefix>/etc/secrets/backup/offbox.cmd yourself (mode 600; the default of FINNDAEMON_OFFBOX_CMD_FILE) and leave this flag out." >&2; shift ;;
     --scan-calendar) need "$@"; SCAN_CAL="$2"; shift ;;
     --token-check-days) need "$@"; TOKEN_DAYS="$2"; shift ;;
     --screener-run-calendar) need "$@"; SC_RUN_CAL="$2"; shift ;;
     --screener-grade-calendar) need "$@"; SC_GRADE_CAL="$2"; shift ;;
     --screener-drop-calendar) need "$@"; SC_DROP_CAL="$2"; shift ;;
     --pg-db-screener) need "$@"; PG_DB_SC="$2"; shift ;;
+    --predictor-train-calendar) need "$@"; PR_TRAIN_CAL="$2"; shift ;;
+    --predictor-score-calendar) need "$@"; PR_SCORE_CAL="$2"; shift ;;
+    --min-disk-gb) need "$@"; MIN_DISK_GB="$2"; HAVE_MD=1; "$DEPLOY_DIR/mindisk.sh" validate "$MIN_DISK_GB" || exit 2; shift ;;
+    --calendar) need "$@"; case "$2" in *=*) ;; *) die "--calendar takes NAME=EXPR (got '$2')" ;; esac; WS_CALS="$WS_CALS
+$2"; shift ;;
     --hub-ingest-calendar) need "$@"; HB_ING_CAL="$2"; shift ;;
     --hub-track-calendar) need "$@"; HB_TRK_CAL="$2"; shift ;;
     --desk-run-calendar) need "$@"; DK_RUN_CAL="$2"; shift ;;
@@ -430,6 +447,21 @@ if [ "$PROFILE" = server ]; then
   [ "$SKIP_AN" = 1 ] && [ -n "$SCAN_CAL" ] && die "--scan-calendar requests the Analysts' daily scan: the Analysts are a Workstation component, not in the Server profile (add --include analysts)"
 fi
 [ "$PROFILE" = server ] || case " $INCLUDES " in *" hub "*|*" desk "*|*" proxy "*|*" operator "*|*" predictor "*) die "--include hub, desk, proxy, operator and predictor are for --mode A (--profile server) only (Server components)" ;; esac
+[ "$SKIP_PR" = 0 ] || [ -z "$PR_TRAIN_CAL$PR_SCORE_CAL" ] || die "$([ -z "$PR_TRAIN_CAL" ] || echo --predictor-train-calendar)$([ -z "$PR_TRAIN_CAL" ] || [ -z "$PR_SCORE_CAL" ] || echo ' and ')$([ -z "$PR_SCORE_CAL" ] || echo --predictor-score-calendar) needs --include predictor (Linux systemd OnCalendar; there is no default calendar)"
+[ "$MAC_A" = 0 ] || [ -z "$PR_TRAIN_CAL$PR_SCORE_CAL" ] || die "--predictor-train-calendar and --predictor-score-calendar are Linux systemd OnCalendar flags: on macOS use --mode C with --calendar predictor-train=EXPR (or predictor-score=EXPR)"
+if [ -n "$WS_CALS" ]; then
+  case "$IMODE" in B|C) ;; *) die "--calendar NAME=EXPR schedules the Workstation jobs: use --mode B or --mode C (the Server jobs have their own --*-calendar flags)" ;; esac
+  [ "$OS" != macos ] || die "on macOS --calendar belongs to --mode C (launchd agents, deploy/macos_c.sh); --mode $IMODE does not schedule jobs"
+  WS_CALS="${WS_CALS#
+}"
+  while IFS= read -r _c; do
+    case "${_c%%=*}" in personal-label|personal-track|submissions-poll) ;; *) die "--calendar: '${_c%%=*}' is not a Workstation job here (personal-label, personal-track, submissions-poll; the Server jobs have the --*-calendar flags)" ;; esac
+    [ -n "${_c#*=}" ] || die "--calendar ${_c%%=*}= needs an expression (no default exists)"
+    printf '%s' "${_c#*=}" | grep -qE '^[-A-Za-z0-9 :*,./~]*$' || die "calendar expressions: letters, digits, space and : * , . / ~ - only"
+  done <<EOCAL
+$WS_CALS
+EOCAL
+fi
 [ "$SKIP_HB" = 1 ] && [ -n "$HB_ING_CAL$HB_TRK_CAL" ] && die "--hub-*-calendar needs --include hub"
 [ "$SKIP_DK" = 1 ] && [ -n "$DK_RUN_CAL" ] && die "--desk-run-calendar needs --include desk"
 [ "$SKIP_PX" = 1 ] && [ -n "$PX_NETS" ] && die "--proxy-allow-networks needs --include proxy"
@@ -448,6 +480,14 @@ if [ "$PG_MODE" = install ]; then   # on Linux the installed server comes with t
 fi
 if [ "$SYSTEMD" = 1 ] && [ "$SERVER" = 0 ]; then die "--systemd belongs to the server path: add --server (or --profile server)"; fi
 [ "$SERVER" = 0 ] || [ -n "$IMODE" ] || { IMODE=A; ALIAS_NOTE="--server is the older spelling of --mode A (kept for one release)"; }
+if [ "$YES" = 1 ] && [ -z "$IMODE" ] && [ "$MODE" = install ]; then
+  echo "DEPRECATED: this --yes run names no install mode, so it runs the older mode-less install; name the mode: --mode A|B|C (A server, B workstation, C full). The mode-less install goes away: removal in v2.2." >&2
+fi
+# mode C: the personal Registrar gets its OWN database and its own five roles in the one existing cluster (roles are cluster-wide and the Hub's Registrar owns the plain names)
+if [ "$IMODE" = C ]; then
+  [ "$PG_DB_RG" = registrar ] || [ "$PG_DB_RG" = registrar_personal ] || die "--pg-db-registrar is not used in mode C: the personal database is registrar_personal (roles registrar_personal_owner|app|ro|release|predictor)"
+  PG_PERSONAL=1; PG_DB_RG=registrar_personal
+fi
 case "$IMODE" in
   A|C) PFX="$SRV_PREFIX" ;;
   B) PFX="$WS_PREFIX" ;;
@@ -475,7 +515,7 @@ case "$HIST_DAYS" in ''|*[!0-9]*) die "--history-days takes a number of days" ;;
 DF_SYMBOLS="$(printf '%s' "$DF_SYMBOLS" | tr -s ' ' | sed 's/^ //; s/ $//')"
 for v in $DF_SYMBOLS "$BENCH"; do printf '%s' "$v" | grep -qE '^[A-Z0-9^_][A-Z0-9.^_-]{0,14}$' || die "--symbols/--benchmark: a ticker (letters, digits, . ^ -); got '$v'"; done
 [ -z "$FEEDER_INSTANCE" ] || printf '%s' "$FEEDER_INSTANCE" | grep -qE '^[a-z][a-z0-9_-]{0,19}$' || die "--feeder-instance: a lowercase letter, then letters, digits, - or _ (at most 20)"
-for v in "$BACKUP_CAL" "$SCAN_CAL" "$SC_RUN_CAL" "$SC_GRADE_CAL" "$SC_DROP_CAL" "$HB_ING_CAL" "$HB_TRK_CAL" "$DK_RUN_CAL"; do
+for v in "$BACKUP_CAL" "$SCAN_CAL" "$SC_RUN_CAL" "$SC_GRADE_CAL" "$SC_DROP_CAL" "$HB_ING_CAL" "$HB_TRK_CAL" "$DK_RUN_CAL" "$PR_TRAIN_CAL" "$PR_SCORE_CAL"; do
   [ -z "$v" ] || printf '%s' "$v" | grep -qE '^[-A-Za-z0-9 :*,./~]*$' || die "calendar expressions: letters, digits, space and : * , . / ~ - only"
 done
 case "$TOKEN_DAYS" in ''|*[!0-9]*) [ -z "$TOKEN_DAYS" ] || die "--token-check-days takes a number" ;; esac
@@ -634,6 +674,19 @@ detect() {
     client) note "PostgreSQL: client tools found, no server answering on localhost:5432" ;;
     *) note "PostgreSQL: not found" ;;
   esac
+  mindisk_report
+}
+mindisk_report() {   # --min-disk-gb N: WARN (never FAIL) below N GB on the prefix disk and the PostgreSQL data disk; unset = nothing is judged
+  [ "$HAVE_MD" = 1 ] || return 0
+  local pgd args=() r
+  if [ -n "$PFX" ]; then args+=("prefix=$PFX"); else args+=("home=$FD_HOME"); fi
+  case "${PG_HOST:-localhost}" in localhost|127.0.0.1|"") ;; *) pgd="remote" ;; esac
+  if [ "${pgd:-}" = remote ]; then note "min-disk postgres: the server is on $PG_HOST: its disk is not checked from here"
+  else
+    if [ "$PG_USERCLUSTER" = 1 ]; then pgd="$HOME/.pgdata"; elif [ "$OS" = macos ]; then pgd="$(brew --prefix 2>/dev/null || true)/var"; else pgd="/var/lib/postgresql"; fi
+    args+=("postgres=$pgd")
+  fi
+  "$DEPLOY_DIR/mindisk.sh" rows "$MIN_DISK_GB" "${args[@]}" | sed 's/^/   /'
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -711,7 +764,7 @@ wizard() {
     if [ "$YES" -eq 0 ]; then
       ask "Database name for DataFeeder:" "$PG_DB_DF"; PG_DB_DF="$REPLY"
       ask "Database name for NewsFeeder:" "$PG_DB_NF"; PG_DB_NF="$REPLY"
-      [ $SKIP_RG -eq 0 ] && { ask "Database name for the Registrar:" "$PG_DB_RG"; PG_DB_RG="$REPLY"; }
+      [ $SKIP_RG -eq 0 ] && [ "$PG_PERSONAL" = 0 ] && { ask "Database name for the Registrar:" "$PG_DB_RG"; PG_DB_RG="$REPLY"; }
     fi
   fi
   if [ "$PG_MODE" != no ] && [ -z "$TSDB" ]; then
@@ -861,6 +914,7 @@ summary() {
   [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 0 ] && note "PostgreSQL is left ON DEMAND (not started at boot or login): bin/finndaemon pg start | stop | status"
   [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 1 ] && note "PostgreSQL at boot (--postgres-boot): needs systemd$([ "$OS" = wsl2 ] && echo '; on WSL without systemd it cannot start at boot')"
   if [ $SKIP_RG -eq 1 ]; then note "Registrar     skipped${RG_SKIP_WHY:+: $RG_SKIP_WHY}"
+  elif [ "$PG_PERSONAL" = 1 ]; then note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only: its own database $PG_DB_RG on the existing server (port ${PG_PORT:-5432}), five roles registrar_personal_owner|app|ro|release|predictor, passwords asked hidden; no _test database; registrar migrate is not run (the migrations still name the plain roles); no daemon, no unit"
   else note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only (database $PG_DB_RG + ${PG_DB_RG}_test, five roles, passwords asked hidden); no daemon, no unit: its jobs are cron/timer commands you schedule (docs/deploy_ubuntu.md)"; fi
   note "agentic_trading  $([ $SKIP_TR -eq 1 ] && echo skipped || echo "$TRADING_DIR   home: $TRADING_HOME_DIR   instance: $INSTANCE")"
   case "$PG_MODE" in
@@ -870,7 +924,7 @@ summary() {
   esac
   { [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ]; } && note "Bearer token '$TOKEN_NAME' on both feeders (files under <data home>/secrets/, mode 600, never shown)"
   [ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && note "EventHub tokens: a publish token per feeder (eventhub-publish.token in the feeder's secrets), read+ack for trading ($FD_HOME/eventhub/secrets/eventhub.token)"
-  [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && note "Registrar token: datafeeder.token (DataFeeder default read scope, made by DataFeeder's own CLI on instance $FI; the Registrar reads that path by default) and db.env (four DSNs), release.env (the release role's DSN, alone in its file) and test.env in $RG_HOME/secrets/, mode 600, never shown"
+  [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && note "Registrar token: datafeeder.token (DataFeeder default read scope, made by DataFeeder's own CLI on instance $FI; the Registrar reads that path by default) and db.env (four DSNs), release.env (the release role's DSN, alone in its file)$([ "$PG_PERSONAL" = 1 ] || echo ' and test.env') in $RG_HOME/secrets/, mode 600, never shown"
   [ $SKIP_AN -eq 0 ] && note "Analysts tokens (own files in $AN_HOME/secrets/): datafeeder.token and newsfeeder.token (service defaults: read), eventhub.token (read only), eventhub-manual.token (publish, source manual; used by idea submit|request), waker.token (read,ack; used only by the waker)"
   [ $SKIP_TR -eq 0 ] && note "trading price token 'trading': $TRADING_HOME_DIR/secrets/datafeeder.token"
   [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ] || [ $SKIP_EH -eq 0 ] && note "instance of DataFeeder, NewsFeeder and EventHub (setup calls, tokens, daemons): $FI$([ "$FI" = default ] && [ "$SERVER" = 0 ] && echo ' (the programs default)')   DataFeeder port $DF_PORT"
@@ -1281,7 +1335,7 @@ setup_predictor() {
   note "  - $sec/hub.token: REGISTRAR_HOME=$FD_HOME/registrar-hub $FEEDERS_DIR/Registrar/.venv/bin/registrar --plane hub token create predictor --ttl N --file $sec/hub.token"
   note "  - $sec/screener.token: the Screener's own CLI (as the Predictor's setup.sh prints it): screener tokens create predictor --scopes read --file $sec/screener.token"
   note "  - settings (min_sample_size, hub.url, hub.token_file, screener.url, screener.token_file, evaluation.*, holdout.*, http.timeout_s): predictor config set|unset|show (approved 2026-12-07; until it exists in the Predictor build, train and score refuse and name the key)"
-  note "  - the train and score jobs and their calendars (the Predictor repository ships finndaemon-predictor-train and -score units without a schedule; this installer installs none)"
+  note "  - the train and score jobs: pass --predictor-train-calendar and --predictor-score-calendar to get their timers (installed only for a calendar you give; no default)"
   return 0
 }
 
@@ -1365,15 +1419,19 @@ setup_registrar() {
   fi
   must_have "$bin"
   # migrations as registrar_owner (REGISTRAR_OWNER_DSN from db.env), then the read-only health check
-  asvc env REGISTRAR_HOME="$home" "$bin" migrate
-  asvc env REGISTRAR_HOME="$home" "$bin" doctor || note "registrar doctor reported problems: read them above"
+  if [ "$PG_PERSONAL" = 1 ]; then note "Registrar: registrar migrate and doctor are NOT run on $PG_DB_RG: the migrations and the doctor still name the plain role names (registrar_owner, registrar_app ...), not registrar_personal_*; that is the Registrar's open question, not decided here"
+  else
+    asvc env REGISTRAR_HOME="$home" "$bin" migrate
+    asvc env REGISTRAR_HOME="$home" "$bin" doctor || note "registrar doctor reported problems: read them above"
+  fi
   # the DataFeeder token the Predictor's point-in-time reader uses (read scope, made by DataFeeder's own CLI, never printed)
   if [ $SKIP_DF -eq 0 ]; then
     must_have "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder"
     mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar "$sec/datafeeder.token" ""
   elif [ "$IP_WS" = 1 ]; then note "Registrar: DataFeeder token not made here (a Server component): it belongs at $sec/datafeeder.token (commands: see the plan); predictor jobs cannot read prices until then"
   else note "Registrar: no DataFeeder token (DataFeeder skipped): predictor jobs cannot read prices"; fi
-  if [ "$SEED_EX" = 1 ]; then registrar_seeds; else registrar_rules_check; fi
+  if [ "$PG_PERSONAL" = 1 ]; then note "Registrar: rules, gate and example politics are not checked or seeded (the database is not migrated yet)"
+  elif [ "$SEED_EX" = 1 ]; then registrar_seeds; else registrar_rules_check; fi
   note "nothing is scheduled: copy the cron or timer examples you want from docs/deploy_ubuntu.md (Registrar) and decide the times yourself"
   return 0
 }
@@ -1564,7 +1622,7 @@ finish() {
   [ $SKIP_EH -eq 0 ] && [ $SKIP_TR -eq 0 ] && say "     EventHub trading (read, ack)   $FD_HOME/eventhub/secrets/eventhub.token"
   [ $SKIP_AN -eq 0 ] && say "     Analysts    $AN_HOME/secrets/{datafeeder,newsfeeder,eventhub,waker}.token   (waker: read,ack; the others read only)"
   [ $SKIP_RG -eq 0 ] && [ $SKIP_DF -eq 0 ] && say "     Registrar   $RG_HOME/secrets/datafeeder.token   (reads prices; the Registrar uses that path by default)"
-  [ $SKIP_RG -eq 0 ] && say "     Registrar   $RG_HOME/secrets/db.env (four connection strings), release.env (one), test.env (five), mode 600"
+  [ $SKIP_RG -eq 0 ] && say "     Registrar   $RG_HOME/secrets/db.env (four connection strings), release.env (one)$([ "$PG_PERSONAL" = 1 ] || echo ', test.env (five)'), mode 600"
   [ $SKIP_TR -eq 0 ] && say "     trading     trading   $TRADING_HOME_DIR/secrets/datafeeder.token   (reads prices)"
   say "   Tokens expire (30 days by default, 90 at most): rotation is in docs/deploy_ubuntu.md (Token rotation)."
   if [ "$PROFILE" = workstation ]; then say "   Private hub: 127.0.0.1:8714 (instance local); its token files are in $AN_HOME/secrets. The Server's tokens come from the Server's owner."; else

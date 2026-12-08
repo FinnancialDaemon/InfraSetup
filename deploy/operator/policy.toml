@@ -37,6 +37,22 @@ name = "finndaemon-newsfeeder.service"
 kind = "daemon"
 
 [[unit]]
+name = "finndaemon-predictor-score.service"
+kind = "job"
+
+[[unit]]
+name = "finndaemon-predictor-score.timer"
+kind = "timer"
+
+[[unit]]
+name = "finndaemon-predictor-train.service"
+kind = "job"
+
+[[unit]]
+name = "finndaemon-predictor-train.timer"
+kind = "timer"
+
+[[unit]]
 name = "finndaemon-predictor.service"
 kind = "daemon"
 
@@ -269,6 +285,26 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "status", "finndaemon-predictor-score.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "status", "finndaemon-predictor-score.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "status", "finndaemon-predictor-train.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "status", "finndaemon-predictor-train.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "status", "finndaemon-predictor.service"]
 why = "unit state"
 
@@ -400,6 +436,26 @@ why = "unit state"
 [[command]]
 tier = "A"
 argv = ["systemctl", "is-active", "finndaemon-newsfeeder.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-predictor-score.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-predictor-score.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-predictor-train.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-predictor-train.timer"]
 why = "unit state"
 
 [[command]]
@@ -539,6 +595,26 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-predictor-score.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-predictor-score.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-predictor-train.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-predictor-train.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "is-enabled", "finndaemon-predictor.service"]
 why = "unit state"
 
@@ -674,6 +750,26 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "show", "finndaemon-predictor-score.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "show", "finndaemon-predictor-score.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "show", "finndaemon-predictor-train.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "show", "finndaemon-predictor-train.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "show", "finndaemon-predictor.service"]
 why = "unit state"
 
@@ -805,6 +901,26 @@ why = "unit hardening score"
 [[command]]
 tier = "A"
 argv = ["systemd-analyze", "security", "finndaemon-newsfeeder.service"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-predictor-score.service"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-predictor-score.timer"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-predictor-train.service"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-predictor-train.timer"]
 why = "unit hardening score"
 
 [[command]]
@@ -945,6 +1061,26 @@ tier = "A"
 argv = ["journalctl", "-u", "finndaemon-newsfeeder.service", "-n", "200", "--no-pager"]
 why = "unit logs"
 sudo = true
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-predictor-score.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-predictor-score.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-predictor-train.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-predictor-train.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
 
 [[command]]
 tier = "A"
@@ -1204,6 +1340,26 @@ why = "clears a start-limit state"
 [[command]]
 tier = "B"
 argv = ["systemctl", "reset-failed", "finndaemon-newsfeeder.service"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-predictor-score.service"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-predictor-score.timer"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-predictor-train.service"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-predictor-train.timer"]
 why = "clears a start-limit state"
 
 [[command]]

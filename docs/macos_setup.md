@@ -13,7 +13,8 @@ What mode C gives you: the Server part in `/opt/FinnDaemon-<version>` (one `sudo
    cd ~/FinnancialDaemon/InfraSetup
    bin/finndaemon doctor --mode C --backup-dir ~/FinnBackups
    ```
-   Prints one row each for: os, python3.12, brew, git, postgresql, pg-reachable, every port (8701 8703 8704 8705 8706 8707 8708 8714 and the live 8801 8803 8804 8805), disk (reported, no minimum is defined), sudo (presence only, never run), `/opt`, the prefixes; then `FOUND` lines for `~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon ~/.trading`, a crontab `daily_after_close` entry, loaded launchd jobs and LaunchAgents with "finn" in their name; then the migration plan (backup, copy, verify, or keep in place with the `*_HOME` variable).
+   Prints one row each for: os, python3.12, brew, git, postgresql, pg-reachable, every port (8701 8703 8704 8705 8706 8707 8708 8714 and the live 8801 8803 8804 8805), disk (reported only), sudo (presence only, never run), `/opt`, the prefixes; then `FOUND` lines for `~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon ~/.trading`, a crontab `daily_after_close` entry, loaded launchd jobs and LaunchAgents with "finn" in their name; then the migration plan (backup, copy, verify, or keep in place with the `*_HOME` variable).
+   - **Disk minimum (yours, no default).** `--min-disk-gb N` (a positive whole number of GB, on `finndaemon doctor` and on `setup.sh`) adds two rows, `min-disk-prefix` and `min-disk-postgres` (the PostgreSQL data disk): WARN when fewer than N GB are free, PASS otherwise, never FAIL. Without the flag nothing is judged. `0`, a negative or a non-integer N is refused naming the flag.
    - FAIL rows stop a real run. A `WARN port-87xx in use by ...` means a live daemon holds the port: **a new daemon cannot start there until you stop the old one yourself** (the supervisor refuses and names the holder; nothing is stopped for you).
    - Python 3.12 missing: `brew install python@3.12` is your step.
 
@@ -28,7 +29,7 @@ The manifest is `share/stack.manifest` (editable; one line `COMPONENT URL BRANCH
 
 ## 2. Install (the real run)
 
-PostgreSQL first, if `postgresql@N` is not installed (Homebrew; the installed one is always used, and `--pg-version N` picks among installed ones):
+PostgreSQL first, if `postgresql@N` is not installed (Homebrew; the installed one is always used, `--pg-version N` picks among installed ones and `--pg-port N` names the port of that one cluster; no second cluster is ever made):
 ```
 brew install postgresql@17          # your step; or let setup run exactly this with --approve-brew
 ```
@@ -43,9 +44,9 @@ What it does, and prints, in order:
 2. The manifest table.
 3. The sudo step (or "no sudo needed"), then everything below as you.
 4. Layout of both prefixes (`bin lib share etc var`, `var/run`, `var/log`, `etc/secrets/<component>/` mode 700, files 600, `var/<c>/secrets` is a link into `etc/secrets/<c>`).
-5. PostgreSQL: detect (never installs without `--approve-brew`), start on demand with `pg_ctl` (no `brew services`), then for each component the project's own `scripts/create_pg_role.sql` run as the Homebrew superuser (you): databases and roles `datafeeder newsfeeder screener predictor`, `registrar_hub` (five roles), `desk` (three roles; `desk_create_pg_roles.sql`), each with a `_test` database. **psql asks each password at its hidden prompt, and asks again once to write the DSN file; the password is never printed or put in an argument list.** DSNs go to `etc/secrets/<component>/` (`pg.dsn`, `pg-test.dsn`; `db.env`, `release.env`, `test.env` for the Hub; `pg_run.dsn` in `desk/`, `pg_intake.dsn` as `DESK_PG_DSN_INTAKE=...` in `desk-intake/`), mode 600, user-owned, an existing file kept. `pg_owner.dsn` of the Desk is never written.
+5. PostgreSQL: detect (never installs without `--approve-brew`), start on demand with `pg_ctl` (no `brew services`), then for each component the project's own `scripts/create_pg_role.sql` run as the Homebrew superuser (you): databases and roles `datafeeder newsfeeder screener predictor`, `registrar_hub` (five roles), `desk` (three roles; `desk_create_pg_roles.sql`), each with a `_test` database; and the **personal database** `registrar_personal` of the personal Registrar (Workstation), in the same cluster, with its own five roles `registrar_personal_owner`, `registrar_personal_app`, `registrar_personal_ro`, `registrar_personal_release`, `registrar_personal_predictor` (the Registrar's role script with `-v dbname=registrar_personal -v role_prefix=registrar_personal`; roles are cluster-wide and the Hub already owns the plain names; no `_test` database). **psql asks each password at its hidden prompt, and asks again once to write the DSN file; the password is never printed or put in an argument list.** DSNs go to `etc/secrets/<component>/` (`pg.dsn`, `pg-test.dsn`; `db.env`, `release.env`, `test.env` for the Hub; `pg_run.dsn` in `desk/`, `pg_intake.dsn` as `DESK_PG_DSN_INTAKE=...` in `desk-intake/`), mode 600, user-owned, an existing file kept. The personal database's DSNs go to `~/FinnDaemon/etc/secrets/registrar/` (read as `~/FinnDaemon/var/registrar/secrets/`): `db.env` with `REGISTRAR_OWNER_DSN`, `REGISTRAR_DSN`, `REGISTRAR_RO_DSN`, `REGISTRAR_PREDICTOR_DSN`, and `release.env` with `REGISTRAR_RELEASE_DSN` only, mode 600, written by `mkdsn.py` and never overwritten. `registrar migrate` is **not** run on it (the migrations and the doctor still name the plain role names: open question in the Registrar). On a real two-machine install the personal database stays in the Workstation's own database service, unchanged. `pg_owner.dsn` of the Desk is never written.
 6. Checkouts from the manifest into `/opt/FinnDaemon-<version>/lib/<Component>`; an existing checkout is only checked, a clean one on another branch is switched with `git checkout`, a dirty one is refused.
-7. Components in this order: EventHub (8704) and its publish tokens for the two feeders; DataFeeder (8703); NewsFeeder (8701); Screener (8705) and its two read tokens; Registrar-Hub (8707: `registrar --plane hub migrate`, `doctor`); Predictor (8708); Desk (8706, venv only); Proxy (only with `--include proxy`); the **private EventHub** (instance `local`, `127.0.0.1:8714`, home `~/FinnDaemon/var/eventhub-local`); Analysts with the Operator tools `finn` and the Analysts' tokens from the private hub (read; waker read,ack; manual publish); the personal Registrar (code and home only). Links `~/FinnDaemon/bin/{analysts,finn,registrar}`.
+7. Components in this order: EventHub (8704) and its publish tokens for the two feeders; DataFeeder (8703); NewsFeeder (8701); Screener (8705) and its two read tokens; Registrar-Hub (8707: `registrar --plane hub migrate`, `doctor`); Predictor (8708); Desk (8706, venv only); Proxy (only with `--include proxy`); the **private EventHub** (instance `local`, `127.0.0.1:8714`, home `~/FinnDaemon/var/eventhub-local`); Analysts with the Operator tools `finn` and the Analysts' tokens from the private hub (read; waker read,ack; manual publish); the personal Registrar (code and home; its database came with step 5). Links `~/FinnDaemon/bin/{analysts,finn,registrar}`.
 8. Agents: the daemon plists (labels `finndaemon.<component>`) generated by `launchd.py` into `share/launchd-user`. Daemon plists are **not** linked into `~/Library/LaunchAgents` and are not loaded: nothing starts at login.
 9. Your next steps (below).
 
@@ -53,14 +54,16 @@ Add to your PATH yourself (nothing edits your shell files): `export PATH="/opt/F
 
 ## 3. Start, verify, stop
 
+Two clearly named scripts sit over `finndaemon` (which is unchanged): `/opt/FinnDaemon/bin/finndaemon-server` and `~/FinnDaemon/bin/finndaemon-workstation`. Each takes `start|stop|status [SERVICE...]`, `check` and `logs [SERVICE] [-n N]`, and **its first output line is `SERVER` or `WORKSTATION`**. The Server set is PostgreSQL (on demand), EventHub 8704, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk and the Proxy if installed. The Workstation set is the private EventHub 8714, the personal database (the PostgreSQL service) and, where they exist as `finndaemon` services, the Waker and the Operator Tools; any that `finndaemon` does not know is reported by name and skipped (here: the Waker and the Operator Tools, which are not supervisor services). A `finndaemon-workstation stop` prints a note first: PostgreSQL also serves the Server components on this one-machine install. Mode A installs only the server script, mode B only the workstation script, mode C both.
 ```
+finndaemon-server start      # or finndaemon-workstation start; the plain command below does both sets
 finndaemon start          # order: postgres, events, events-local, data, news, screener, registrar-hub, predictor, desk, proxy
 finndaemon status
 finndaemon check
 finndaemon logs events -n 50
 finndaemon stop           # reverse order; each process is verified gone; PostgreSQL is stopped only if finndaemon started it
 ```
-- `start` leaves a PostgreSQL that is already running alone, refuses a daemon whose port is held by another process, waits up to 30 s (`FINNDAEMON_WAIT_S`) for `/v1/health` to say `ready`, and stops at the first failure (the services after it depend on it).
+- `start` leaves a PostgreSQL that is already running alone, refuses a daemon whose port is held by another process, waits up to 30 s (`FINNDAEMON_WAIT_S`) for `/v1/health` to say `ready`, and stops at the first failure (the services after it depend on it). On a timeout it prints the last log lines of that service and the exact command to wait longer, for example `FINNDAEMON_WAIT_S=60 /opt/FinnDaemon/bin/finndaemon start events`.
 - A component whose program or home is not installed prints "not installed" (the Proxy by default).
 - Health URLs (public): `http://127.0.0.1:8704/v1/health` EventHub, `8714` private EventHub, `8703` DataFeeder, `8701` NewsFeeder, `8705` Screener, `8707` Registrar-Hub, `8708` Predictor, `8706` Desk intake. The Proxy's port is your own configuration.
 - `check` = PASS/WARN/FAIL rows: PostgreSQL, each daemon healthy, each listener loopback-only, the layout and modes of both prefixes (`deploy/layout.sh`).
@@ -75,6 +78,22 @@ Per daemon it must print `PASS` for: health ready; a documented read route witho
 ## 4. Your steps and your numbers (this installer sets none of them)
 
 Tokens (always with `--ttl N`, your N, and a file you name; the value goes to the file only):
+
+**The Desk's four feeder read tokens** (each with the feeder's own CLI; N is yours, there is no default; the file is the one the Desk setting below names, mode 600):
+```
+datafeeder --home /opt/FinnDaemon/var/datafeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/datafeeder.token
+newsfeeder --home /opt/FinnDaemon/var/newsfeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/newsfeeder.token
+screener --home /opt/FinnDaemon/var/screener tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/screener.token
+REGISTRAR_HOME=/opt/FinnDaemon/var/registrar-hub registrar --plane hub token create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/registrar-hub.token
+```
+Then tell the Desk where each file is (a path, never the token; PATH is the file made above; an unset or unreadable file makes the run refuse and name the key):
+```
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.DataFeeder PATH
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.NewsFeeder PATH
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Screener PATH
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Registrar-Hub PATH
+```
+Other tokens:
 ```
 registrar --plane hub token create NAME --ttl N --file PATH        # REGISTRAR_HOME=/opt/FinnDaemon/var/registrar-hub; e.g. the Predictor's hub.token
 predictor token create NAME --ttl N --file PATH
@@ -86,13 +105,13 @@ Settings that stay yours (unset means the component refuses and names the key; n
 - Screener: profile (hash), run/grade/drop calendars, settings.
 - Registrar-Hub: `max_filing_lag_sessions`, `calendar_symbol`, `min_sample_size`, `confidence_level`, `bootstrap_seed`, `bootstrap_resamples`, the gate criteria `gate_*`.
 - Predictor: `min_sample_size`, `hub.url`, `hub.token_file`, `screener.url`, `screener.token_file`, `evaluation.train_months|test_months|step_months`, `holdout.start|end`, `http.timeout_s`, rate limit and lockout (`predictor config set|unset|show`).
-- Desk: `analyst_host`, `counsel_host`, `host.<role>.endpoint|command|workdir|time_limit_seconds|credential_file|credential_env|model`, `feeder_url.<DataFeeder|NewsFeeder|Screener|Registrar-Hub>`, `price_in_per_mtok.<vendor>`, `price_out_per_mtok.<vendor>`, budget pools, quotas, caps; the model credential file (mode 600 under `etc/secrets/desk/`), never written by a script.
+- Desk: `analyst_host`, `counsel_host`, `host.<role>.endpoint|command|workdir|time_limit_seconds|credential_file|credential_env|model`, `feeder_url.<DataFeeder|NewsFeeder|Screener|Registrar-Hub>`, `feeder_token_file.<DataFeeder|NewsFeeder|Screener|Registrar-Hub>` (see above), `price_in_per_mtok.<vendor>`, `price_out_per_mtok.<vendor>`, budget pools, quotas, caps; the model credential file (mode 600 under `etc/secrets/desk/`), never written by a script.
 - Analysts: the launchers' model names, budget, timeout, the waker's limits, rules and launcher; the daily schedule.
 - Proxy (if installed): `proxy.toml`, certificate, allowed networks.
 
 ## 5. Jobs (only for calendars you give; no defaults)
 
-Names: `screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup`. Calendar shapes launchd can honour exactly: `*-*-* HH:MM` or `Mon..Fri *-*-* HH:MM` (or one weekday). Anything else is refused before anything is installed.
+Names: `screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup`, and the Workstation's `personal-label` (runs `registrar label` on the personal Registrar), `personal-track` (`registrar track`) and `submissions-poll` (`finn submissions poll`, with `FINN_AGENT_ROLE=scheduler`; it reads `FINN_HOME` only if that variable is set when you run setup, else `~/.finn`). On Linux and WSL2 the same three names are accepted by `--calendar NAME=EXPR` in modes B and C and become `systemd --user` timers instead of launchd agents (the Server jobs there keep their own `--*-calendar` flags; `--predictor-train-calendar` and `--predictor-score-calendar` exist for Linux mode A and need `--include predictor`). Calendar shapes launchd can honour exactly: `*-*-* HH:MM` or `Mon..Fri *-*-* HH:MM` (or one weekday). Anything else is refused before anything is installed.
 ```
 ./setup.sh --mode C --backup-dir ~/FinnBackups --calendar 'screener-run=Mon..Fri *-*-* HH:MM' --calendar 'backup=*-*-* HH:MM'
 ```
@@ -114,10 +133,10 @@ Old homes (`~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon`) ar
 
 ## 7. Known not to work yet (read before you trust a green check)
 
-- **Desk: `no_source` until the feeder token files exist.** The Desk's run job needs read tokens for DataFeeder and NewsFeeder (IF-S30) in `etc/secrets/desk/`; the installer does not make them (it would put them in the run job's reach without your decision). Make them with each feeder's own CLI, `--file /opt/FinnDaemon/etc/secrets/desk/datafeeder.token` (and `newsfeeder.token`), then re-run.
+- **Desk: `no_source` until the feeder token files exist and the four `feeder_token_file.*` settings name them.** The installer makes neither (it would put them in the run job's reach without your decision). Make the four tokens and set the four lines of section 4.
 - **The Desk has no host configured**: its `analyst_host` / `counsel_host` are unset, so a run refuses and names the key. Its database role script exists; the Desk's own migration/DDL step is the Desk's, run by you as the owner role (`pg_owner.dsn` is never written here).
-- **Personal Registrar has no database.** Its five role names equal the Registrar-Hub's, and one PostgreSQL role is never shared between a Server and a Workstation database; the Hub already owns those names in this cluster. Open question to the owner (a second cluster, or another scheme).
-- **Workstation Scheduler (W11) is not built** (design.md 5.2). **Workstation containers (5.1) are not built**; mode C runs natively, which the blueprint calls a development convenience.
+- **Personal Registrar database is made but not migrated.** `registrar_personal` and its five `registrar_personal_*` roles exist after the install; `registrar migrate` and the doctor still name the plain role names, so the personal Registrar cannot be used until the Registrar's migration step accepts the prefix (open in the Registrar repository, not decided here).
+- **Workstation Scheduler (W11) is not built** (design.md 5.2); until it is, the three Workstation job names of section 5 give you OS timers. **Workstation containers (5.1) are not built**; mode C runs natively, which the blueprint calls a development convenience.
 - **Predictor settings are yours and unset**: `predictor config set|unset|show` exists on the `build-predictor` branch, but the installer sets no key, so `train` and `score` refuse and name the first missing key until you set them. The Predictor's `train` and `score` jobs have no schedule (yours, section 5).
 - **EventHub kinds and tokens first**: the Hub relay and the Screener cannot publish until the kinds are registered and the publish tokens exist (section 4).
 - **TimescaleDB is not installed** on this Mac; DataFeeder uses plain PostgreSQL tables.

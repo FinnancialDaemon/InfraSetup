@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Layout and permission check of a prefix (design.md 4.10). Read-only. Used by verify.sh and by the tests.
 #   layout.sh check --prefix DIR --kind server|user [--no-owner]
-#     server (mode A): etc 751, etc/secrets 710, etc/secrets/<component> 710 (desk 700, sysop 700, desk-intake 710), every folder below them the same
+#     server (mode A): etc 751, etc/secrets 710, etc/secrets/<component> 710 (desk 700, sysop 700, backup 700, desk-intake 710), every folder below them the same
 #       mode as its component, files 600 and owned like their folder, no symlink inside etc/secrets; var 751; bin lib share sealed (root-owned, not group/world writable)
 #     user (modes B and C Workstation part, and the user-owned Server part of C): etc/secrets and every folder in it 700, files 600
 #   Required folders that are missing are a FAIL. --no-owner skips the owner/group comparison (the tests cannot be root).
@@ -42,6 +42,7 @@ layout_check() {
       case "$c" in
         desk) m=700; o=finndaemon-desk:finndaemon-desk ;;
         sysop) m=700; o=finndaemon-sysop:finndaemon-sysop ;;
+        backup) m=700; o=finndaemon:finndaemon ;;   # the owner's offbox.cmd (600); the installer makes the folder, never the file
         *) m=710; o=finndaemon:finndaemon ;;
       esac
       secret_dir_check "$d" "$m" "$o"

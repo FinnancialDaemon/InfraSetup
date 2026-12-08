@@ -13,11 +13,14 @@
 #   --pg-version N  --pg-port N     the Homebrew PostgreSQL major / port (default: the installed one, 5432)
 #   --include proxy       also install the Proxy (default off in Mode L; its proxy.toml and certificate stay yours)
 #   --calendar NAME=EXPR  a job's schedule, repeatable: screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track
-#                         desk-run backup. Only the calendars you pass are scheduled (no defaults); EXPR: '*-*-* HH:MM' or 'Mon..Fri *-*-* HH:MM'.
+#                         desk-run backup, and the Workstation's personal-label personal-track submissions-poll. Only the calendars you pass are
+#                         scheduled (no defaults); EXPR: '*-*-* HH:MM' or 'Mon..Fri *-*-* HH:MM'.
+#   --min-disk-gb N       WARN (never FAIL) when fewer than N GB are free on the prefix disk or the PostgreSQL data disk; no default, unset = report only
+#   (--predictor-train-calendar / --predictor-score-calendar are the Linux systemd spelling: on macOS use --calendar predictor-train=EXPR)
 # Environment (tests): INFRA_OPT_ROOT (/opt), INFRA_LAUNCHAGENTS_DIR, INFRA_UNAME_S, PYTHON. Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
-DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; PROXY=0; CALS=()
+DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; PROXY=0; CALS=(); MINGB=""; MD_ARGS=()
 die() { echo "setup (macOS mode C): $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 note() { echo "   $*"; }
@@ -31,8 +34,10 @@ while [ $# -gt 0 ]; do
     --pg-version) PGV="${2:-}"; shift ;; --pg-port) PGP="${2:-}"; shift ;;
     --include) [ "${2:-}" = proxy ] || die "--include takes proxy here (the other components are always part of mode C)"; PROXY=1; shift ;;
     --calendar) CALS+=("${2:-}"); shift ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --include proxy --calendar; see --help)" ;;
+    --min-disk-gb) MINGB="${2:-}"; "$HERE/mindisk.sh" validate "$MINGB" || exit 1; MD_ARGS=(--min-disk-gb "$MINGB"); [ $# -lt 2 ] || shift ;;
+    --predictor-train-calendar|--predictor-score-calendar) die "$1 is the Linux systemd spelling (OnCalendar); on macOS use --calendar predictor-${1#--predictor-}=EXPR with the same job name (predictor-train or predictor-score)" ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --include proxy --calendar --min-disk-gb; see --help)" ;;
   esac
   shift
 done
@@ -68,11 +73,11 @@ note "Server part:        $SRV   (symlink $LINK; you own it after one sudo step)
 note "Workstation part:   $WS"
 note "services:           the finndaemon supervisor (user-level launchd agents, on demand); jobs only for the calendars you pass${CALS:+ (${#CALS[@]})}"
 note "backup dir:         $BK"
-note "outside the prefixes, complete list: PostgreSQL (Homebrew, its own cluster), the $LINK symlink, ~/Library/LaunchAgents links of scheduled jobs, --backup-dir"
+note "outside the prefixes, complete list: PostgreSQL (Homebrew, the one existing cluster: the Hub, the Desk and the personal Registrar get their own databases and roles in it), the $LINK symlink, ~/Library/LaunchAgents links of scheduled jobs, --backup-dir"
 note "this installer never writes a model credential, a token VALUE the owner decides, a setting number, a calendar you did not give, or a profile"
 
 step "1. Preflight (read-only)"
-"$HERE/macos_preflight.sh" --mode C --backup-dir "$BK"; pf=$?
+"$HERE/macos_preflight.sh" --mode C --backup-dir "$BK" ${MD_ARGS[@]+"${MD_ARGS[@]}"}; pf=$?
 if [ "$pf" -ne 0 ] && [ "$DRY" -eq 0 ]; then die "the preflight has FAIL rows (above): fix them, nothing was installed"; fi
 [ "$pf" -eq 0 ] || note "(dry run) the preflight has FAIL rows: a real run stops here until they are fixed"
 
@@ -121,12 +126,14 @@ mkpart "$SRV" $SRVCOMPS
 mkpart "$WS" $WSCOMPS
 run install -m 644 "$ROOT/share/VERSION" "$SRV/share/VERSION"
 [ "$DEFER" = 1 ] || run install -m 644 "$ROOT/share/VERSION" "$WS/share/VERSION"
-for f in desk_create_pg_roles.sql macos_preflight.sh macos_pg.sh manifest.sh supervisor.sh pgdemand.sh launchd.py layout.sh mkdsn.py pgrun.py backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py profile.py wslcheck.sh; do
+for f in desk_create_pg_roles.sql mindisk.sh macos_preflight.sh macos_pg.sh manifest.sh supervisor.sh pgdemand.sh launchd.py layout.sh mkdsn.py pgrun.py backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py profile.py wslcheck.sh; do
   [ -f "$HERE/$f" ] || continue; run install -m 755 "$HERE/$f" "$SRV/share/libexec/$f"
 done
 run install -m 644 "$ROOT/share/stack.manifest" "$SRV/share/stack.manifest"
-for f in finndaemon findaemon; do run install -m 755 "$ROOT/bin/$f" "$SRV/bin/$f"; done
+for f in finndaemon findaemon finndaemon-server; do run install -m 755 "$ROOT/bin/$f" "$SRV/bin/$f"; done
+[ "$DEFER" = 1 ] || run install -m 755 "$ROOT/bin/finndaemon-workstation" "$WS/bin/finndaemon-workstation"
 note "the finndaemon command of this install: $LINK/bin/finndaemon  (add $LINK/bin and $WS/bin to your PATH yourself; nothing edits your shell files)"
+note "two clearly named scripts over it: $LINK/bin/finndaemon-server (prints SERVER first: PostgreSQL, EventHub, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk, Proxy if installed) and $WS/bin/finndaemon-workstation (prints WORKSTATION first: private EventHub, personal database, Waker, Operator Tools); each: start|stop|status [SERVICE...], check, logs [SERVICE] [-n N]"
 
 step "5. PostgreSQL (Homebrew; never installed without --approve-brew)"
 PGA=(); [ -z "$PGV" ] || PGA+=(--pg-version "$PGV"); [ -z "$PGP" ] || PGA+=(--port "$PGP"); [ "$DRY" -eq 0 ] || PGA+=(--dry-run)
@@ -143,7 +150,7 @@ SYNC=(DataFeeder NewsFeeder EventHub Screener Registrar Desk Predictor Analysts)
 "$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} $([ "$DRY" -eq 0 ] || echo --dry-run) sync "$SRV/lib" "${SYNC[@]}" || die "a checkout failed (above): nothing after it was run"
 
 step "7. Databases and roles (the projects' own scripts/create_pg_role.sql; passwords typed at psql's hidden prompt, never printed)"
-"$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} --srv "$SRV" --lib "$SRV/lib" roles || die "the PostgreSQL step failed (above)"
+"$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles || die "the PostgreSQL step failed (above)"
 
 step "8. Components"
 L="$SRV/lib"
@@ -206,10 +213,10 @@ if [ "$DEFER" = 1 ]; then note "another version is live on $LINK: the links in $
 for t in analysts finn; do
   if [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Analysts/.venv/bin/$t $WS/bin/$t"; else ln -sfn "$L/Analysts/.venv/bin/$t" "$WS/bin/$t" || die "could not link $t"; fi
 done; fi
-echo "-- personal Registrar (W7): code and home only"
+echo "-- personal Registrar (W7): code and home; its database registrar_personal and roles came with step 7 (same cluster)"
 run install -d -m 750 "$WV/registrar"
 if [ "$DEFER" = 1 ]; then :; elif [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Registrar/.venv/bin/registrar $WS/bin/registrar"; else ln -sfn "$L/Registrar/.venv/bin/registrar" "$WS/bin/registrar" || die "could not link registrar"; fi
-note "no database, roles or migrate for the personal Registrar: its role names equal the Hub's and one PostgreSQL role is never shared between a Server and a Workstation database (R2); QUESTION to the owner"
+note "personal Registrar database: registrar_personal, roles registrar_personal_owner|app|ro|release|predictor, DSNs in $WS/etc/secrets/registrar/db.env and release.env (read through $WV/registrar/secrets); registrar migrate is NOT run here (the migrations still name the plain roles: see the Registrar's own notes)"
 note "Workstation Scheduler (W11): not built yet (design.md 5.2: to build); nothing to install"
 
 step "9. Service management (user-level launchd agents; started on demand by the supervisor)"
@@ -223,6 +230,7 @@ else note "no --calendar given: no job is scheduled (Screener run/grade/drop, Pr
 step "10. What is yours to do next (nothing below was done or defaulted)"
 cat <<EOT
    - start:           $LINK/bin/finndaemon start      (order: postgres, events, events-local, data, news, screener, registrar-hub, predictor, desk, proxy)
+                      or by role: $LINK/bin/finndaemon-server start|stop|status   and   $WS/bin/finndaemon-workstation start|stop|status
    - verify:          $LINK/bin/finndaemon check   and   $ROOT/deploy/smoke_macos.sh --prefix $LINK
    - tokens (each with --ttl N, your N, a file you name):
         registrar --plane hub token create NAME --ttl N --file PATH     predictor token create NAME --ttl N --file PATH     finn user add NAME --ttl N

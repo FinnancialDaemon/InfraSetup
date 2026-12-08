@@ -19,7 +19,7 @@ real run is the test. `docs/linux_smoke.md` is the list of commands that close t
 | data homes, tokens, DSN files (owner `finndaemon`, homes 750, `secrets/` 700, files 600) | `/opt/FinnDaemon/var/{datafeeder,newsfeeder,eventhub,analysts,registrar,trading}` |
 | helper scripts the units call (root-owned) | `/opt/FinnDaemon/share/libexec/` |
 | units | `/etc/systemd/system/finndaemon-{eventhub,datafeeder,newsfeeder,waker}.service`, `finndaemon.target`, `finndaemon-backup.{service,timer}`, optional `finndaemon-scan.*`, `finndaemon-tokencheck.*` |
-| off-box command (if set) | `/opt/FinnDaemon/etc/offbox.cmd` (root:finndaemon, 640) |
+| off-box command (yours; the installer makes the folder, never the file unless you pass `--offbox-cmd`) | `/opt/FinnDaemon/etc/secrets/backup/offbox.cmd` (folder `etc/secrets/backup` 700, `finndaemon:finndaemon`; file 600); it is the default of `FINNDAEMON_OFFBOX_CMD_FILE` |
 | PostgreSQL 16 (PGDG), TimescaleDB, one least-privilege role per feeder, five for the Registrar | roles `datafeeder`, `newsfeeder`, `registrar_owner`, `registrar_app`, `registrar_ro`, `predictor_app`, `registrar_release`; databases `datafeeder`, `newsfeeder`, `registrar` plus a `_test` sibling of each |
 
 Ports (all loopback): NewsFeeder 8701, DataFeeder 8703, EventHub 8704, PostgreSQL 5432.
@@ -154,7 +154,7 @@ expiry (names, ids and dates only), then `./setup.sh --verify`. To drop a token:
 - **Never deletes anything.** Retention is yours: the script prints a `find ... -mtime +30 -print` suggestion; review it and delete by hand.
 - **Not in a backup**: tokens, DSN files, API keys (`secrets/` is excluded on purpose: tokens can be re-created, and a backup should not hold credentials). After a restore on a new
   machine run `setup.sh` again (roles, DSN files, tokens).
-- Off-box: `--offbox-cmd 'CMD'` is stored in `/opt/FinnDaemon/etc/offbox.cmd` and run after a successful local backup with `FINNDAEMON_BACKUP_DIR` (the snapshot) and `FINNDAEMON_BACKUP_ROOT` set.
+- Off-box: put the command in `/opt/FinnDaemon/etc/secrets/backup/offbox.cmd` yourself (mode 600; the folder is made by the installer, the file never is), or pass `--offbox-cmd 'CMD'`, which writes that same file but **shows the command in the process list** while setup runs (it prints a warning). It is run after a successful local backup with `FINNDAEMON_BACKUP_DIR` (the snapshot) and `FINNDAEMON_BACKUP_ROOT` set.
   Examples (yours to choose, not defaults): `rclone copy "$FINNDAEMON_BACKUP_DIR" remote:finndaemon/"$(basename "$FINNDAEMON_BACKUP_DIR")"` or `scp -r "$FINNDAEMON_BACKUP_DIR" host:/backups/`. Keep its credentials in the tool's
   own config file (mode 600, readable by `finndaemon`), not in the command; the command text is never logged, but its own output is. A failing off-box step exits 3 and leaves the local snapshot intact.
   The unit has network access for this reason.
@@ -281,3 +281,33 @@ See the README section "Real run". Server specifics: the units run the programs'
 
 The server profile no longer runs `systemctl enable postgresql`: it restarts PostgreSQL to apply its settings and the roles, then (only when this run installed PostgreSQL; an installation that was already there keeps its boot behaviour, and the installer says so) **disables** it at boot, so after a reboot the units that need it (`After=postgresql.service`) fail until you run `bin/finndaemon pg start` (sudo, printed first).
 For a server that must come back by itself pass `--postgres-boot` (the old behaviour: `systemctl enable postgresql`). See README, *PostgreSQL on demand*. Not yet run on a real Ubuntu server.
+
+## 15. v2.1 additions (2026-12-08): Server scripts, feeder tokens for the Desk, flags
+
+Built and tested offline only; nothing here has run on a real server.
+
+**The Server script.** Mode A installs `/opt/FinnDaemon/bin/finndaemon-server` (mode B installs `finndaemon-workstation` in `~/FinnDaemon/bin`, mode C both). `finndaemon-server start|stop|status [SERVICE...]`, `check` and `logs [SERVICE] [-n N]` act on the Server set: PostgreSQL (on demand), EventHub 8704, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk and the Proxy if installed. **Its first output line is `SERVER`.** It is a thin wrapper over `finndaemon`, which is unchanged. Without a supervisor prefix `logs` prints the `journalctl -u finndaemon-<service>` command instead.
+
+**The Desk's four feeder read tokens** (each with the feeder's own CLI, as the service account; N is yours, no default; the value goes only to the file). The folder `etc/secrets/desk` is 700 and owned by `finndaemon-desk`, and the Desk refuses a token file that is not mode 600, so each file must end up there owned by `finndaemon-desk` with mode 600:
+```
+datafeeder --home /opt/FinnDaemon/var/datafeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/datafeeder.token
+newsfeeder --home /opt/FinnDaemon/var/newsfeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/newsfeeder.token
+screener --home /opt/FinnDaemon/var/screener tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/screener.token
+REGISTRAR_HOME=/opt/FinnDaemon/var/registrar-hub registrar --plane hub token create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/registrar-hub.token
+```
+Then four settings (a path, never the token; PATH is the file made above; an unset or unreadable file makes the run refuse and name the key):
+```
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.DataFeeder PATH
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.NewsFeeder PATH
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Screener PATH
+desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Registrar-Hub PATH
+```
+
+**Flags of `setup.sh`** (all without defaults):
+- `--min-disk-gb N` (also `finndaemon doctor --min-disk-gb N` on macOS): WARN, never FAIL, when fewer than N GB are free on the prefix disk or the PostgreSQL data disk. Unset: the free space is only reported. N is a positive whole number, anything else is refused naming the flag.
+- `--predictor-train-calendar EXPR` and `--predictor-score-calendar EXPR` (systemd `OnCalendar`; need `--include predictor`, else refused): install `finndaemon-predictor-train` and `-score` service and timer units for the calendars you give, nothing otherwise. The train job exits 4 until the Predictor's owner settings exist.
+- `--calendar NAME=EXPR` in modes B and C: the Workstation jobs `personal-label` (`registrar label`), `personal-track` (`registrar track`) and `submissions-poll` (`finn submissions poll`, `FINN_AGENT_ROLE=scheduler`) as `systemd --user` timers; no default schedule.
+- `--offbox-cmd CMD` still works and now warns that the command shows in the process list; prefer writing `etc/secrets/backup/offbox.cmd` yourself.
+- `--yes` without `--mode A|B|C` prints a `DEPRECATED` line (removal in v2.2) and then runs the older mode-less install as before.
+
+**Personal database (mode C, one machine).** The personal Registrar gets its own database `registrar_personal` and roles `registrar_personal_owner|app|ro|release|predictor` in the same PostgreSQL cluster (no second cluster; `--postgres existing --pg-port N` names the cluster), DSNs in `~/FinnDaemon/var/registrar/secrets/db.env` (four variables) and `release.env` (`REGISTRAR_RELEASE_DSN` only). `registrar migrate` is not run on it yet (the migrations still name the plain role names). On a real two-machine install the personal database stays in the Workstation's own database service, unchanged.

@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Read-only preflight of a macOS install (mode C; design.md 4.14). Changes nothing, runs no sudo, no brew install, no launchctl change.
-#   macos_preflight.sh [--mode C] [--backup-dir DIR]        (also: bin/finndaemon doctor --mode C)
+#   macos_preflight.sh [--mode C] [--backup-dir DIR] [--min-disk-gb N]        (also: bin/finndaemon doctor --mode C [--min-disk-gb N])
+#   --min-disk-gb N   WARN (never FAIL) when less than N GB are free on the prefix disk or on the PostgreSQL data disk. No default: without it the free
+#                     space is only reported. N is a positive whole number; anything else is refused.
 # Rows: PASS | WARN | FAIL | INFO, then `result:`; exit 1 only on FAIL. Then the old-home migration plan (printed, never run).
 # Environment for tests: INFRA_UNAME_S, INFRA_OPT_ROOT (/opt), PYTHON (python3.12), PORTS (the port list), HOME.
 # Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MODE=C; BK=""
+MODE=C; BK=""; MINGB=""; HAVE_MINGB=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --mode) MODE="${2:-}"; shift ;;
     --backup-dir) BK="${2:-}"; shift ;;
-    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --min-disk-gb) MINGB="${2:-}"; HAVE_MINGB=1; "$HERE/mindisk.sh" validate "$MINGB" || exit 2; [ $# -lt 2 ] || shift ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "macos_preflight: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -36,7 +39,7 @@ else row FAIL python3.12 "not found (owner step: brew install python@3.12; nothi
 if have brew; then row PASS brew "$(command -v brew)"; else row WARN brew "not found: needed only to install PostgreSQL or Python yourself"; fi
 if have git; then row PASS git "$(command -v git)"; else row FAIL git "not found"; fi
 # PostgreSQL: installed formulae and reachability (read-only calls)
-pgv="$("$HERE/pgdemand.sh" --backend brew version 2>/dev/null)"
+pgv="$("$HERE/pgdemand.sh" --backend brew version 2>/dev/null)"; bp=""
 if have brew && [ -n "$(brew --prefix 2>/dev/null)" ]; then
   bp="$(brew --prefix 2>/dev/null)"; inst="$(ls -d "$bp"/var/postgresql@* 2>/dev/null | sed 's#.*/postgresql@#postgresql@#' | tr '\n' ' ')"
   if [ -n "$inst" ]; then row PASS postgresql "Homebrew formula data dir(s): ${inst}(version in use: ${pgv:-?})"; else row WARN postgresql "no Homebrew postgresql@N data directory (owner step, or --approve-brew on setup.sh: brew install postgresql@17)"; fi
@@ -52,6 +55,15 @@ for p in $PORTS; do
 done
 # disk (reported, no threshold: nobody has decided one)
 fk="$(df -k "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"; [ -n "$fk" ] && row PASS disk "$((fk / 1024 / 1024)) GiB free where $HOME is (reported only; no minimum is defined)" || row WARN disk "could not read free space"
+# the owner's minimum (--min-disk-gb): a WARN only; unset = nothing is judged
+if [ "$HAVE_MINGB" = 1 ]; then
+  pgd=""; [ -z "$bp" ] || pat="${pgv:-*}"; pgd="$(ls -d "$bp"/var/postgresql@$pat 2>/dev/null | tail -n 1)"; [ -z "$bp" ] || [ -n "$pgd" ] || pgd="$bp/var"
+  rows="$("$HERE/mindisk.sh" rows "$MINGB" "prefix=$SRV" ${pgd:+"postgres=$pgd"})"
+  [ -n "$pgd" ] || rows="$rows
+$(printf '%-5s %-16s %s' WARN min-disk-postgres 'cannot find the PostgreSQL data disk (no Homebrew data directory)')"
+  printf '%s\n' "$rows"
+  W=$((W + $(printf '%s\n' "$rows" | grep -c '^WARN'))); P=$((P + $(printf '%s\n' "$rows" | grep -c '^PASS')))
+fi
 # sudo and /opt: availability only, never run
 if have sudo; then row PASS sudo "present (used once, with your approval, to create $SRV; never run by this check)"; else row FAIL sudo "not found: the Server prefix under $OPT cannot be created"; fi
 if [ -d "$OPT" ] && [ -w "$OPT" ]; then row PASS opt "$OPT is writable by you (no sudo needed)"; elif [ -d "$OPT" ]; then row PASS opt "$OPT exists, owned by root: one sudo step creates $SRV"; else row WARN opt "$OPT does not exist (the sudo step would create it)"; fi

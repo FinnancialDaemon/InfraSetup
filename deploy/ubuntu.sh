@@ -272,7 +272,33 @@ pg_make_registrar() {   # server path: pg_make_registrar DBNAME [SECRETS_DIR]  (
     svc_test -f "$sec/test.env" || note "WARNING: $sec/test.env is missing; verify cannot run the Registrar test suite until it exists (remove db.env to be asked for the passwords again)"
   fi
 }
+# The personal Registrar of mode C: its OWN database registrar_personal and five roles registrar_personal_owner|app|ro|release|predictor in the one existing
+# cluster (the Registrar's role script with -v role_prefix=registrar_personal); db.env (REGISTRAR_OWNER_DSN, REGISTRAR_DSN, REGISTRAR_RO_DSN, REGISTRAR_PREDICTOR_DSN)
+# and release.env (REGISTRAR_RELEASE_DSN only), mode 600, never overwritten; no _test database and no test.env.
+rg_write_dsns_prefixed() {   # rg_write_dsns_prefixed SECRETS_DIR DBNAME PREFIX
+  local sec="$1" db="$2" pre="$3" r role var file mk
+  if [ "$SERVER" = 1 ]; then mk=(sudo -u "$SVC_USER" "$LIBDIR/mkdsn.py"); else mk=("$PY" "$DEPLOY_DIR/mkdsn.py"); fi
+  for r in owner:REGISTRAR_OWNER_DSN:db.env app:REGISTRAR_DSN:db.env ro:REGISTRAR_RO_DSN:db.env predictor:REGISTRAR_PREDICTOR_DSN:db.env release:REGISTRAR_RELEASE_DSN:release.env; do
+    role="${pre}_${r%%:*}"; r="${r#*:}"; var="${r%%:*}"; file="${r#*:}"
+    note "Registrar: now the password of role '$role' again"
+    pg_read_pw "$role" "$db" || die "could not confirm the password for $role; re-run: it will ask again"
+    printf '%s' "$PG_PASS" | "${mk[@]}" --role "$role" --host "${PG_HOST:-localhost}" --port "${PG_PORT:-5432}" --env-out "$sec/$file:$var:$db" >/dev/null || die "could not write the DSN files"
+    PG_PASS=""
+  done
+  note "Registrar: db.env and release.env written (mode 600, not shown) in $sec; database $db, roles ${pre}_owner|app|ro|release|predictor"
+}
+pg_registrar_personal() {   # mode C: pg_registrar_personal SECRETS_DIR
+  local sec="$1" db="$PG_DB_RG" pre="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_ADMIN_HOST:-${PG_HOST:-localhost}}" pt="${PG_PORT:-5432}"
+  if [ -e "$sec/db.env" ] && [ -e "$sec/release.env" ]; then note "Registrar: $sec/db.env and release.env already exist (kept, never overwritten; no roles are touched)"; return 0; fi
+  note "Registrar: psql runs scripts/create_pg_role.sql with -v role_prefix=$pre as the superuser '$PG_ADMIN' on $h:$pt (the existing server, no second cluster) and asks for FIVE passwords (hidden, each typed twice)"
+  must_have "$script"
+  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v "role_prefix=$pre" -v set_password=1 -f "$script"
+  if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env and release.env (mode 600); registrar migrate is not run here"; return 0; fi
+  ( umask 077; mkdir -p "$sec" )
+  rg_write_dsns_prefixed "$sec" "$db" "$pre"
+}
 pg_registrar_local() {   # non-server path: the same five roles, made by a PostgreSQL superuser through psql (no sudo)
+  [ "${PG_PERSONAL:-0}" = 0 ] || { pg_registrar_personal "$1"; return; }
   local sec="$1" db="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_ADMIN_HOST:-${PG_HOST:-localhost}}" pt="${PG_PORT:-5432}"   # PG_ADMIN_HOST: a socket folder on the wsl profile (peer auth)
   if [ -e "$sec/db.env" ]; then
     if [ -e "$sec/release.env" ]; then note "Registrar: $sec/db.env and release.env already exist (kept; no roles are touched)"; return 0; fi
@@ -334,16 +360,20 @@ sed_esc() {   # a value for the replacement side of s#..#..#: backslash, & and t
   printf '%s' "$1" | sed -e 's/[\\&#]/\\&/g'
 }
 render_unit() {   # render_unit TEMPLATE DEST
-  local a h c sd bd bc sc ds hi ht dr px sr sg sdr
+  local a h c sd bd bc sc ds hi ht dr px sr sg sdr ptc psc
   a="$(sed_esc "$UNIT_AN_HOME")"; h="$(sed_esc "$UNIT_HOME")"; c="$(sed_esc "$UNIT_CODE")"; sd="$(sed_esc "${UNIT_SECRETS:-}")"
   bd="$(sed_esc "$BACKUP_DIR")"; bc="$(sed_esc "$BACKUP_CAL")"; sc="$(sed_esc "$SCAN_CAL")"; ds="$(sed_esc "$DESK_USER")"
   hi="$(sed_esc "$HB_ING_CAL")"; ht="$(sed_esc "$HB_TRK_CAL")"; dr="$(sed_esc "$DK_RUN_CAL")"; px="$(sed_esc "$PX_NETS")"
-  sr="$(sed_esc "$SC_RUN_CAL")"; sg="$(sed_esc "$SC_GRADE_CAL")"; sdr="$(sed_esc "$SC_DROP_CAL")"
+  sr="$(sed_esc "$SC_RUN_CAL")"; sg="$(sed_esc "$SC_GRADE_CAL")"; sdr="$(sed_esc "$SC_DROP_CAL")"; ptc="$(sed_esc "${PR_TRAIN_CAL:-}")"; psc="$(sed_esc "${PR_SCORE_CAL:-}")"
   sed -e "s#@ANALYSTS_HOME@#$a#g" -e "s#@FINNDAEMON_HOME@#$h#g" -e "s#@SECRETS_DIR@#$sd#g" -e "s#@CODE_DIR@#$c#g" -e "s#@USER@#$(sed_esc "$SVC_USER")#g" \
       -e "s#@BACKUP_DIR@#$bd#g" -e "s#@BACKUP_CALENDAR@#$bc#g" -e "s#@SCAN_CALENDAR@#$sc#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
       -e "s#@DESK_USER@#$ds#g" -e "s#@HUB_INGEST_CALENDAR@#$hi#g" -e "s#@HUB_TRACK_CALENDAR@#$ht#g" -e "s#@DESK_RUN_CALENDAR@#$dr#g" -e "s#@PROXY_ALLOW_NETWORKS@#$px#g" \
-      -e "s#@SCREENER_RUN_CALENDAR@#$sr#g" -e "s#@SCREENER_GRADE_CALENDAR@#$sg#g" -e "s#@SCREENER_DROP_CALENDAR@#$sdr#g" "$1" > "$2"
+      -e "s#@SCREENER_RUN_CALENDAR@#$sr#g" -e "s#@SCREENER_GRADE_CALENDAR@#$sg#g" -e "s#@SCREENER_DROP_CALENDAR@#$sdr#g" -e "s#@PREDICTOR_TRAIN_CALENDAR@#$ptc#g" -e "s#@PREDICTOR_SCORE_CALENDAR@#$psc#g" "$1" > "$2"
+}
+predictor_proxy_env() {   # predictor_proxy_env UNITFILE: the Proxy is installed here, so the Predictor's units say so (its doctor wants the signal); the units already carry Environment= lines
+  [ "${SKIP_PX:-1}" -eq 0 ] || return 0
+  awk '{ print } /^Environment=FINNDAEMON_HOME=/ { print "Environment=FINNDAEMON_PROXY_INSTALLED=1" }' "$1" > "$1.new" && mv "$1.new" "$1"
 }
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
@@ -369,7 +399,7 @@ server_systemd() {
   modes_under_home "$FEEDERS_DIR" && die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/FinnDaemon/lib), not $FEEDERS_DIR"
   modes_under_home "$FD_HOME" && die "the data home must be outside /home for the units (the default /opt/FinnDaemon/var)"
   mkdir -p "$WORK/units"
-  for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/units/finndaemon-$u.service"; files="$files finndaemon-$u.service"; }; done
+  for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/units/finndaemon-$u.service"; [ "$u" != predictor ] || predictor_proxy_env "$WORK/units/finndaemon-$u.service"; files="$files finndaemon-$u.service"; }; done
   render_unit "$DEPLOY_DIR/systemd/finndaemon.target" "$WORK/units/finndaemon.target"; files="$files finndaemon.target"
   if [ -n "$BACKUP_DIR" ]; then
     for f in finndaemon-backup.service finndaemon-backup.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
@@ -388,6 +418,14 @@ server_systemd() {
     cal=""; case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
     if [ -n "$cal" ] && unit_wanted screener; then
       for f in finndaemon-screener-$j.service finndaemon-screener-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+    fi
+  done
+  # Predictor train and score jobs: only for a calendar the owner gave (no default schedule exists); the job service comes with its timer
+  for j in train score; do
+    cal=""; case "$j" in train) cal="$PR_TRAIN_CAL" ;; score) cal="$PR_SCORE_CAL" ;; esac
+    if [ -n "$cal" ] && unit_wanted predictor; then
+      for f in finndaemon-predictor-$j.service finndaemon-predictor-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
+      predictor_proxy_env "$WORK/units/finndaemon-predictor-$j.service"
     fi
   done
   # Hub ingest/track and Desk run: only for a calendar the owner gave (no default schedule); the job service comes with its timer
@@ -417,6 +455,7 @@ server_systemd() {
   case "$files" in *finndaemon-backup.timer*) en="$en finndaemon-backup.timer" ;; esac
   case "$files" in *finndaemon-scan.timer*) en="$en finndaemon-scan.timer" ;; esac
   for j in run grade drop; do case "$files" in *finndaemon-screener-$j.timer*) en="$en finndaemon-screener-$j.timer" ;; esac; done
+  for j in train score; do case "$files" in *finndaemon-predictor-$j.timer*) en="$en finndaemon-predictor-$j.timer" ;; esac; done
   case "$files" in *finndaemon-tokencheck.timer*) en="$en finndaemon-tokencheck.timer" ;; esac
   # shellcheck disable=SC2086
   plan_add systemctl enable $en
@@ -431,13 +470,15 @@ server_systemd() {
   if [ -z "$BACKUP_DIR" ]; then note "no backup timer: pass --backup-dir DIR to get one (no default)"; fi
   for j in run grade drop; do case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
     if [ $SKIP_SC -eq 0 ] && [ -z "$cal" ]; then note "no Screener $j timer: pass --screener-$j-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; the job exits 4 until its profile and settings exist anyway)"; fi; done
+  [ $SKIP_PR -eq 0 ] && [ -z "$PR_TRAIN_CAL" ] && note "no Predictor train timer: pass --predictor-train-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; train exits 4 until the owner's settings exist anyway)"
+  [ $SKIP_PR -eq 0 ] && [ -z "$PR_SCORE_CAL" ] && note "no Predictor score timer: pass --predictor-score-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"
   [ $SKIP_HB -eq 0 ] && [ -z "$HB_ING_CAL" ] && note "no Hub ingest timer: pass --hub-ingest-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; ingest refuses until max_filing_lag_sessions is set)"
   [ $SKIP_HB -eq 0 ] && [ -z "$HB_TRK_CAL" ] && note "no Hub track timer: pass --hub-track-calendar 'EXPR' when you want one (no default)"
   [ $SKIP_DK -eq 0 ] && [ -z "$DK_RUN_CAL" ] && note "no Desk run timer: pass --desk-run-calendar 'EXPR' when you want one (no default; the run job refuses until the owner's settings, profile and a dry run exist; a dry run is never scheduled)"
   if [ -z "$SCAN_CAL" ]; then note "no scan timer: pass --scan-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"; fi
 }
 
-ALL_UNITS="finndaemon-predictor.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
+ALL_UNITS="finndaemon-predictor.service finndaemon-predictor-train.timer finndaemon-predictor-score.timer finndaemon-predictor-train.service finndaemon-predictor-score.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
 server_remove() {
   step "Remove the systemd units (data, users, backups and secrets are NOT touched)"
   plan_reset
@@ -447,7 +488,7 @@ server_remove() {
   done
   [ -n "$present" ] || { note "no finndaemon units are installed"; return 0; }
   for u in $present; do
-    case "$u" in *.service) case "$u" in finndaemon-backup.service|finndaemon-scan.service|finndaemon-tokencheck.service|finndaemon-screener-run.service|finndaemon-screener-grade.service|finndaemon-screener-drop.service|finndaemon-registrar-hub-ingest.service|finndaemon-registrar-hub-track.service|finndaemon-desk-run.service) continue ;; esac ;; esac
+    case "$u" in *.service) case "$u" in finndaemon-backup.service|finndaemon-scan.service|finndaemon-tokencheck.service|finndaemon-predictor-train.service|finndaemon-predictor-score.service|finndaemon-screener-run.service|finndaemon-screener-grade.service|finndaemon-screener-drop.service|finndaemon-registrar-hub-ingest.service|finndaemon-registrar-hub-track.service|finndaemon-desk-run.service) continue ;; esac ;; esac
     plan_add systemctl disable --now "$u"
   done
   for u in $present; do plan_add rm -f "$UNIT_DIR/$u"; done
