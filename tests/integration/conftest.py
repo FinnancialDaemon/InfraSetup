@@ -105,7 +105,7 @@ class World:
         assert c.cli("db", "use", "sqlite").rc == 0
         c.cli("lists", "create", "universe"); c.cli("lists", "add", "universe", *UNIVERSE)
         c.cli("lists", "create", "benchmarks"); c.cli("lists", "add", "benchmarks", "SPY")
-        c.cli("lists", "create", "priority")
+        c.cli("lists", "create", "priority"); c.cli("lists", "add", "priority", UNIVERSE[0], UNIVERSE[1])
         c.cli("symbols")          # opens the store, creating market.db
         H.seed_datafeeder(c, UNIVERSE + ["SPY"], self.days)
         c.start()
@@ -212,6 +212,8 @@ class World:
     def _setup_predictor(self, c):
         self.pg.createdb("predictor")
         self._pgdsn_file(c, "predictor")
+        r = c.cli("config", "set", "min_sample_size", "5")      # TEST value, not a recommendation: without it every figure route answers 503
+        assert r.rc == 0, r.err or r.out
         c.start()
         self.tokens["predictor"] = c.make_token("client.predictor")
 
@@ -293,3 +295,25 @@ def finn_python():
 def svc(request, world):
     """Each of the seven services in turn (skips with the reason when it did not start)."""
     return world.comp(request.param)
+
+
+@pytest.fixture(scope="session")
+def screened(world):
+    """The Screener has run against the throwaway DataFeeder and published to the throwaway EventHub (once per session).
+    Steps: run (30 sessions back, so grading has data), grade, drop (one synthetic quote 10% below its previous close), outbox drain."""
+    sc, df = world.comp("screener"), world.comp("datafeeder")
+    world.comp("eventhub")
+    old = world.days[-30]
+    steps = {"old": old}
+    steps["run"] = sc.cli("run", "--as-of", old.isoformat())
+    steps["grade"] = sc.cli("grade")
+    H.seed_quote(df, "A001", 90.0, 100.0)
+    steps["drop"] = sc.cli("drop")
+    steps["drain"] = sc.cli("outbox", "drain")
+    return steps
+
+
+def audit_rows(comp: H.Comp, user: str) -> list:
+    r = comp.token("audit", "--user", user, "--json")
+    assert r.rc == 0, H.scrub(r.err)
+    return json.loads(r.out)

@@ -492,3 +492,16 @@ def finn(world, python: Path, finn_home: Path, *args: str, timeout: int = 120, p
     code = "import sys; from finn.cli import main; sys.exit(main())"
     p = subprocess.run([str(python), "-c", code, *args], capture_output=True, text=True, timeout=timeout, env=env, cwd=str(finn_home))
     return Result(p.returncode, p.stdout, p.stderr)
+
+
+def seed_quote(comp: Comp, symbol: str, price: float, prev_close: float, ts: str | None = None) -> None:
+    """Write one synthetic quote (also its latest_quote row) into a throwaway SQLite DataFeeder: the quote providers are live."""
+    ts = ts or datetime.now(timezone.utc).isoformat()
+    con = sqlite3.connect(comp.home / "instances" / "default" / "market.db", timeout=30)
+    try:
+        for t in ("quotes", "latest_quote"):
+            con.execute(f"INSERT OR REPLACE INTO {t} (symbol, ts, source, price, bid, ask, volume, prev_close) VALUES (?,?,?,?,?,?,?,?)",
+                        (symbol, ts, "synthetic", price, price, price, 1000.0, prev_close))
+        con.commit()
+    finally:
+        con.close()
