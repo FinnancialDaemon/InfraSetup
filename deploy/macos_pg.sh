@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# PostgreSQL for the macOS install (mode C): Homebrew postgresql@N, its normal cluster, left untouched. We only create databases and roles in it.
+#   macos_pg.sh [--dry-run] [--approve-brew] [--pg-version N] [--port N] --srv PREFIX --lib CODEDIR [--components "A B ..."] detect | install | roles
+#   detect   the Homebrew PostgreSQL formula in use (an installed one wins), or the owner's install steps when there is none (nothing is installed)
+#   install  `brew install postgresql@N` ONLY with --approve-brew; without it the steps are printed and nothing runs
+#   roles    start the server on demand if it is down (pgdemand.sh, no brew services), then per component the project's own scripts/create_pg_role.sql
+#            as the Homebrew superuser (you); the passwords are typed at psql's hidden prompt, asked once more to write the DSN file, never printed.
+#            DSN files go to PREFIX/etc/secrets/<component>/ (mode 600, user-owned; an existing file is kept). Components: datafeeder newsfeeder screener
+#            predictor registrar-hub desk. The personal Registrar is NOT made here (its roles would collide with the Hub's in one cluster, R2).
+# Bash 3.2 compatible. Test hooks: INFRA_PG_PASSWORD (a password for the prompts), INFRA_UNAME_S.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DRY=0; APPROVE=0; PGV=""; PORT="${PGPORT:-5432}"; SRV=""; LIB=""; COMPS="datafeeder newsfeeder screener predictor registrar-hub desk"; CMD=""
+die() { echo "macos_pg: $*" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;; --approve-brew) APPROVE=1 ;;
+    --pg-version) PGV="${2:-}"; shift ;; --port) PORT="${2:-}"; shift ;;
+    --srv) SRV="${2:-}"; shift ;; --lib) LIB="${2:-}"; shift ;; --components) COMPS="${2:-}"; shift ;;
+    detect|install|roles) CMD="$1" ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+  shift
+done
+[ -n "$CMD" ] || die "a command: detect | install | roles"
+case "$PORT" in ''|*[!0-9]*) die "--port takes a number" ;; esac
+case "$PGV" in ''|[0-9][0-9]) ;; *) die "--pg-version takes a major version such as 17" ;; esac
+run() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@"; }
+PGD=("$HERE/pgdemand.sh" --backend brew --port "$PORT"); [ -z "$PGV" ] || PGD+=(--pg-version "$PGV")
+USED="$("${PGD[@]}" version 2>/dev/null)"
+BP=""; command -v brew >/dev/null 2>&1 && BP="$(brew --prefix 2>/dev/null)"
+INSTALLED="$([ -n "$BP" ] && ls -d "$BP"/var/postgresql@* 2>/dev/null | sed 's#.*/postgresql@##' | sort -n | tr '\n' ' ')"
+WANT="${PGV:-17}"
+install_steps() {
+  echo "PostgreSQL is not installed through Homebrew here. Your steps (nothing is run for you):"
+  echo "  brew install postgresql@$WANT"
+  echo "  then re-run, or start it on demand with:  bin/finndaemon pg start"
+  echo "  (or pass --approve-brew to setup.sh to let it run the first command)"
+}
+case "$CMD" in
+  detect)
+    if [ -n "$INSTALLED" ]; then echo "PostgreSQL (Homebrew): installed majors: ${INSTALLED}-> using postgresql@$USED (an installed or running one is never replaced)"; exit 0; fi
+    install_steps; exit 1 ;;
+  install)
+    if [ -n "$INSTALLED" ]; then echo "PostgreSQL (Homebrew) postgresql@${USED} is already installed: nothing to install"; exit 0; fi
+    [ -n "$BP" ] || die "Homebrew was not found; install it first (https://brew.sh), then brew install postgresql@$WANT"
+    if [ "$APPROVE" != 1 ]; then install_steps; echo "not installed: --approve-brew was not given"; exit 1; fi
+    run brew install "postgresql@$WANT" || die "brew install failed"
+    exit 0 ;;
+esac
+# ---- roles ---------------------------------------------------------------------------------------------------------------------------------
+[ -n "$SRV" ] && [ -n "$LIB" ] || die "roles needs --srv PREFIX and --lib CODEDIR"
+[ -n "$INSTALLED" ] || { install_steps; die "no PostgreSQL to make roles in"; }
+ADMIN="$(id -un)"; DEPLOY="$HERE"
+PSQLA=(psql -X -q -h localhost -p "$PORT" -U "$ADMIN" -d postgres -v ON_ERROR_STOP=1)
+run "${PGD[@]}" start || die "PostgreSQL did not start"
+ask_pw() {   # ask_pw ROLE DB: the password once more (hidden), proven by connecting; sets PW
+  local tries=0 pw=""
+  while [ "$tries" -lt 3 ]; do
+    if [ -n "${INFRA_PG_PASSWORD:-}" ]; then pw="$INFRA_PG_PASSWORD"
+    else printf 'Type the same password of role %s once more, hidden (it goes into a mode-600 DSN file): ' "$1" >&2; IFS= read -r -s pw </dev/tty; echo >&2; fi
+    if [ -n "$pw" ] && PGPASSWORD="$pw" psql -X -At -h localhost -p "$PORT" -U "$1" -d "$2" -c 'select 1' >/dev/null 2>&1; then PW="$pw"; return 0; fi
+    echo "that password does not connect as role $1; try again" >&2; tries=$((tries + 1))
+  done
+  PW=""; return 1
+}
+mkdsn() { local role="$1"; shift; printf '%s' "$PW" | python3 "$DEPLOY/mkdsn.py" --role "$role" --host localhost --port "$PORT" "$@" >/dev/null || die "could not write the DSN file(s) of $role"; PW=""; }
+one_role() {   # one_role COMPONENT PROJECT NAME: role and database NAME (the project's script), DSNs pg.dsn and pg-test.dsn
+  local c="$1" proj="$2" n="$3" sec="$SRV/etc/secrets/$1" script="$LIB/$2/scripts/create_pg_role.sql" have=0 pw=()
+  [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the $proj checkout must exist first"
+  [ -f "$sec/pg.dsn" ] && have=1
+  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "$proj: psql will ask for a password for the new role '$n' (hidden, typed twice)"
+  run "${PSQLA[@]}" -v "role=$n" -v "dbname=$n" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $n"
+  run "${PSQLA[@]}" -v "role=$n" -v "dbname=${n}_test" -f "$script" || die "the DBA script failed for ${n}_test"
+  if [ "$have" = 0 ]; then
+    if [ "$DRY" -eq 1 ]; then echo "(dry run) then the password is asked once more and written to $sec/pg.dsn and pg-test.dsn (mode 600)"; return 0; fi
+    ask_pw "$n" "$n" || die "could not confirm the password for $n; re-run: it asks again"
+    mkdsn "$n" --out "$sec/pg.dsn:$n" --out "$sec/pg-test.dsn:${n}_test"; echo "$proj: DSN files written (mode 600, not shown) in $sec"
+  else echo "$proj: $sec/pg.dsn already exists (kept); grants re-asserted"; fi
+}
+hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, release.env, test.env
+  local db=registrar_hub sec="$SRV/etc/secrets/registrar-hub" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var tvar file
+  [ -f "$sec/db.env" ] && have=1
+  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Registrar-Hub: psql will ask for the passwords of FIVE roles (hidden, each typed twice)"
+  run "${PSQLA[@]}" -v "dbname=$db" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $db"
+  run "${PSQLA[@]}" -v "dbname=${db}_test" -f "$script" || die "the DBA script failed for ${db}_test"
+  if [ "$have" = 1 ]; then echo "Registrar-Hub: $sec/db.env already exists (kept); grants re-asserted"; return 0; fi
+  if [ "$DRY" -eq 1 ]; then echo "(dry run) then each role's password is asked once more and written to $sec/db.env, release.env and test.env (mode 600)"; return 0; fi
+  for r in registrar_owner:REGISTRAR_OWNER_DSN:REGISTRAR_TEST_OWNER_DSN:db.env registrar_app:REGISTRAR_DSN:REGISTRAR_TEST_APP_DSN:db.env \
+           registrar_ro:REGISTRAR_RO_DSN:REGISTRAR_TEST_RO_DSN:db.env predictor_app:REGISTRAR_PREDICTOR_DSN:REGISTRAR_TEST_PREDICTOR_DSN:db.env \
+           registrar_release:REGISTRAR_RELEASE_DSN:REGISTRAR_TEST_RELEASE_DSN:release.env; do
+    role="${r%%:*}"; r="${r#*:}"; var="${r%%:*}"; r="${r#*:}"; tvar="${r%%:*}"; file="${r#*:}"
+    ask_pw "$role" "$db" || die "could not confirm the password for $role; re-run: it asks again"
+    mkdsn "$role" --env-out "$sec/$file:$var:$db" --env-out "$sec/test.env:$tvar:${db}_test"
+  done
+  echo "Registrar-Hub: db.env, release.env and test.env written (mode 600, not shown) in $sec"
+}
+desk_roles() {
+  local db=desk script="$DEPLOY/desk_create_pg_roles.sql" sec="$SRV/etc/secrets/desk" isec="$SRV/etc/secrets/desk-intake" args
+  args=(-v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run)
+  echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"
+  run "${PSQLA[@]}" -v "dbname=$db" "${args[@]}" -v set_password=1 -f "$script" || die "the Desk DBA script failed"
+  run "${PSQLA[@]}" -v "dbname=${db}_test" "${args[@]}" -f "$script" || die "the Desk DBA script failed for ${db}_test"
+  if [ "$DRY" -eq 1 ]; then echo "(dry run) then the password of desk_run is asked once more into $sec/pg_run.dsn and desk_intake's into $isec/pg_intake.dsn as DESK_PG_DSN_INTAKE=... (mode 600); pg_owner.dsn is NOT written (the DDL owner's connection stays yours)"; return 0; fi
+  ask_pw desk_run "$db" || die "could not confirm the password for desk_run"; mkdsn desk_run --out "$sec/pg_run.dsn:$db"
+  ask_pw desk_intake "$db" || die "could not confirm the password for desk_intake"; mkdsn desk_intake --env-out "$isec/pg_intake.dsn:DESK_PG_DSN_INTAKE:$db"
+  echo "Desk: pg_run.dsn and pg_intake.dsn written (mode 600, not shown); pg_owner.dsn is NOT written: make it yourself where you run the Desk's DDL"
+}
+for c in $COMPS; do
+  case "$c" in
+    datafeeder) one_role datafeeder DataFeeder datafeeder ;;
+    newsfeeder) one_role newsfeeder NewsFeeder newsfeeder ;;
+    screener) one_role screener Screener screener ;;
+    predictor) one_role predictor Predictor predictor ;;
+    registrar-hub) hub_roles ;;
+    desk) desk_roles ;;
+    *) die "unknown component '$c'" ;;
+  esac
+done
+echo "personal Registrar: no database is made here: its roles (registrar_owner, registrar_app ...) have the same names as the Hub's and one PostgreSQL role is never shared between a Server database and a Workstation database (QUESTION to the owner: a second cluster, or another scheme)"

@@ -10,6 +10,9 @@
 #   bin/finndaemon check                   the operational check alone: one table of PASS / WARN / FAIL / SKIP rows; exit 1 only on FAIL
 #   bin/finndaemon pg start|stop|status|wait|init|detect   PostgreSQL ON DEMAND (deploy/pgdemand.sh; never at boot, never started by a job);
 #                                         start/stop use sudo where the backend needs it and say so first (`bin/finndaemon pg --help`)
+#   bin/finndaemon doctor --mode C        macOS preflight (read-only): python3.12, brew, PostgreSQL, ports, disk, sudo, existing live installs, old-home migration plan
+#   bin/finndaemon --prefix P start|stop|status|check|logs [SERVICE...]   macOS modes B and C: the user-level supervisor (deploy/supervisor.sh, launchd agents,
+#                                         pid files var/run, logs var/log). A copy of this script inside an installed prefix (bin/finndaemon) needs no --prefix.
 #
 #   SERVICE: events, data, news (alias feeds), screener, predictor (S14, 8708), registrar-hub, desk, proxy, waker, all.  The trading engine and notify are NOT part of "all": the engine is frozen
 #   (this system predicts and analyses; real orders are placed by hand). Name `engine` explicitly to start it.
@@ -68,23 +71,35 @@ while [ -L "$SELF" ]; do
 done
 INFRA_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 # PostgreSQL on demand: its own helper, before any other parsing; `pg` may follow the global flags (--dry-run, --mode X, --instance X)
+# macOS modes B and C: `doctor` (read-only preflight) and, with --prefix PREFIX (or FINNDAEMON_PREFIX), the user-level supervisor of deploy/supervisor.sh
+DEPLOY_DIR="$INFRA_DIR/deploy"; [ -d "$DEPLOY_DIR" ] || DEPLOY_DIR="$INFRA_DIR/share/libexec"   # an installed prefix keeps its helpers in share/libexec
+case "${1:-}" in doctor) shift; exec "$DEPLOY_DIR/macos_preflight.sh" "$@" ;; esac
+SUP_ON=0; SUP_ARGS=(); SUP_SKIP=0
+for _a in "$@"; do
+  if [ "$SUP_SKIP" = 1 ]; then SUP_SKIP=0; SUP_ARGS+=("$_a"); continue; fi
+  case "$_a" in --prefix) SUP_ON=1; SUP_SKIP=1; SUP_ARGS+=("$_a") ;; *) SUP_ARGS+=("$_a") ;; esac
+done
+[ -z "${FINNDAEMON_PREFIX:-}" ] || SUP_ON=1
+# a copy of this script inside an installed macOS prefix (setup.sh --mode C) manages that prefix without any flag
+if [ "$SUP_ON" = 0 ] && [ -f "$INFRA_DIR/share/libexec/supervisor.sh" ] && [ -d "$INFRA_DIR/var/run" ]; then SUP_ON=1; SUP_ARGS=(--prefix "$INFRA_DIR" ${SUP_ARGS[@]+"${SUP_ARGS[@]}"}); fi
+if [ "$SUP_ON" = 1 ]; then exec "$DEPLOY_DIR/supervisor.sh" ${SUP_ARGS[@]+"${SUP_ARGS[@]}"}; fi
 PGARGS=("$@"); PGN=$#; PGI=0; PGDRY=""; PGINST=""
 while [ "$PGI" -lt "$PGN" ]; do
   case "${PGARGS[$PGI]}" in
     --dry-run) PGDRY="--dry-run" ;;
     --mode) PGI=$((PGI + 1)) ;;
     --instance) PGI=$((PGI + 1)); PGINST="${PGARGS[$PGI]:-}" ;;
-    pg) shift $((PGI + 1)); exec "$INFRA_DIR/deploy/pgdemand.sh" ${PGDRY:+"$PGDRY"} "$@" ;;
+    pg) shift $((PGI + 1)); exec "$DEPLOY_DIR/pgdemand.sh" ${PGDRY:+"$PGDRY"} "$@" ;;
     profile) shift $((PGI + 1))   # saved settings of the person: applied only when named, dry run unless --yes
         [ -z "$PGINST" ] || export INSTANCE="$PGINST"
-        FEEDERS_DIR="$FEEDERS_DIR" FINNDAEMON_HOME="$FH" exec "$PY" "$INFRA_DIR/deploy/profile.py" "$@" ${PGDRY:+"$PGDRY"} ;;
+        FEEDERS_DIR="$FEEDERS_DIR" FINNDAEMON_HOME="$FH" exec "$PY" "$DEPLOY_DIR/profile.py" "$@" ${PGDRY:+"$PGDRY"} ;;
     *) break ;;
   esac
   PGI=$((PGI + 1))
 done
 MODE=""; DRY=0; CMD=""; SERVICES=""; NAMED_RG=0; RG_ON=0; ALL_REQ=0; INST_ARG=""; OPF=0; OPW=0; OPP=0; OPS=0
 
-usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "finndaemon: $*" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
@@ -314,7 +329,7 @@ row_gitattributes() {
   else row PASS gitattributes "eol=lf present in every checkout"; fi
 }
 row_wsl() {
-  local w="$INFRA_DIR/deploy/wslcheck.sh" args res item rest f tmp
+  local w="$DEPLOY_DIR/wslcheck.sh" args res item rest f tmp
   [ -x "$w" ] || return 0
   args=(--path "$FEEDERS_DIR" --path "$FH" --path "$AN_HOME" --path "$RG_HOME" --path "$TRADING_DIR")
   for f in "$AN_HOME"/bin/*.sh; do if [ -f "$f" ]; then args[${#args[@]}]=--script; args[${#args[@]}]="$f"; fi; done

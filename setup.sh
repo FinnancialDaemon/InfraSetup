@@ -33,6 +33,8 @@ Install mode (design.md 4.14; what one run installs and where)
                         C full: A's components in /opt/FinnDaemon-<version> (sudo once, then owned by you, no dedicated users) and B's in $HOME/FinnDaemon.
                         Every prefix has bin/ lib/ share/ etc/ (etc/secrets/<component>/) var/; everything of ours is inside it. Run with --dry-run first.
                         --profile server|workstation|full stays as an ALIAS of A|B|C for one release.
+  --manifest PATH       macOS --mode C: the stack manifest (component -> repository -> branch), default share/stack.manifest; a dry run prints it
+  --approve-brew        macOS --mode C: allow `brew install postgresql@17` when no Homebrew PostgreSQL is installed (an installed one is always used)
   --backup-dir DIR      REQUIRED (no default): where backups go; refused when it lies inside a prefix
   upgrade | rollback    (mode A/C) upgrade: install the new prefix beside the old first, then `./setup.sh upgrade --mode A` copies etc and var, flips the
                         symlink and restarts; rollback flips it back. Mode B/C Workstation part: backs up (without secrets) and keeps etc, var, secrets
@@ -240,6 +242,13 @@ GRP
 parse_groups() {   # stdin: `name: SYM SYM` or `name SYM SYM`, # comments -> `name SYM SYM`, upper-case symbols
   sed 's/#.*//; s/:/ /; s/,/ /g' | awk 'NF >= 2 { printf "%s", tolower($1); for (i = 2; i <= NF; i++) printf " %s", toupper($i); printf "\n" }'
 }
+# macOS, explicit --mode C (not the --profile alias, not upgrade/rollback): the complete Server+Workstation path of deploy/macos_c.sh
+# (stack manifest, Homebrew PostgreSQL roles, the finndaemon supervisor). Everything else keeps the paths below.
+_mc=0; _ma=""; _other=0
+for _a in "$@"; do
+  case "$_a" in --mode) _ma=1 ;; C) [ "$_ma" = 1 ] && _mc=1; _ma="" ;; upgrade|rollback|--remove-daily-cron|--verify|uninstall|--remove-systemd) _other=1; _ma="" ;; *) _ma="" ;; esac
+done
+if [ "$_mc" = 1 ] && [ "$_other" = 0 ] && [ "$(uname_s)" = Darwin ] && [ -x "$(dirname "$0")/deploy/macos_c.sh" ]; then exec "$(dirname "$0")/deploy/macos_c.sh" "$@"; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --feeders-dir) need "$@"; FEEDERS_DIR="$2"; FEEDERS_SET=1; shift ;;

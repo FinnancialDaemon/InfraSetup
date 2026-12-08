@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Fake launchctl for tests (never the real one): `bootstrap gui/UID PLIST` starts the plist's ProgramArguments as launchd would (a background process
+with the plist's environment, working directory and log file), `bootout gui/UID/LABEL` ends it, `print gui/UID/LABEL` says whether it is loaded,
+`list` prints loaded labels. Jobs (StartCalendarInterval) are only recorded. STUB_NOKILL=1: bootout forgets the job but leaves the process running."""
+import os, plistlib, signal, subprocess, sys
+st = os.environ["LD_STATE"]; os.makedirs(st, exist_ok=True)
+open(os.environ["CALLS"], "a").write("launchctl " + " ".join(sys.argv[1:]) + "\n")
+a = sys.argv[1:]
+if not a: sys.exit(64)
+cmd = a[0]
+def label_of(t): return t.split("/", 2)[-1] if "/" in t else t
+if cmd == "bootstrap":
+    p = plistlib.load(open(a[2], "rb")); lab = p["Label"]
+    if os.path.exists(os.path.join(st, lab)): sys.exit(37)
+    pid = ""
+    if "StartCalendarInterval" not in p:
+        env = dict(os.environ); env.update(p.get("EnvironmentVariables", {}))
+        log = open(p["StandardOutPath"], "ab")
+        pr = subprocess.Popen(p["ProgramArguments"], env=env, cwd=p.get("WorkingDirectory"), stdout=log, stderr=log, start_new_session=True)
+        pid = str(pr.pid)
+    open(os.path.join(st, lab), "w").write(pid)
+elif cmd == "bootout":
+    lab = label_of(a[1]); f = os.path.join(st, lab)
+    if not os.path.exists(f): sys.exit(113)
+    pid = open(f).read().strip(); os.remove(f)
+    if pid and os.environ.get("STUB_NOKILL") != "1":
+        try: os.kill(int(pid), signal.SIGTERM)
+        except ProcessLookupError: pass
+elif cmd == "print":
+    sys.exit(0 if os.path.exists(os.path.join(st, label_of(a[1]))) else 113)
+elif cmd == "list":
+    print("PID\tStatus\tLabel")
+    for lab in sorted(os.listdir(st)): print("-\t0\t" + lab)
+else: sys.exit(64)

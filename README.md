@@ -26,6 +26,8 @@ This system predicts and analyses; real orders are placed manually. Nothing here
 
 `./setup.sh --mode A|B|C --backup-dir DIR` (always `--dry-run` first): **A** server in `/opt/FinnDaemon-<version>` with three OS users and units linked from `share/`; **B** workstation in `$HOME/FinnDaemon`, no sudo; **C** both on one machine (sudo once). `--profile server|workstation|full` is an alias for one release. Every prefix has `bin lib share etc var`, secrets in `etc/secrets/<component>/`. Old homes are never moved: a printed plan gives the backup, copy and verify commands. `./setup.sh upgrade --mode A` and `rollback` move the `/opt/FinnDaemon` symlink. The command is now `finndaemon` (`findaemon` warns and forwards). Tests: `bash tests/test_modes.sh`. Nothing here has run on a real host.
 
+**macOS, mode C (this Mac as Server and Workstation):** `./setup.sh --mode C --dry-run --backup-dir DIR` prints the whole plan, the stack manifest (`share/stack.manifest`, `--manifest PATH`) and the preflight; the owner's runbook is `docs/macos_setup.md` (preflight `bin/finndaemon doctor --mode C`, supervisor `bin/finndaemon --prefix /opt/FinnDaemon start|stop|status|check|logs`, smoke test `deploy/smoke_macos.sh`). Prepared and tested against stubs only (`bash tests/test_macos.sh`).
+
 ## Run it: `bin/finndaemon`
 
 One command to start, stop and check everything that is installed:
@@ -208,6 +210,7 @@ bash tests/test_finndaemon.sh    # bin/finndaemon (stubs), including the Registr
 bash tests/test_opencode.sh     # the OpenCode generator
 bash tests/test_install_profiles.sh   # install profiles server/workstation/full
 bash tests/test_install_profiles.sh   # install profiles: server / workstation / full (dry runs, stubbed runs, verification stage)
+bash tests/test_macos.sh        # macOS mode C: manifest, preflight, PostgreSQL step, supervisor with a fake launchctl, jobs, smoke test
 bash tests/test_stack.sh        # PostgreSQL on demand, the WSL profile and checks, launchers/links/Operator/cron steps, the new check rows
 bash tests/docker_ubuntu24.sh   # optional: the offline suites in ubuntu:24.04, only if a Docker daemon is already running (it starts nothing)
 ```
