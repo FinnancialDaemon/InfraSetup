@@ -39,10 +39,13 @@ def render(a):
             k, v = line.split("=", 1); unit.setdefault(k, v)
     ex = unit.get("ExecStart")
     if not ex: raise SystemExit("launchd.py: no ExecStart in %s" % a.unit)
-    sub = lambda s: s.replace("@CODE_DIR@", a.code_dir).replace("@FINNDAEMON_HOME@", a.home)
+    sub = lambda s: s.replace("@CODE_DIR@", a.code_dir).replace("@FINNDAEMON_HOME@", a.home).replace("@SECRETS_DIR@", a.secrets_dir or "")
     d = {"Label": a.label, "UserName": a.user, "ProgramArguments": sub(ex).split(),
          "EnvironmentVariables": {"FINNDAEMON_HOME": a.home}, "WorkingDirectory": a.home,
          "StandardOutPath": a.home + "/log/" + a.label + ".log", "StandardErrorPath": a.home + "/log/" + a.label + ".log"}
+    envf = unit.get("EnvironmentFile")   # launchd has no EnvironmentFile: the same KEY=VALUE file is sourced by sh just before exec (never inlined in the plist)
+    if envf:
+        d["ProgramArguments"] = ["/bin/sh", "-c", 'set -a; . "$1"; shift; exec "$@"', "sh", sub(envf).lstrip("-")] + d["ProgramArguments"]
     if a.timer:
         if not a.calendar: raise SystemExit("launchd.py: a job needs --calendar (the owner's calendar)")
         d["StartCalendarInterval"] = calendar(a.calendar)
@@ -53,5 +56,5 @@ def render(a):
 
 p = argparse.ArgumentParser(); p.add_argument("cmd", choices=["render"])
 for k in ("unit", "label", "code-dir", "home", "user", "out"): p.add_argument("--" + k, required=True)
-p.add_argument("--timer"); p.add_argument("--calendar")
+p.add_argument("--timer"); p.add_argument("--calendar"); p.add_argument("--secrets-dir")
 render(p.parse_args())

@@ -20,7 +20,7 @@ echo "# systemd templates"
 HUB_UNITS="finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.service finndaemon-registrar-hub-track.timer"
 DESK_UNITS="finndaemon-desk.service finndaemon-desk-run.service finndaemon-desk-run.timer"
 ALLU="$HUB_UNITS $DESK_UNITS finndaemon-proxy.service"
-render() { sed -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@DESK_USER@#finndaemon-desk#g' \
+render() { sed -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@SECRETS_DIR@#/opt/FinnDaemon/etc/secrets#g' -e 's#@DESK_USER@#finndaemon-desk#g' \
   -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#Mon..Fri *-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#Mon..Fri *-*-* 23:00:00#g' \
   -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"; }
 mkdir -p "$T/u"
@@ -50,6 +50,8 @@ check "hub ingest reads the Desk outbox at the Desk home (--desk), nothing else"
 f="$T/u/finndaemon-desk.service"
 check "desk intake: 'desk --home .../desk serve' as the service user, loopback ONLY (no outbound: it has no model credential), target" \
   'grep -q "^ExecStart=/opt/FinnDaemon/lib/Desk/.venv/bin/desk --home /opt/FinnDaemon/var/desk serve$" "$f" && grep -q "^User=finndaemon$" "$f" && grep -qx "IPAddressDeny=any" "$f" && grep -qx "IPAddressAllow=localhost" "$f" && grep -q "^WantedBy=finndaemon.target" "$f" && grep -q "^PartOf=finndaemon.target" "$f"'
+check "desk intake: EnvironmentFile is etc/secrets/desk-intake/pg_intake.dsn (DESK_PG_DSN_INTAKE), never the run job's etc/secrets/desk/; the run job has no EnvironmentFile" \
+  'grep -qx "EnvironmentFile=/opt/FinnDaemon/etc/secrets/desk-intake/pg_intake.dsn" "$f" && ! grep -v "^#" "$f" | grep -q "etc/secrets/desk/" && ! grep -q "^EnvironmentFile" "$T/u/finndaemon-desk-run.service"'
 f="$T/u/finndaemon-desk-run.service"
 check "desk run job: oneshot as its OWN user, 'desk run' only, marked as scheduler, no loop" \
   'grep -q "^Type=oneshot" "$f" && grep -q "^User=finndaemon-desk$" "$f" && grep -q "^Group=finndaemon-desk$" "$f" && grep -q "^ExecStart=/opt/FinnDaemon/lib/Desk/.venv/bin/desk --home /opt/FinnDaemon/var/desk run$" "$f" && grep -qx "Environment=DESK_STARTED_BY=scheduler" "$f" && ! grep -q "^\[Install\]" "$f"'

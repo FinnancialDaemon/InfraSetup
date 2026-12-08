@@ -116,7 +116,7 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
                         (design.md 5.1): this is a native install. A verification stage runs at the end (and with --verify)
   --profile full        Server and Workstation on ONE machine over loopback (Mode L, no Proxy, no systemd, no sudo): the feeders and public
                         EventHub (8704) plus everything of --profile workstation (private hub 8714)
-  --include predictor   Predictor (S14, port 8708, database and role predictor): wiring, unit and launcher only; skipped with a message when its repository is absent
+  --include predictor   Predictor (S14, port 8708, database and role predictor): wiring (its install.sh, scripts/create_pg_role.sql, pg.dsn), unit and launcher only; skipped with a message when its repository is absent
   --include PART        with --profile server only: also install screener (S5, 8705; a Server component, opt-in until its repository has a
                         remote), or analysts, registrar or trading (Workstation components, not part of the Server profile of design.md 4.3); repeatable
   --local-hub-home DIR  workstation/full: home of the private hub (default ~/.eventhub-local; must not be inside the Server's data home)
@@ -1235,7 +1235,7 @@ setup_hub() {
   note "Registrar-Hub: NOT done here (the owner's steps, nothing is defaulted):"
   note "  - numbers: REGISTRAR_HOME=$home $bin --plane hub settings set max_filing_lag_sessions N   (and calendar_symbol, min_sample_size, confidence_level, bootstrap_seed, bootstrap_resamples, gate_*; owner role only; unset means ingest refuses)"
   note "  - EventHub kinds thesis_published and thesis_updated, then the publish token: $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $FD_HOME/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --file $sec/eventhub-publish.token   (the relay unit is enabled only once that file exists)"
-  note "  - read-API tokens: REGISTRAR_HOME=$home $bin --plane hub token create NAME"
+  note "  - read-API tokens: REGISTRAR_HOME=$home $bin --plane hub token create NAME --ttl N --file PATH   (--ttl is required, no default; also token list|revoke|rotate NAME|audit)"
   return 0
 }
 
@@ -1247,7 +1247,7 @@ setup_desk() {
   if [ -x "$dir/.venv/bin/python" ]; then note "Desk: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
   run "$dir/.venv/bin/pip" install --quiet -e "$dir[test]"
   note "Desk database and roles: NOT BUILT (the Desk repository has no DBA script and no migrate command; this installer invents no role or DDL)."
-  note "Desk: NOT done here (the owner's steps): the database, roles and the files $home/secrets/pg_owner.dsn, pg_intake.dsn (service user) and pg_run.dsn ($DESK_USER), all mode 600; the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create); the first dry run (the owner's, started at the shell before any scheduled run)"
+  note "Desk: NOT done here (the owner's steps): the database, roles and the files $PFX/etc/secrets/desk/pg_owner.dsn and pg_run.dsn ($DESK_USER, the run job's folder) and $PFX/etc/secrets/desk-intake/pg_intake.dsn (service user; DESK_PG_DSN_INTAKE=..., read by the intake unit through EnvironmentFile), all mode 600 (a run with PostgreSQL writes them); the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create); the first dry run (the owner's, started at the shell before any scheduled run)"
   return 0
 }
 
@@ -1255,13 +1255,22 @@ setup_predictor() {
   local dir="$FEEDERS_DIR/Predictor"
   step "Predictor (S14, 127.0.0.1:8708, PostgreSQL only; wiring only)"
   must_have "$dir/pyproject.toml"
-  if [ -x "$dir/install.sh" ]; then run "$dir/install.sh"
+  note "Predictor: its own install.sh builds the venv from its pinned lock file (a plain venv and pip install only when the checkout has no install.sh)"
+  if [ -x "$dir/install.sh" ]; then run "$dir/install.sh" --python "$PY"
   else
     if [ -x "$dir/.venv/bin/python" ]; then note "Predictor: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
     run "$dir/.venv/bin/pip" install --quiet -e "$dir"
   fi
-  note "Predictor: wiring only (database predictor and role predictor from the DBA script, unit finndaemon-predictor on 8708, launcher $PFX/bin/predictor): no table, job, token or number is made here"
-  note "Predictor: NOT done here (the owner's steps): its settings, the pd_ read tokens, the train and score jobs and their calendars"
+  local sec="$FD_HOME/predictor/secrets"
+  note "Predictor: wiring only (database predictor and role predictor from its scripts/create_pg_role.sql, secrets/pg.dsn, unit finndaemon-predictor on 8708, launcher $PFX/bin/predictor): no table, job, token or number is made here"
+  must_have "$dir/setup.sh"
+  asvc "$dir/setup.sh" --home "$FD_HOME/predictor"   # creates the home (750) and secrets (700), writes no secret, prints its own next commands
+  note "Predictor: NOT done here (the owner's steps; every token needs --ttl, no default; run as $SVC_USER, with FINNDAEMON_HOME set by the launcher):"
+  note "  - tokens for readers (one per user): sudo -u $SVC_USER $PFX/bin/predictor token create NAME --ttl N --file PATH   (pd_ tokens; also: token list|revoke|rotate|audit)"
+  note "  - $sec/hub.token: REGISTRAR_HOME=$FD_HOME/registrar-hub $FEEDERS_DIR/Registrar/.venv/bin/registrar --plane hub token create predictor --ttl N --file $sec/hub.token"
+  note "  - $sec/screener.token: the Screener's own CLI (as the Predictor's setup.sh prints it): screener tokens create predictor --scopes read --file $sec/screener.token"
+  note "  - settings (min_sample_size, hub.url, hub.token_file, screener.url, screener.token_file, evaluation.*, holdout.*, http.timeout_s): predictor config set|unset|show (approved 2026-12-07; until it exists in the Predictor build, train and score refuse and name the key)"
+  note "  - the train and score jobs and their calendars (the Predictor repository ships finndaemon-predictor-train and -score units without a schedule; this installer installs none)"
   return 0
 }
 

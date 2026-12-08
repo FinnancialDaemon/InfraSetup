@@ -24,7 +24,7 @@ render() {  # render TEMPLATE -> stdout, with test values
   sed -e 's#@ANALYSTS_HOME@#/opt/FinnDaemon/var/analysts#g' -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@BACKUP_DIR@#/srv/finndaemon-backup#g' \
       -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' \
       -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' \
-      -e 's#@DESK_USER@#finndaemon-desk#g' -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#*-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#*-*-* 23:00:00#g' -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"
+      -e 's#@SECRETS_DIR@#/opt/FinnDaemon/etc/secrets#g' -e 's#@DESK_USER@#finndaemon-desk#g' -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#*-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#*-*-* 23:00:00#g' -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"
 }
 mkdir -p "$T/units"
 for f in "$D"/systemd/*; do render "$f" > "$T/units/$(basename "$f")"; done
@@ -58,8 +58,8 @@ check "the backup unit calls the installed script, reads the off-box command fro
 check "timers: backup has OnCalendar from the install, scan has NO default calendar in the template, tokencheck daily" \
   'grep -q "^OnCalendar=\*-\*-\* 03:15:00" "$T/units/finndaemon-backup.timer" && grep -q "^OnCalendar=@SCAN_CALENDAR@" "$D/systemd/finndaemon-scan.timer" && grep -q "^OnCalendar=daily" "$T/units/finndaemon-tokencheck.timer"'
 check "the scan unit runs 'waker scan', loopback only" 'grep -q "waker scan$" "$T/units/finndaemon-scan.service" && grep -qx "IPAddressAllow=localhost" "$T/units/finndaemon-scan.service"'
-check "the Registrar has NO daemon: no unit template, not in the target, not in the unit lists of ubuntu.sh" \
-  '[ -z "$(ls "$D"/systemd | grep -i registrar | grep -v "registrar-hub")" ] && ! grep -qi registrar $(ls "$D"/systemd/* | grep -v "registrar-hub\|finndaemon-proxy\|finndaemon-desk\|finndaemon.target") && ! grep -E "^(UNITS_SVC|ALL_UNITS)=" "$D/ubuntu.sh" | grep -i registrar | grep -qv "registrar-hub"'
+check "the Registrar has NO daemon: no unit template, not in the target, not in the unit lists of ubuntu.sh (the Predictor unit may order itself After the Hub)" \
+  '[ -z "$(ls "$D"/systemd | grep -i registrar | grep -v "registrar-hub")" ] && ! grep -qi registrar $(ls "$D"/systemd/* | grep -v "registrar-hub\|finndaemon-proxy\|finndaemon-desk\|finndaemon-predictor\|finndaemon.target") && ! grep -E "^(UNITS_SVC|ALL_UNITS)=" "$D/ubuntu.sh" | grep -i registrar | grep -qv "registrar-hub"'
 check "the target wants the four Server services (EventHub, DataFeeder, NewsFeeder, Screener) and not the Workstation waker" '! grep -q "^Wants=.*finndaemon-waker" "$T/units/finndaemon.target" || exit 1; for u in eventhub datafeeder newsfeeder screener; do grep -q "^Wants=.*finndaemon-$u.service" "$T/units/finndaemon.target" || exit 1; done'
 if command -v systemd-analyze >/dev/null 2>&1; then
   # verify wants the ExecStart binaries to exist: point them at /bin/true for the lint

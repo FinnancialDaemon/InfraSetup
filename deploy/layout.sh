@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Layout and permission check of a prefix (design.md 4.10). Read-only. Used by verify.sh and by the tests.
 #   layout.sh check --prefix DIR --kind server|user [--no-owner]
-#     server (mode A): etc 750, etc/secrets 710, etc/secrets/<component> 710 (desk 700), files under etc/secrets 600
+#     server (mode A): etc 751, etc/secrets 710, etc/secrets/<component> 710 (desk 700, sysop 700, desk-intake 710 finndaemon), files under etc/secrets 600
 #     user (modes B and C Workstation part, and the user-owned Server part of C): etc/secrets and every component folder 700, files 600
 #   --no-owner skips the owner/group comparison (the tests cannot be root).
 # Bash 3.2 compatible.
@@ -16,12 +16,13 @@ layout_check() {
   local p="$1" kind="$2" d f c
   [ -d "$p" ] || { bad "$p is not a directory"; return; }
   if [ "$kind" = server ]; then
-    want_mode "$p/etc" 750; want_owner "$p/etc" root:finndaemon
+    want_mode "$p/etc" 751; want_owner "$p/etc" root:finndaemon
     want_mode "$p/etc/secrets" 710; want_owner "$p/etc/secrets" root:finndaemon
     for d in "$p"/etc/secrets/*/; do
       [ -d "$d" ] || continue; d="${d%/}"; c="$(basename "$d")"
       if [ "$c" = desk ]; then want_mode "$d" 700; want_owner "$d" finndaemon-desk:finndaemon-desk
-      elif [ "$c" = sysop ]; then want_mode "$d" 700; want_owner "$d" finndaemon-sysop:finndaemon-sysop   # the Server Operator's own folder (QUESTION 2)
+      elif [ "$c" = sysop ]; then want_mode "$d" 700; want_owner "$d" finndaemon-sysop:finndaemon-sysop   # the Server Operator's own folder (approved 2026-12-07)
+      elif [ "$c" = desk-intake ]; then want_mode "$d" 710; want_owner "$d" finndaemon:finndaemon   # the Desk intake's folder (approved 2026-12-07)
       else want_mode "$d" 710; want_owner "$d" finndaemon:finndaemon; fi
     done
     for d in bin lib share; do want_owner "$p/$d" root:root; done

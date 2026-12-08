@@ -1,6 +1,7 @@
 # FinnancialDaemon Desk intake (S12: submissions, 127.0.0.1:8706; no model credential, no outbound call)
 # Template: InfraSetup's setup.sh (--include desk) fills the placeholders and installs it as /etc/systemd/system/finndaemon-desk.service.
-# No secrets in this file: the program reads its connection strings and tokens from mode-600 files under @FINNDAEMON_HOME@/desk/secrets/.
+# No secrets in this file: the intake reads ONLY $DESK_PG_DSN_INTAKE, loaded from the mode-600 file etc/secrets/desk-intake/pg_intake.dsn (a KEY=VALUE
+# EnvironmentFile; folder 710, owner the service user). It never looks in etc/secrets/desk/ (the run job's credential folder).
 [Unit]
 Description=FinnancialDaemon Desk intake (S12: submissions, 127.0.0.1:8706; no model credential, no outbound call)
 After=network-online.target postgresql.service 
@@ -17,6 +18,7 @@ WorkingDirectory=@FINNDAEMON_HOME@
 Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=@SECRETS_DIR@/desk-intake/pg_intake.dsn
 ExecStart=@CODE_DIR@/Desk/.venv/bin/desk --home @FINNDAEMON_HOME@/desk serve
 Restart=on-failure
 RestartSec=5s

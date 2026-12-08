@@ -115,10 +115,11 @@ else
 fi
 if skipped desk; then skp "desk PostgreSQL (skipped)"
 else
-  if as_svc test -f "$HOME_DIR/desk/secrets/pg_intake.dsn" 2>/dev/null; then
-    who="$(as_svc "$PY" "$TOOLS/pgrun.py" --pg-env "$HOME_DIR/desk/secrets/pg_intake.dsn" -- psql -X -At --no-password -c 'select current_user' 2>/dev/null)"
+  dik="$(cd "$HOME_DIR/.." 2>/dev/null && pwd)/etc/secrets/desk-intake/pg_intake.dsn"
+  if as_svc test -f "$dik" 2>/dev/null; then
+    who="$(as_svc "$PY" "$TOOLS/pgrun.py" --pg-env --var DESK_PG_DSN_INTAKE "$dik" -- psql -X -At --no-password -c 'select current_user' 2>/dev/null)"
     if [ -n "$who" ]; then ok "desk: role $who connects to its database"; else bad "desk: the intake role cannot connect (pg_isready; journalctl -u postgresql)"; fi
-  else skp "desk: no PostgreSQL connection file (the Desk's database setup is not built here): the owner provides pg_intake.dsn"; fi
+  else skp "desk: no PostgreSQL connection file (the Desk's database setup is not built here): the owner provides etc/secrets/desk-intake/pg_intake.dsn"; fi
 fi
 if skipped proxy; then skp "proxy config check (skipped)"
 elif [ -x "$CODE/Proxy/.venv/bin/finnproxy" ]; then

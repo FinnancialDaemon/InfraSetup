@@ -292,8 +292,8 @@ pg_registrar_local() {   # non-server path: the same five roles, made by a Postg
   ( umask 077; mkdir -p "$sec" )
   rg_write_dsns "$sec" "$db"
 }
-pg_make_desk() {   # the Desk's database and its three roles (script in this repository); DSN files for desk_owner and desk_run only
-  local db=desk script="$DEPLOY_DIR/desk_create_pg_roles.sql" sec="$PFX/etc/secrets/desk" r
+pg_make_desk() {   # the Desk's database and its three roles (script in this repository); DSN files: owner and run in desk/ (finndaemon-desk), intake in desk-intake/ (finndaemon)
+  local db=desk script="$DEPLOY_DIR/desk_create_pg_roles.sql" sec="$PFX/etc/secrets/desk" isec="$PFX/etc/secrets/desk-intake" r
   [ -f "$script" ] || die "$script not found"
   note "Desk: psql will now ask you for the passwords of THREE roles (hidden, each typed twice)"
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f - < "$script" || die "the Desk DBA script failed"
@@ -303,8 +303,11 @@ pg_make_desk() {   # the Desk's database and its three roles (script in this rep
     printf '%s' "$PG_PASS" | sudo -u "$DESK_USER" "$LIBDIR/mkdsn.py" --role "${r#*:}" --out "$sec/pg_${r%%:*}.dsn:$db" >/dev/null || die "could not write pg_${r%%:*}.dsn"
     PG_PASS=""
   done
-  note "Desk: pg_owner.dsn and pg_run.dsn written (mode 600, not shown) in $sec. The Desk's tables are made by its own DDL (src/desk/ddl.py): not run here (no migrate command exists)"
-  note "Desk: pg_intake.dsn NOT written: the intake daemon runs as $SVC_USER and the folder is 700 for $DESK_USER (design.md 4.10): QUESTION to the owner, the intake stays off until it is answered"
+  # the intake: its own folder, owned by the service user; the file is KEY=VALUE because the unit loads it with EnvironmentFile (DESK_PG_DSN_INTAKE)
+  pg_read_pw desk_intake "$db" || die "could not confirm the password for desk_intake; re-run: it will ask again"
+  printf '%s' "$PG_PASS" | sudo -u "$SVC_USER" "$LIBDIR/mkdsn.py" --role desk_intake --env-out "$isec/pg_intake.dsn:DESK_PG_DSN_INTAKE:$db" >/dev/null || die "could not write pg_intake.dsn"
+  PG_PASS=""
+  note "Desk: pg_owner.dsn and pg_run.dsn written (mode 600, not shown) in $sec; pg_intake.dsn (DESK_PG_DSN_INTAKE=..., mode 600, not shown) in $isec. The Desk's tables are made by its own DDL (src/desk/ddl.py): not run here"
 }
 server_roles() {
   step "D. PostgreSQL roles (least privilege: one per feeder, five for the Registrar)"
@@ -316,8 +319,8 @@ server_roles() {
   [ $SKIP_SC -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_SC -v dbname=$PG_DB_SC -v set_password=1 -f Screener/scripts/create_pg_role.sql   (then the same for ${PG_DB_SC}_test)" "pg_make_role Screener $PG_DB_SC screener"
   [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
   [ $SKIP_HB -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_HB -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (Registrar-Hub: the same script and role names, database $PG_DB_HB; hidden password prompts; then the same for ${PG_DB_HB}_test)" "pg_make_registrar $PG_DB_HB $FD_HOME/registrar-hub/secrets"
-  [ $SKIP_PR -eq 0 ] && plan_fn "sudo -u postgres psql -v role=predictor -v dbname=predictor -v set_password=1 -f Predictor/scripts/create_pg_role.sql   (the sibling pattern: the Predictor repository is expected to carry it; then the same for predictor_test)" "pg_make_role Predictor predictor predictor"
-  [ $SKIP_DK -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=desk -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f deploy/desk_create_pg_roles.sql   (database desk and the three roles, no table; three hidden password prompts; then the same for desk_test); then the passwords of desk_owner and desk_run once more into $PFX/etc/secrets/desk/pg_owner.dsn and $PFX/etc/secrets/desk/pg_run.dsn (mode 600, owned by $DESK_USER). pg_intake.dsn is NOT written: the intake runs as $SVC_USER and cannot read that 700 folder (open question to the owner)" pg_make_desk
+  [ $SKIP_PR -eq 0 ] && plan_fn "sudo -u postgres psql -v role=predictor -v dbname=predictor -v set_password=1 -f Predictor/scripts/create_pg_role.sql   (the Predictor repository's own script, as the feeders; then the same for predictor_test; pg.dsn and pg-test.dsn written to its secrets)" "pg_make_role Predictor predictor predictor"
+  [ $SKIP_DK -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=desk -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f deploy/desk_create_pg_roles.sql   (database desk and the three roles, no table; three hidden password prompts; then the same for desk_test); then the passwords of desk_owner and desk_run once more into $PFX/etc/secrets/desk/pg_owner.dsn and $PFX/etc/secrets/desk/pg_run.dsn (mode 600, owned by $DESK_USER, the run job's folder), and of desk_intake into $PFX/etc/secrets/desk-intake/pg_intake.dsn as DESK_PG_DSN_INTAKE=... (mode 600, owned by $SVC_USER; the intake unit loads it with EnvironmentFile)" pg_make_desk
   if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ] && [ "${#PLAN_DESC[@]}" -gt 0 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
 }
@@ -326,7 +329,7 @@ server_roles() {
 # systemd
 UNITS_SVC="eventhub datafeeder newsfeeder screener predictor registrar-hub registrar-hub-relay desk proxy waker"
 render_unit() {   # render_unit TEMPLATE DEST
-  sed -e "s#@ANALYSTS_HOME@#$UNIT_AN_HOME#g" -e "s#@FINNDAEMON_HOME@#$UNIT_HOME#g" -e "s#@CODE_DIR@#$UNIT_CODE#g" -e "s#@USER@#$SVC_USER#g" \
+  sed -e "s#@ANALYSTS_HOME@#$UNIT_AN_HOME#g" -e "s#@FINNDAEMON_HOME@#$UNIT_HOME#g" -e "s#@SECRETS_DIR@#$UNIT_SECRETS#g" -e "s#@CODE_DIR@#$UNIT_CODE#g" -e "s#@USER@#$SVC_USER#g" \
       -e "s#@BACKUP_DIR@#$BACKUP_DIR#g" -e "s#@BACKUP_CALENDAR@#$BACKUP_CAL#g" -e "s#@SCAN_CALENDAR@#$SCAN_CAL#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
       -e "s#@DESK_USER@#$DESK_USER#g" -e "s#@HUB_INGEST_CALENDAR@#$HB_ING_CAL#g" -e "s#@HUB_TRACK_CALENDAR@#$HB_TRK_CAL#g" -e "s#@DESK_RUN_CALENDAR@#$DK_RUN_CAL#g" -e "s#@PROXY_ALLOW_NETWORKS@#$PX_NETS#g" \
@@ -342,12 +345,12 @@ unit_wanted() {   # does this unit apply with the chosen --skip flags?
 unit_ready() {   # units that exist but are enabled only when the owner's prerequisite file exists (never a failing unit by our own doing)
   case "$1" in
     registrar-hub-relay) svc_test -f "$FD_HOME/registrar-hub/secrets/eventhub-publish.token" ;;
-    desk) svc_test -f "$FD_HOME/desk/secrets/pg_intake.dsn" ;;
+    desk) svc_test -f "$PFX/etc/secrets/desk-intake/pg_intake.dsn" ;;
     proxy) svc_test -f "$FD_HOME/proxy/proxy.toml" ;;
     *) return 0 ;;
   esac
 }
-unit_why() { case "$1" in registrar-hub-relay) echo "the EventHub publish token file $FD_HOME/registrar-hub/secrets/eventhub-publish.token (the owner makes it after registering the kinds)" ;; desk) echo "$FD_HOME/desk/secrets/pg_intake.dsn: it would sit in $PFX/etc/secrets/desk (700, finndaemon-desk), which the intake daemon (finndaemon) cannot read: open question to the owner, see the notes of the Desk step" ;; proxy) echo "$FD_HOME/proxy/proxy.toml (the owner writes it)" ;; esac; }
+unit_why() { case "$1" in registrar-hub-relay) echo "the EventHub publish token file $FD_HOME/registrar-hub/secrets/eventhub-publish.token (the owner makes it after registering the kinds)" ;; desk) echo "$PFX/etc/secrets/desk-intake/pg_intake.dsn (DESK_PG_DSN_INTAKE=..., mode 600, owner $SVC_USER): written when the Desk roles are made (a run with PostgreSQL), or by the owner" ;; proxy) echo "$FD_HOME/proxy/proxy.toml (the owner writes it)" ;; esac; }
 server_systemd() {
   step "E. systemd units (kept in $PFX/share/systemd, registered with systemctl link)"
   modes_unit_vars

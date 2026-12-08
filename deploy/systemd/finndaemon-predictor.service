@@ -2,10 +2,10 @@
 # Template: InfraSetup's setup.sh (--include predictor) fills the placeholders and installs it as /etc/systemd/system/finndaemon-predictor.service.
 # This unit is the daemon only (`predictor serve`). Jobs (train, score) are the owner's step: no timer is installed here.
 # No secrets in this file: the program reads its connection string and tokens from mode-600 files under
-# @FINNDAEMON_HOME@/predictor/secrets/ (owned by the service user, directory mode 700).
+# @FINNDAEMON_HOME@/predictor/secrets/ (pg.dsn, hub.token, screener.token; owned by the service user, the folder is the prefix's etc/secrets/predictor).
 [Unit]
-Description=FinnancialDaemon Predictor (scores and models; 127.0.0.1:8708)
-After=network-online.target postgresql.service
+Description=FinnancialDaemon Predictor (advisory scores; 127.0.0.1:8708)
+After=network-online.target postgresql.service finndaemon-registrar-hub.service finndaemon-screener.service
 Wants=network-online.target
 PartOf=finndaemon.target
 StartLimitIntervalSec=300

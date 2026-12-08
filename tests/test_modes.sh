@@ -120,8 +120,8 @@ check "the prefix is /opt/FinnDaemon-<version> and the symlink /opt/FinnDaemon (
   'grep -q "prefix: $P" "$T/out" && grep -q "ln -sfn $P $LINK" "$T/out"'
 check "the three users are created: finndaemon, finndaemon-desk and finndaemon-sysop (system, no login shell)" \
   'for u in finndaemon finndaemon-desk finndaemon-sysop; do grep -Eq "useradd --system.* $u( |$)" "$T/out" || exit 1; done; grep -q "nologin" "$T/out"'
-check "ownership matrix of 4.10: etc root:finndaemon 750, etc/secrets 710, desk secrets finndaemon-desk 700" \
-  'grep -q "install -d -m 750 -o root -g finndaemon $P/etc\b" "$T/out" && grep -q "install -d -m 710 -o root -g finndaemon $P/etc/secrets$" "$T/out" && grep -q "install -d -m 700 -o finndaemon-desk -g finndaemon-desk $P/etc/secrets/desk$" "$T/out" && grep -q "install -d -m 710 -o finndaemon -g finndaemon $P/etc/secrets/datafeeder$" "$T/out"'
+check "ownership matrix of 4.10 (approved 2026-12-07): etc root:finndaemon 751, etc/secrets 710, desk secrets finndaemon-desk 700, desk-intake finndaemon 710" \
+  'grep -q "install -d -m 751 -o root -g finndaemon $P/etc$" "$T/out" && grep -q "install -d -m 710 -o finndaemon -g finndaemon $P/etc/secrets/desk-intake$" "$T/out" && grep -q "install -d -m 710 -o root -g finndaemon $P/etc/secrets$" "$T/out" && grep -q "install -d -m 700 -o finndaemon-desk -g finndaemon-desk $P/etc/secrets/desk$" "$T/out" && grep -q "install -d -m 710 -o finndaemon -g finndaemon $P/etc/secrets/datafeeder$" "$T/out"'
 check "ownership matrix: bin lib share are root:root and read-only to the three users (sealed at the end)" \
   'grep -q "chown -R root:root $P/bin $P/lib $P/share" "$T/out" && grep -q "chmod -R go-w $P/bin $P/lib $P/share" "$T/out"'
 check "ownership matrix: var is finndaemon, var/desk is finndaemon-desk and group-readable, var/log/operator is finndaemon-sysop" \
@@ -145,18 +145,24 @@ fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir 
 check "stubbed mode A run succeeds, nothing touched a path outside the temp dir" '[ $rc -eq 0 ] && [ ! -e "$T/violations" ]'
 check "the prefix tree has the shape bin lib share etc var, with etc/secrets/<component>" 'for d in bin lib share etc var etc/secrets var/run var/log share/systemd; do [ -d "$P/$d" ] || { echo "missing $d"; exit 1; }; done; [ -d "$P/etc/secrets/datafeeder" ] && [ -d "$P/etc/secrets/desk" ]'
 check "the /opt/FinnDaemon symlink points at the versioned prefix" '[ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$P" ]'
-check "modes: etc 750, etc/secrets 710, secrets/<component> 710, the Desk's 700" \
-  '[ "$(mode_of "$P/etc")" = 750 ] && [ "$(mode_of "$P/etc/secrets")" = 710 ] && [ "$(mode_of "$P/etc/secrets/datafeeder")" = 710 ] && [ "$(mode_of "$P/etc/secrets/desk")" = 700 ]'
+check "modes: etc 751, etc/secrets 710, secrets/<component> 710, desk-intake 710, the Desk's 700" \
+  '[ "$(mode_of "$P/etc")" = 751 ] && [ "$(mode_of "$P/etc/secrets/desk-intake")" = 710 ] && [ "$(mode_of "$P/etc/secrets")" = 710 ] && [ "$(mode_of "$P/etc/secrets/datafeeder")" = 710 ] && [ "$(mode_of "$P/etc/secrets/desk")" = 700 ]'
 check "owner and group recorded for the matrix (stub install log)" \
-  'grep -q "^$P/etc root finndaemon 750$" "$OWN" && grep -q "^$P/etc/secrets root finndaemon 710$" "$OWN" && grep -q "^$P/etc/secrets/desk finndaemon-desk finndaemon-desk 700$" "$OWN" && grep -q "^$P/var/desk finndaemon-desk finndaemon 750$" "$OWN"'
+  'grep -q "^$P/etc root finndaemon 751$" "$OWN" && grep -q "^$P/etc/secrets/desk-intake finndaemon finndaemon 710$" "$OWN" && grep -q "^$P/etc/secrets root finndaemon 710$" "$OWN" && grep -q "^$P/etc/secrets/desk finndaemon-desk finndaemon-desk 700$" "$OWN" && grep -q "^$P/var/desk finndaemon-desk finndaemon 750$" "$OWN"'
 check "each component home is var/<component> with secrets a link to etc/secrets/<component> (components keep reading <home>/secrets)" \
   '[ "$(readlink "$P/var/datafeeder/secrets")" = "../../etc/secrets/datafeeder" ]'
 check "the rendered unit references the symlink, never the version: ExecStart, WorkingDirectory, ReadWritePaths" \
   'f="$P/share/systemd/finndaemon-datafeeder.service"; [ -f "$f" ] && grep -q "^ExecStart=$LINK/lib/DataFeeder/.venv/bin/datafeeder" "$f" && grep -q "^WorkingDirectory=$LINK/var" "$f" && grep -q "^ReadWritePaths=$LINK/var" "$f" && ! grep -q "$P" "$f" && ! grep -q "FinnDaemon-$VER" "$f"'
 check "no unit file is left unrendered and every unit is registered with systemctl link" \
   '! grep -l "@[A-Z_]*@" "$P"/share/systemd/* >/dev/null 2>&1 && grep -q "^systemctl link $LINK/share/systemd/finndaemon-datafeeder.service" "$CALLS" && grep -q "^systemctl link $LINK/share/systemd/finndaemon.target" "$CALLS"'
-check "the Desk intake unit is installed but NOT enabled: its connection file sits in a 700 folder the service user cannot read (QUESTION 1), and the note says so" \
-  'grep -q "finndaemon-desk.service is installed but NOT enabled" "$T/out" && grep -q "700" "$T/out"'
+check "the Desk intake unit reads DESK_PG_DSN_INTAKE through EnvironmentFile=<link>/etc/secrets/desk-intake/pg_intake.dsn (never the run job's folder), service user finndaemon" \
+  'f="$P/share/systemd/finndaemon-desk.service"; grep -q "^EnvironmentFile=$LINK/etc/secrets/desk-intake/pg_intake.dsn$" "$f" && ! grep -v "^#" "$f" | grep -q "etc/secrets/desk/" && grep -q "^User=finndaemon$" "$f" && ! grep -q "@[A-Z_]*@" "$f"'
+check "no DSN file exists yet (--postgres no): the intake unit is installed but not enabled, and the note names the desk-intake file (no open question any more)" \
+  'grep -q "finndaemon-desk.service is installed but NOT enabled" "$T/out" && grep -q "etc/secrets/desk-intake/pg_intake.dsn" "$T/out" && ! grep -q "QUESTION" "$T/out"'
+fresh; mkdir -p "$P/etc/secrets/desk-intake"; ( umask 077; echo "DESK_PG_DSN_INTAKE=postgresql://x@localhost/desk" > "$P/etc/secrets/desk-intake/pg_intake.dsn" )
+STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include desk --include operator; rc=$?
+check "pg_intake.dsn present in desk-intake (a fake one): the intake unit is enabled, and verify now looks for the file there (it reports the fake role cannot connect; exit 1 is that verify FAIL)" '[ $rc -eq 1 ] && grep -q "desk: the intake role cannot connect" "$T/out" && grep "systemctl enable" "$CALLS" | grep -q "finndaemon-desk.service" && ! grep -q "finndaemon-desk.service is installed but NOT enabled" "$T/out"'
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include desk --include operator >/dev/null 2>&1
 check "the sysop sudoers file is in the prefix and linked (sudoers.d symlink), the helper scripts are in share/libexec, the launcher in bin" \
   '[ -f "$P/share/sudoers/finndaemon-sysop" ] && [ -L "$T/sudoers/finndaemon-sysop" ] && [ -x "$P/share/libexec/backup.sh" ] && [ -x "$P/bin/server-operator" ] && [ -x "$P/bin/finndaemon" ]'
 check "the finndaemon CLI and the deprecated findaemon wrapper are in bin" '[ -x "$P/bin/finndaemon" ] && [ -x "$P/bin/findaemon" ]'
@@ -164,14 +170,27 @@ check "VERSION is copied into share/ and matches" '[ "$(cat "$P/share/VERSION")"
 check "a second run is idempotent (exit 0, symlink unchanged)" 'STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include desk --include operator; [ $? -eq 0 ] && [ "$(readlink "$LINK")" = "$P" ]'
 
 echo "# permission check of a tree (deploy/layout.sh, called by verify.sh)"
-fresh; mkdir -p "$P"/etc/secrets/desk "$P"/etc/secrets/eventhub "$P/var"; chmod 750 "$P/etc"; chmod 710 "$P/etc/secrets" "$P/etc/secrets/eventhub"; chmod 700 "$P/etc/secrets/desk"
+fresh; mkdir -p "$P"/etc/secrets/desk "$P"/etc/secrets/eventhub "$P/var"; chmod 751 "$P/etc"; chmod 710 "$P/etc/secrets" "$P/etc/secrets/eventhub"; chmod 700 "$P/etc/secrets/desk"
 ( umask 077; echo x > "$P/etc/secrets/eventhub/a.token"; echo x > "$P/etc/secrets/desk/b.key" )
 bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
 check "layout check passes on a correct tree" '[ $rc -eq 0 ]'
+mkdir -p "$P/etc/secrets/desk-intake"; chmod 710 "$P/etc/secrets/desk-intake"; ( umask 077; echo x > "$P/etc/secrets/desk-intake/pg_intake.dsn" )
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout check passes with etc/secrets/desk-intake 710 holding a 600 file" '[ $rc -eq 0 ]'
+chmod 700 "$P/etc/secrets/desk-intake"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout check FAILS when desk-intake is not 710 (the service user needs group traverse)" '[ $rc -ne 0 ] && grep -q "desk-intake" "$T/out"'
+chmod 710 "$P/etc/secrets/desk-intake"; chmod 644 "$P/etc/secrets/desk-intake/pg_intake.dsn"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout check FAILS when pg_intake.dsn is not 600" '[ $rc -ne 0 ] && grep -q "pg_intake.dsn" "$T/out"'
+rm -rf "$P/etc/secrets/desk-intake"
 chmod 644 "$P/etc/secrets/eventhub/a.token"
 bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
 check "layout check FAILS on a token file that is not 600, naming the file" '[ $rc -ne 0 ] && grep -q "a.token" "$T/out"'
-chmod 600 "$P/etc/secrets/eventhub/a.token"; chmod 755 "$P/etc/secrets/desk"
+chmod 600 "$P/etc/secrets/eventhub/a.token"; chmod 750 "$P/etc"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout check FAILS when etc is the old 750 (approved value is 751)" '[ $rc -ne 0 ] && grep -q "etc is mode 750, expected 751" "$T/out"'
+chmod 751 "$P/etc"; chmod 755 "$P/etc/secrets/desk"
 bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
 check "layout check FAILS when the Desk's secrets folder is not 700" '[ $rc -ne 0 ] && grep -q "secrets/desk" "$T/out"'
 chmod 700 "$P/etc/secrets/desk"; chmod 700 "$P/etc/secrets"
@@ -211,6 +230,9 @@ STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"; 
 check "mode C stubbed run: the prefix is owned by the user (no ownership split), the only sudo calls are the prefix and its link" \
   '[ $rc -eq 0 ] && [ ! -e "$T/violations" ] && [ -d "$P/etc/secrets" ] && [ -d "$WS/var/analysts" ] && ! grep -q "useradd\|usermod" "$CALLS" && [ "$(grep -c "^sudo " "$CALLS")" -le 4 ]'
 
+check "mode C: ONE code checkout under the Server prefix (lib/DataFeeder, lib/EventHub) and none of the Server components in the Workstation prefix" \
+  '[ -d "$P/lib/DataFeeder" ] && [ -d "$P/lib/EventHub" ] && [ ! -e "$WS/lib/DataFeeder" ] && [ ! -e "$WS/lib/EventHub" ]'
+
 echo "# macOS mode A: launchd plists under the same three users, Homebrew PostgreSQL (plan only, nothing is run)"
 fresh
 mac --mode A --yes --dry-run --postgres no --backup-dir "$BK" --include desk --include operator; rc=$?
@@ -231,6 +253,15 @@ d=plistlib.load(open(sys.argv[1],\"rb\"))
 assert d[\"Label\"]==\"com.finndaemon.eventhub\" and d[\"UserName\"]==\"finndaemon\"
 assert d[\"ProgramArguments\"][0].startswith(sys.argv[2]) and d[\"KeepAlive\"] is True
 " "$T/e.plist" "$LINK/lib/EventHub"'
+python3 "$ROOT/deploy/launchd.py" render --unit "$ROOT/deploy/systemd/finndaemon-desk.service" --label com.finndaemon.desk --code-dir "$LINK/lib" --home "$LINK/var" --secrets-dir "$LINK/etc/secrets" --user finndaemon --out "$T/d.plist" > "$T/out" 2>&1; rc=$?
+check "launchd.py: the intake's EnvironmentFile becomes a sh wrapper that sources the desk-intake file before exec; the DSN itself is never in the plist" \
+  '[ $rc -eq 0 ] && python3 -c "
+import plistlib,sys
+d=plistlib.load(open(sys.argv[1],\"rb\"))
+a=d[\"ProgramArguments\"]
+assert a[0]==\"/bin/sh\" and a[4]==sys.argv[2]+\"/etc/secrets/desk-intake/pg_intake.dsn\" and a[5].endswith(\"/Desk/.venv/bin/desk\"), a
+assert \"postgresql\" not in str(d)
+" "$T/d.plist" "$LINK"'
 python3 "$ROOT/deploy/launchd.py" render --unit "$ROOT/deploy/systemd/finndaemon-screener-run.service" --timer "$ROOT/deploy/systemd/finndaemon-screener-run.timer" --calendar 'Mon..Fri *-*-* 22:00:00' --label com.finndaemon.screener-run --code-dir "$LINK/lib" --home "$LINK/var" --user finndaemon --out "$T/j.plist" > "$T/out" 2>&1; rc=$?
 check "launchd.py turns Mon..Fri HH:MM into StartCalendarInterval entries (five weekdays, Hour and Minute) for a job" \
   '[ $rc -eq 0 ] && python3 -c "
@@ -339,6 +370,16 @@ check "predictor dry run: clone, role script for database and role predictor, un
 check "predictor: the plan says it builds wiring only (no table, no job, no token, no number) and that it is skipped with a message when the repository is absent" \
   'grep -qi "wiring" "$T/out" && grep -qi "skipped.*repository\|repository.*absent\|repository.*not" "$T/out"'
 check "predictor: the verify step is told about it; backup lists its database" 'grep -q "predictor" "$T/out"'
+check "predictor: aligned with the Predictor repository's real files: its install.sh builds the venv, its scripts/create_pg_role.sql makes the role (no 'expected to carry it' guess any more), its own setup.sh --home <var>/predictor is run as the service user like the siblings' (home, secrets, prints commands, writes no secret)" \
+  'grep -q "Predictor: its own install.sh" "$T/out" && ! grep -q "sibling pattern" "$T/out" && grep -q "Predictor/setup.sh --home $P/var/predictor" "$T/out"'
+check "predictor: the token commands are the Predictor's own and the Hub's: predictor token create NAME --ttl N --file PATH, registrar --plane hub token create predictor --ttl N --file .../hub.token, files pg.dsn hub.token screener.token" \
+  'grep -q "$P/bin/predictor token create NAME --ttl N --file PATH" "$T/out" && grep -q -- "--plane hub token create predictor --ttl N --file .*predictor/secrets/hub.token" "$T/out" && grep -q "screener.token" "$T/out" && grep -q "pg.dsn" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include hub; rc=$?
+check "the Hub's own note prints the full token form: token create NAME --ttl N --file PATH" '[ $rc -eq 0 ] && grep -q -- "--plane hub token create NAME --ttl N --file PATH" "$T/out"'
+check "the predictor launcher sets FINNDAEMON_HOME to the prefix's var (the Predictor resolves its home as \$FINNDAEMON_HOME/predictor) and runs the Predictor's own console script; install.sh gets --python; the Predictor's setup.sh runs only through asvc with --home" \
+  'grep -q "FINNDAEMON_HOME=\"\${FINNDAEMON_HOME:-%s/var}\" exec %s/lib/Predictor/.venv/bin/predictor" "$ROOT/deploy/modes.sh" && grep -q "install.sh\" --python" "$ROOT/setup.sh" && grep -q "asvc \"\$dir/setup.sh\" --home \"\$FD_HOME/predictor\"" "$ROOT/setup.sh"'
+check "the predictor unit follows the Predictor repository's own unit: After the Hub and the Screener, advisory description" \
+  'f="$ROOT/deploy/systemd/finndaemon-predictor.service"; grep -q "^After=.*finndaemon-registrar-hub.service finndaemon-screener.service" "$f" && grep -q "^Description=FinnancialDaemon Predictor (advisory scores; 127.0.0.1:8708)" "$f"'
 lin --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
 check "without --include predictor nothing of it is planned" '[ $rc -eq 0 ] && ! grep -qi "git clone .*Predictor\|finndaemon-predictor" "$T/out"'
 fresh
@@ -362,9 +403,16 @@ check "it requires dbname and the three role names as psql variables and quits w
 lin --mode A --yes --dry-run --backup-dir "$BK" --include desk; rc=$?
 check "setup plans the Desk script (database desk, the three roles, the _test database) and the owner's and run job's DSN files in the 700 folder" \
   '[ $rc -eq 0 ] && grep -q "desk_create_pg_roles.sql" "$T/out" && grep -q "$P/etc/secrets/desk/pg_owner.dsn" "$T/out" && grep -q "$P/etc/secrets/desk/pg_run.dsn" "$T/out"'
-check "setup does NOT write pg_intake.dsn (the intake runs as finndaemon and cannot read a finndaemon-desk 700 folder): it says so and names the open question" \
-  'grep -q "pg_intake.dsn is NOT written" "$T/out" && grep -qi "question" "$T/out"'
+check "setup plans the intake DSN in etc/secrets/desk-intake (owner finndaemon), as DESK_PG_DSN_INTAKE=... for the unit's EnvironmentFile, and says desk/ stays for the run job" \
+  'grep -q "desk-intake/pg_intake.dsn" "$T/out" && grep -q "DESK_PG_DSN_INTAKE" "$T/out" && ! grep -q "pg_intake.dsn is NOT written" "$T/out" && ! grep -qi "open question" "$T/out" && ! grep -q "QUESTION (design" "$T/out"'
 check "the script is valid psql syntax as far as psql can tell without a server (psql --help works; \\if/\\endif balanced)" 'a="$(grep -c "^\\\\if" "$S")"; b="$(grep -c "^\\\\endif" "$S")"; [ "$a" = "$b" ]'
+
+mkdir -p "$T/dsn"; rm -f "$T/dsn/pg_intake.dsn"
+printf 'PW-test-only' | python3 "$ROOT/deploy/mkdsn.py" --role desk_intake --env-out "$T/dsn/pg_intake.dsn:DESK_PG_DSN_INTAKE:desk" > "$T/out" 2>&1; rc=$?
+check "the intake DSN file is KEY=VALUE (DESK_PG_DSN_INTAKE=postgresql://desk_intake:...@.../desk), mode 600, and the output never shows it" \
+  '[ $rc -eq 0 ] && grep -q "^DESK_PG_DSN_INTAKE=postgresql://desk_intake:.*@localhost:5432/desk$" "$T/dsn/pg_intake.dsn" && [ "$(mode_of "$T/dsn/pg_intake.dsn")" = 600 ] && ! grep -q "PW-test-only" "$T/out"'
+check "ubuntu.sh writes the intake DSN to desk-intake and the owner and run DSNs to desk" \
+  'grep -q "isec/pg_intake.dsn:DESK_PG_DSN_INTAKE" "$ROOT/deploy/ubuntu.sh" && grep -q "sec/pg_\${r%%:\*}.dsn" "$ROOT/deploy/ubuntu.sh"'
 
 echo "# the sysop log directory and the Server Operator keep working with the prefix"
 check "bin/server-operator reads FINNDAEMON_HOME and writes its action log under <home>/log/operator" 'grep -q "FINNDAEMON_HOME" "$ROOT/bin/server-operator" && grep -q "\"log\", \"operator\"" "$ROOT/bin/server-operator"'

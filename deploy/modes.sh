@@ -51,8 +51,8 @@ modes_sec_link_target() {   # modes_sec_link_target PREFIX HOME COMPONENT: relat
 modes_secret_mode_dir() { if [ "$IMODE" = A ]; then if [ "$1" = desk ]; then echo 700; else echo 710; fi; else echo 700; fi; }
 
 modes_unit_vars() {   # what the unit files say: the /opt/FinnDaemon symlink, never a version (upgrade flips the link, the units stay)
-  UNIT_CODE="$FEEDERS_DIR"; UNIT_HOME="$FD_HOME"; UNIT_AN_HOME="${AN_HOME:-$FD_HOME/analysts}"
-  case "$IMODE" in A|C) UNIT_CODE="${FEEDERS_DIR/#$SRV_PREFIX/$SRV_LINK}"; UNIT_HOME="${FD_HOME/#$SRV_PREFIX/$SRV_LINK}"; UNIT_AN_HOME="${UNIT_AN_HOME/#$SRV_PREFIX/$SRV_LINK}" ;; esac
+  UNIT_CODE="$FEEDERS_DIR"; UNIT_HOME="$FD_HOME"; UNIT_AN_HOME="${AN_HOME:-$FD_HOME/analysts}"; UNIT_SECRETS="$PFX/etc/secrets"
+  case "$IMODE" in A|C) UNIT_CODE="${FEEDERS_DIR/#$SRV_PREFIX/$SRV_LINK}"; UNIT_HOME="${FD_HOME/#$SRV_PREFIX/$SRV_LINK}"; UNIT_AN_HOME="${UNIT_AN_HOME/#$SRV_PREFIX/$SRV_LINK}"; UNIT_SECRETS="$SRV_LINK/etc/secrets" ;; esac
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -142,20 +142,20 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   me="$(id -un)"; grp="$(id -gn)"
   [ "$MAC_A" = 1 ] && note "macOS users: sysadminctl/dseditgroup are NOT VERIFIED on a real Mac (built from their manual pages, nothing ran)"
   modes_users_plan
-  [ "$SKIP_DK" -eq 0 ] && note "QUESTION (design.md 4.10): etc/ is root:$SVC_USER 750 and etc/secrets/desk is $DESK_USER 700, but $DESK_USER is not in group $SVC_USER (the model credential must stay out of the service user's reach), so it cannot traverse etc/ to reach its own folder; likewise $SYSOP_USER for var/log. Nothing is widened here: the owner decides (recommended: etc/ mode 751, or an ACL granting traverse only)"
   plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX"
   [ -d "$PFX/lib" ] && plan_add chown -R "$me:$grp" "$PFX/lib"   # unseal for this run; sealed again at the end
   plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX/bin"
   plan_add install -d -m 755 -o "$me" -g "$grp" "$FEEDERS_DIR"
   plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX/share"
   for c in libexec systemd sudoers launchd; do plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX/share/$c"; done
-  plan_add install -d -m 750 -o root -g "$SVC_USER" "$PFX/etc"
+  plan_add install -d -m 751 -o root -g "$SVC_USER" "$PFX/etc"   # 751 (owner decision 2026-12-07): the desk and sysop users reach their own 700 folders without joining the service group
   plan_add install -d -m 710 -o root -g "$SVC_USER" "$PFX/etc/secrets"
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"
   for c in run log; do plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/$c"; done
   for c in $(modes_srv_comps); do
     if [ "$c" = desk ]; then
-      plan_add install -d -m 700 -o "$DESK_USER" -g "$DESK_USER" "$PFX/etc/secrets/desk"
+      plan_add install -d -m 700 -o "$DESK_USER" -g "$DESK_USER" "$PFX/etc/secrets/desk"   # the run job's credential files only
+      plan_add install -d -m 710 -o "$SVC_USER" -g "$SVC_USER" "$PFX/etc/secrets/desk-intake"   # the intake's own folder: pg_intake.dsn, read through DESK_PG_DSN_INTAKE
       plan_add install -d -m 750 -o "$DESK_USER" -g "$SVC_USER" "$FD_HOME/desk"
       plan_add install -d -m 750 -o "$DESK_USER" -g "$SVC_USER" "$FD_HOME/desk/outbox"
       plan_add install -d -m 755 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/desk/receipts"
@@ -192,7 +192,7 @@ ud_modes_install_files() {   # the files of the repo that live in the prefix (ru
   for f in finndaemon findaemon server-operator; do sudo install -m 755 -o root -g "$ROOT_GRP" "$INFRA_DIR/bin/$f" "$PFX/bin/$f" || return 1; done
   for f in backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py pgrun.py mkdsn.py layout.sh; do sudo install -m 755 -o root -g "$ROOT_GRP" "$DEPLOY_DIR/$f" "$LIBDIR/$f" || return 1; done
   if [ "$SKIP_PR" -eq 0 ]; then
-    printf '#!/bin/sh\nexec %s/lib/Predictor/.venv/bin/predictor "$@"\n' "$SRV_LINK" > "$WORK/predictor.launcher"
+    printf '#!/bin/sh\n# the Predictor resolves its home as $FINNDAEMON_HOME/predictor\nFINNDAEMON_HOME="${FINNDAEMON_HOME:-%s/var}" exec %s/lib/Predictor/.venv/bin/predictor "$@"\n' "$SRV_LINK" "$SRV_LINK" > "$WORK/predictor.launcher"
     sudo install -m 755 -o root -g "$ROOT_GRP" "$WORK/predictor.launcher" "$PFX/bin/predictor" || return 1
   fi
 }
@@ -285,7 +285,7 @@ modes_launchd_plists() {   # macOS mode A: one plist per wanted daemon (KeepAliv
     [ "$u" = waker ] && continue
     lbl="com.finndaemon.$u"; user="$SVC_USER"; [ "$u" = desk ] && user="$SVC_USER"
     render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/plists/$u.service"
-    python3 "$DEPLOY_DIR/launchd.py" render --unit "$WORK/plists/$u.service" --label "$lbl" --code-dir "$UNIT_CODE" --home "$UNIT_HOME" --user "$user" --out "$WORK/plists/$lbl.plist" || die "could not render the plist of $u"
+    python3 "$DEPLOY_DIR/launchd.py" render --unit "$WORK/plists/$u.service" --label "$lbl" --code-dir "$UNIT_CODE" --home "$UNIT_HOME" --secrets-dir "$UNIT_SECRETS" --user "$user" --out "$WORK/plists/$lbl.plist" || die "could not render the plist of $u"
     jobs="$jobs $lbl"
   done
   for j in "backup|$BACKUP_CAL" "screener-run|$SC_RUN_CAL" "screener-grade|$SC_GRADE_CAL" "screener-drop|$SC_DROP_CAL" "registrar-hub-ingest|$HB_ING_CAL" "registrar-hub-track|$HB_TRK_CAL" "desk-run|$DK_RUN_CAL"; do
@@ -293,7 +293,7 @@ modes_launchd_plists() {   # macOS mode A: one plist per wanted daemon (KeepAliv
     case "$u" in screener-*) [ "$SKIP_SC" -eq 0 ] || continue ;; registrar-hub-*) [ "$SKIP_HB" -eq 0 ] || continue ;; desk-run) [ "$SKIP_DK" -eq 0 ] || continue ;; backup) [ -n "$BACKUP_DIR" ] || continue ;; esac
     lbl="com.finndaemon.$u"; user="$SVC_USER"; [ "$u" = desk-run ] && user="$DESK_USER"
     render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/plists/$u.service"; render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.timer" "$WORK/plists/$u.timer"
-    python3 "$DEPLOY_DIR/launchd.py" render --unit "$WORK/plists/$u.service" --timer "$WORK/plists/$u.timer" --calendar "$cal" --label "$lbl" --code-dir "$UNIT_CODE" --home "$UNIT_HOME" --user "$user" --out "$WORK/plists/$lbl.plist" || die "could not render the plist of job $u"
+    python3 "$DEPLOY_DIR/launchd.py" render --unit "$WORK/plists/$u.service" --timer "$WORK/plists/$u.timer" --calendar "$cal" --label "$lbl" --code-dir "$UNIT_CODE" --home "$UNIT_HOME" --secrets-dir "$UNIT_SECRETS" --user "$user" --out "$WORK/plists/$lbl.plist" || die "could not render the plist of job $u"
     jobs="$jobs $lbl"
   done
   for lbl in $jobs; do plan_add install -m 644 -o root -g wheel "$WORK/plists/$lbl.plist" "$PFX/share/launchd/$lbl.plist"; done
