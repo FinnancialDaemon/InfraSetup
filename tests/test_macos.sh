@@ -552,6 +552,8 @@ check "setup.sh --mode C --min-disk-gb 3 dry run: the preflight step shows the W
 inst --mode C --yes --dry-run --backup-dir "$BK"
 check "no --min-disk-gb on setup.sh: no minimum row at all (no invented number)" '! grep -q "min-disk" "$T/out"'
 
+inst --profile full --yes --dry-run --backup-dir "$BK" --calendar 'screener-run=*-*-* 18:30'; rc=$?
+check "macOS --profile full (the alias of mode C) with --calendar reaches the macOS mode C path instead of a refusal" '[ $rc -eq 0 ] && grep -q "Plan: macOS install, mode C" "$T/out" && ! grep -q "belongs to --mode C" "$T/out"'
 echo "# v2.1 build: the start timeout prints the last log lines and the exact command to wait longer"
 mv "$SP/lib/NewsFeeder/.venv/bin/newsfeeder" "$T/nf.keep2"; printf '#!/bin/sh\necho "news-stub: waiting for the database"; exec sleep 60\n' > "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"; chmod +x "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"
 FINNDAEMON_WAIT_S=3 SUPO start news; rc=$?

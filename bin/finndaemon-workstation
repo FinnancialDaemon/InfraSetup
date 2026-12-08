@@ -43,7 +43,11 @@ case "$VERB" in
 esac
 [ -n "$FD" ] || die "finndaemon not found (looked next to this script, in \$FINNDAEMON_PREFIX/bin and in ${INFRA_OPT_ROOT:-/opt}/FinnDaemon/bin; or set FINNDAEMON_BIN)"
 # the supervisor (macOS modes B and C) knows postgres and events-local; the older finndaemon knows the waker and runs PostgreSQL through `pg`
-FDP="$(cd "$(dirname "$FD")/.." 2>/dev/null && pwd)"
+while [ -L "$FD" ]; do   # finndaemon reached through symlinks: its prefix is where the real script is
+  LINK="$(readlink "$FD")"
+  case "$LINK" in /*) FD="$LINK" ;; *) FD="$(dirname "$FD")/$LINK" ;; esac
+done
+FDP="$(cd "$(dirname "$FD")/.." 2>/dev/null && pwd -P)"
 SUP=0
 if [ -n "${FINNDAEMON_PREFIX:-}" ] || { [ -f "$FDP/share/libexec/supervisor.sh" ] && [ -d "$FDP/var/run" ]; }; then SUP=1; fi
 if [ "$SUP" = 1 ]; then KNOWN="postgres events events-local data news screener registrar-hub predictor desk proxy"
@@ -64,6 +68,10 @@ pick() {   # pick NAME...: sets SEL (in the set's order)
     has "$MINE" "$n" || { has "$THEIRS" "$n" && die "$n belongs to the other role: use $OTHER"; die "unknown service '$n' ($MINE)"; }
   done
   if [ $# -eq 0 ]; then SEL="$MINE"; else SEL="$*"; fi
+  # the Workstation never stops PostgreSQL by default: on a one-machine install it also serves the Server components
+  if [ "$ROLE" = WORKSTATION ] && [ "$VERB" = stop ] && [ $# -eq 0 ]; then
+    SEL="${SEL#postgres }"; echo "note: postgres left running (PostgreSQL also serves the Server components when both run on this machine); to stop it, name it: $ME stop postgres"
+  fi
 }
 split() {   # split: KN = the selection finndaemon knows, UNK = the rest (each reported)
   local n; KN=""; UNK=""
@@ -102,17 +110,21 @@ if [ "$VERB" = logs ]; then
 fi
 
 pick "$@"; split
-[ "$ROLE" = WORKSTATION ] && [ "$VERB" = stop ] && has "$KN" postgres && echo "note: PostgreSQL also serves the Server components when both run on this machine (mode C): stopping it stops their database too"
+[ "$ROLE" = WORKSTATION ] && [ "$VERB" = stop ] && [ $# -gt 0 ] && has "$KN" postgres && echo "note: PostgreSQL also serves the Server components when both run on this machine (mode C): stopping it stops their database too"
 if [ "$SUP" = 1 ]; then
   [ -z "$KN" ] || fd "$VERB" $KN
 else
   PG=0; has "$KN" postgres && PG=1
   REST=""; for s in $KN; do [ "$s" = postgres ] || REST="$REST $s"; done
   case "$VERB" in
-    start) [ "$PG" = 0 ] || fd pg start; [ -z "$REST" ] || fd start $REST ;;
-    stop) [ -z "$REST" ] || fd stop $REST; [ "$PG" = 0 ] || fd pg stop ;;
+    start)   # like the supervisor: no service is started when PostgreSQL did not start
+      if [ "$PG" = 1 ] && ! "$FD" pg start; then echo "postgres: did not start: the services after it were not started"; exit 1; fi
+      [ -z "$REST" ] || fd start $REST ;;
+    stop)   # PostgreSQL stays up when a service that may use it did not stop
+      if [ -n "$REST" ] && ! "$FD" stop $REST; then RC=1; [ "$PG" = 0 ] || echo "postgres: left running: a service above did not stop and may still use it"
+      elif [ "$PG" = 1 ]; then fd pg stop; fi ;;
     status) [ "$PG" = 0 ] || fd pg status; [ -z "$REST" ] || fd status $REST ;;
-    check) [ -z "$REST" ] || fd check $REST ;;
+    check) [ "$PG" = 0 ] || fd pg status; [ -z "$REST" ] || fd check $REST ;;
   esac
 fi
 exit "$RC"

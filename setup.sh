@@ -260,6 +260,15 @@ _mc=0; _ma=""; _other=0
 for _a in "$@"; do
   case "$_a" in --mode) _ma=1 ;; C) [ "$_ma" = 1 ] && _mc=1; _ma="" ;; upgrade|rollback|--remove-daily-cron|--verify|uninstall|--remove-systemd) _other=1; _ma="" ;; *) _ma="" ;; esac
 done
+# `--profile full` is the alias of mode C: with --calendar (which only the macOS mode C path schedules) it goes the same way, with --mode C in its place
+if [ "$_mc" = 0 ] && [ "$_other" = 0 ] && [ "$(uname_s)" = Darwin ] && [ -x "$(dirname "$0")/deploy/macos_c.sh" ]; then
+  _cal=0; _hm=0; _pf=""; _na=(); _ps=0
+  for _a in "$@"; do
+    if [ "$_ps" = 1 ]; then _ps=0; if [ "$_a" = full ]; then _pf=1; _na+=(C); else _na+=("$_a"); fi; continue; fi
+    case "$_a" in --calendar) _cal=1; _na+=("$_a") ;; --mode) _hm=1; _na+=("$_a") ;; --profile) _ps=1; _na+=(--mode) ;; *) _na+=("$_a") ;; esac
+  done
+  if [ "$_pf" = 1 ] && [ "$_cal" = 1 ] && [ "$_hm" = 0 ]; then exec "$(dirname "$0")/deploy/macos_c.sh" "${_na[@]}"; fi
+fi
 if [ "$_mc" = 1 ] && [ "$_other" = 0 ] && [ "$(uname_s)" = Darwin ] && [ -x "$(dirname "$0")/deploy/macos_c.sh" ]; then exec "$(dirname "$0")/deploy/macos_c.sh" "$@"; fi
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -451,6 +460,9 @@ fi
 [ "$MAC_A" = 0 ] || [ -z "$PR_TRAIN_CAL$PR_SCORE_CAL" ] || die "--predictor-train-calendar and --predictor-score-calendar are Linux systemd OnCalendar flags: on macOS use --mode C with --calendar predictor-train=EXPR (or predictor-score=EXPR)"
 if [ -n "$WS_CALS" ]; then
   case "$IMODE" in B|C) ;; *) die "--calendar NAME=EXPR schedules the Workstation jobs: use --mode B or --mode C (the Server jobs have their own --*-calendar flags)" ;; esac
+  case " $WS_CALS " in *"personal-label="*|*"personal-track="*)
+    [ "$SKIP_RG" = 0 ] || die "--calendar personal-label / personal-track run the personal Registrar: it is skipped (--skip registrar), so there is nothing to schedule"
+    [ "$PG_MODE" != no ] || die "--calendar personal-label / personal-track need the personal Registrar, which is PostgreSQL only: do not combine them with --postgres no" ;; esac
   [ "$OS" != macos ] || die "on macOS --calendar belongs to --mode C (launchd agents, deploy/macos_c.sh); --mode $IMODE does not schedule jobs"
   WS_CALS="${WS_CALS#
 }"
@@ -1249,7 +1261,7 @@ setup_eventhub() {
 
 # phys_file PATH: the physical path (every symlink in it resolved, also /var -> /private/var on macOS, and when the parent folder is not searchable by you:
 # realpath does not need to enter it). The services refuse a --file with a symlink in any ancestor or a `..`; var/<c>/secrets is a symlink into etc/secrets/<c>.
-phys_file() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+phys_file() { local r; r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null)" && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }; r="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" && printf '%s/%s\n' "$r" "$(basename "$1")" || printf '%s\n' "$1"; }
 # mk_token CLI HOME NAME FILE SCOPES [SOURCE]: create a token at the OWNING service's CLI; an existing file is never replaced;
 # the secret goes to the file only (mode 600 by the CLI), never to the screen
 mk_token() {

@@ -672,27 +672,75 @@ check "the help text lists --min-disk-gb with its no-default rule" 'bash "$SETUP
 
 echo "# v2.1 build: the two role scripts are installed per mode (A server, B workstation, C both)"
 fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK"
-check "mode A: finndaemon-server in <prefix>/bin, no workstation script, nothing in \$HOME/FinnDaemon" '[ -x "$P/bin/finndaemon-server" ] && [ ! -e "$P/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-workstation" ]'
+check "mode A: finndaemon-server in <prefix>/bin, no workstation script, nothing in \$HOME/FinnDaemon, and share/libexec/pgdemand.sh (finndaemon pg ...)" '[ -x "$P/share/libexec/pgdemand.sh" ] && [ -x "$P/bin/finndaemon-server" ] && [ ! -e "$P/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-workstation" ]'
 fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
-check "mode B: finndaemon-workstation in \$HOME/FinnDaemon/bin, no server script" '[ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ]'
+check "mode B: finndaemon-workstation in \$HOME/FinnDaemon/bin, no server script, and share/libexec/pgdemand.sh for its PostgreSQL calls" '[ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
 fresh; STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"
 check "mode C: finndaemon-server in the Server prefix bin and finndaemon-workstation in the Workstation prefix bin" '[ -x "$P/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ]'
+check "every installed prefix carries share/libexec/pgdemand.sh (finndaemon pg start|stop|status, which the two scripts call for PostgreSQL) in modes C" '[ -x "$P/share/libexec/pgdemand.sh" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
 
 echo "# v2.1 build: --calendar for the Workstation jobs on Linux (systemd --user timers; no default schedule)"
 fresh
-lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
+INFRA_PG_PASSWORD=x lin --mode B --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-user me --pg-admin-user me --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
+check "mode B dry run: a user service and timer per given job, kept in the Workstation prefix, linked with systemctl --user, the timers enabled" \
+  '[ $rc -eq 0 ] && for k in finndaemon-personal-label.service finndaemon-personal-label.timer finndaemon-submissions-poll.service finndaemon-submissions-poll.timer; do grep -q "install -m 644 .* $WS/share/systemd-user/$k" "$T/out" || exit 1; grep -q "systemctl --user link $WS/share/systemd-user/$k" "$T/out" || exit 1; done && grep -q "systemctl --user enable --now finndaemon-personal-label.timer" "$T/out" && ! grep -q "finndaemon-personal-track" "$T/out"'
+fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK" --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
+U="$WS/share/systemd-user"
+check "stubbed run (submissions-poll needs no Registrar): the unit pair exists, the timer holds exactly the owner's calendar, and there is no other job timer" \
+  '[ $rc -eq 0 ] && grep -qx "OnCalendar=\*-\*-\* 08:15:00" "$U/finndaemon-submissions-poll.timer" && [ "$(ls "$U"/finndaemon-*.timer | wc -l | tr -d " ")" = 1 ] && [ ! -e "$U/finndaemon-personal-label.timer" ]'
+check "the service runs finn submissions poll with FINN_AGENT_ROLE=scheduler, no secret in it; linked and enabled by the user manager only, no sudo" \
+  'grep -q "^ExecStart=$WS/lib/Analysts/.venv/bin/finn submissions poll$" "$U/finndaemon-submissions-poll.service" && grep -qx "Environment=FINN_AGENT_ROLE=scheduler" "$U/finndaemon-submissions-poll.service" && ! grep -q "postgresql://\|token" "$U"/finndaemon-submissions-poll.* && grep -q "^systemctl --user enable --now finndaemon-submissions-poll.timer" "$CALLS" && ! grep -q "^sudo" "$CALLS"'
+# the unit writer on its own (modes.sh functions with stubs), for label and track, deferral, quoting and the newline check
+mj() {   # mj ENV... -- FUNCTION ARGS: run a modes.sh function in a subshell; the units land in $T/mjwork/units-ws
+  ( set -u; run() { echo "+ $*"; }; step() { echo "== $*"; }; note() { echo "   $*"; }; uname_s() { echo Linux; }; die() { echo "DIE $*"; exit 1; }
+    IMODE=C; WS_PREFIX="$T/mjws"; SRV_PREFIX="$T/mjsrv"; SRV_LINK="$T/mjlink"; FEEDERS_DIR="$T/mjsrv/lib"; RG_HOME="$T/mjws/var/registrar"; WORK="$T/mjwork"; INFRA_DIR="$ROOT"
+    DEPLOY_DIR="$ROOT/deploy"; DEFER_LINKS=0; SKIP_RG=0; SKIP_AN=0; PG_PERSONAL=1; WS_CALS=""; FINN_HOME=""; mkdir -p "$WORK"
+    while [ "${1:-}" != "--" ]; do eval "$1"; shift; done; shift
+    . "$ROOT/deploy/modes.sh"; "$@" ) 2>&1
+}
+rm -rf "$T/mjwork"; mj 'WS_CALS="personal-label=Mon..Fri *-*-* 19:00:00
+personal-track=*-*-* 19:30:00"' -- modes_ws_jobs > "$T/out"; U2="$T/mjwork/units-ws"
+check "label and track: ExecStart is registrar label / registrar track through the Server symlink, REGISTRAR_HOME is the personal home, no --plane hub, each timer has the owner's calendar" \
+  'grep -qx "ExecStart=$T/mjlink/lib/Registrar/.venv/bin/registrar label" "$U2/finndaemon-personal-label.service" && grep -qx "ExecStart=$T/mjlink/lib/Registrar/.venv/bin/registrar track" "$U2/finndaemon-personal-track.service" && grep -qx "Environment=REGISTRAR_HOME=$T/mjws/var/registrar" "$U2/finndaemon-personal-track.service" && ! grep -q hub "$U2"/*.service && grep -qx "OnCalendar=Mon..Fri \*-\*-\* 19:00:00" "$U2/finndaemon-personal-label.timer"'
+rm -rf "$T/mjwork"; mj 'WS_CALS="personal-label=*-*-* 19:00:00"' 'DEFER_LINKS=1' -- modes_ws_jobs > "$T/out"
+check "side by side (DEFER_LINKS=1): no unit installed, nothing linked or enabled, the deferred step is printed" '! grep -q "^+ " "$T/out" && grep -qi "NOT installed" "$T/out" && grep -qi "another version is live" "$T/out"'
+mj 'DEFER_LINKS=1' 'WS_CALS=""' -- modes_user_part "$T/mjws" "analysts:$T/mjws/var/analysts" > "$T/out"
+check "side by side: the live Workstation prefix keeps its bin/finndaemon-workstation (not overwritten), the deferral is said" '! grep -q "install -m 755 .*finndaemon-workstation" "$T/out" && grep -qi "not replaced\|another version is live" "$T/out"'
+mj 'DEFER_LINKS=0' -- modes_user_part "$T/mjws" "analysts:$T/mjws/var/analysts" > "$T/out"
+check "not deferred: the Workstation script and pgdemand.sh are installed into the prefix (share/libexec)" 'grep -q "install -m 755 .*finndaemon-workstation $T/mjws/bin/finndaemon-workstation" "$T/out" && grep -q "install -m 755 .*pgdemand.sh $T/mjws/share/libexec/pgdemand.sh" "$T/out"'
+rm -rf "$T/mjwork"; mj 'WS_CALS="personal-label=*-*-* 19:00:00"' "RG_HOME=\"/a b/reg%s\\\$x\"" "FEEDERS_DIR=\"/c d/lib\"" -- modes_ws_jobs > "$T/out"
+check "paths with a space, % or \$ are quoted and escaped for systemd (Environment= and ExecStart=)" \
+  'grep -qx "Environment=\"REGISTRAR_HOME=/a b/reg%%s\$x\"" "$U2/finndaemon-personal-label.service" && grep -qx "ExecStart=\"/c d/lib/Registrar/.venv/bin/registrar\" label" "$U2/finndaemon-personal-label.service"'
+rm -rf "$T/mjwork"; mj 'WS_CALS="personal-label=*-*-* 19:00:00"' 'RG_HOME="/a
+Environment=EVIL=1"' -- modes_ws_jobs > "$T/out"
+check "a newline in a path that goes into a unit is refused (it would add a directive)" 'grep -q "^DIE" "$T/out" && [ ! -e "$T/mjwork/units-ws/finndaemon-personal-label.service" ]'
+rm -rf "$T/mjwork"; mj 'WS_CALS="personal-label=*-*-* 19:00:00
+submissions-poll=*-*-* 08:00:00"' 'SKIP_RG=1' -- modes_ws_jobs > "$T/out"
+check "when the Registrar is not installed here, personal-label is skipped with a note and submissions-poll still goes" '[ ! -e "$T/mjwork/units-ws/finndaemon-personal-label.service" ] && [ -e "$T/mjwork/units-ws/finndaemon-submissions-poll.service" ] && grep -q "personal-label.*skipped" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK" --skip registrar --calendar 'personal-label=*-*-* 19:30:00'; rc=$?
+check "--calendar personal-label with --skip registrar is refused, naming the reason" '[ $rc -ne 0 ] && grep -qi "registrar" "$T/out" && grep -q "personal-label" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK" --postgres no --calendar 'personal-track=*-*-* 19:30:00'; rc=$?
+check "--calendar personal-track with --postgres no is refused (the Registrar is PostgreSQL only)" '[ $rc -ne 0 ] && grep -qi "postgres" "$T/out"'
+lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'submissions-poll=*-*-* 19:30:00'; rc=$?
+check "submissions-poll needs no database: accepted with --postgres unset" '[ $rc -eq 0 ]'
+
+fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
+check "mode B: finndaemon-workstation in \$HOME/FinnDaemon/bin, no server script, and share/libexec/pgdemand.sh for its PostgreSQL calls" '[ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
+fresh; STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"
+check "mode C: finndaemon-server in the Server prefix bin and finndaemon-workstation in the Workstation prefix bin" '[ -x "$P/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ]'
+check "every installed prefix carries share/libexec/pgdemand.sh (finndaemon pg start|stop|status, which the two scripts call for PostgreSQL) in modes C" '[ -x "$P/share/libexec/pgdemand.sh" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
+
+echo "# v2.1 build: --calendar for the Workstation jobs on Linux (systemd --user timers; no default schedule)"
+fresh
+INFRA_PG_PASSWORD=x lin --mode B --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-user me --pg-admin-user me --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
 check "mode B dry run: a user service and timer per given job, kept in the Workstation prefix, linked with systemctl --user, the timers enabled" \
   '[ $rc -eq 0 ] && for k in finndaemon-personal-label.service finndaemon-personal-label.timer finndaemon-submissions-poll.service finndaemon-submissions-poll.timer; do grep -q "install -m 644 .* $WS/share/systemd-user/$k" "$T/out" || exit 1; grep -q "systemctl --user link $WS/share/systemd-user/$k" "$T/out" || exit 1; done && grep -q "systemctl --user enable --now finndaemon-personal-label.timer" "$T/out" && ! grep -q "finndaemon-personal-track" "$T/out"'
 fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK" --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'personal-track=*-*-* 19:30:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
 U="$WS/share/systemd-user"
-check "stubbed run: three units pairs; each timer holds exactly the owner's calendar; no default timer exists for anything else" \
-  '[ $rc -eq 0 ] && grep -qx "OnCalendar=Mon..Fri \*-\*-\* 19:00:00" "$U/finndaemon-personal-label.timer" && grep -qx "OnCalendar=\*-\*-\* 19:30:00" "$U/finndaemon-personal-track.timer" && grep -qx "OnCalendar=\*-\*-\* 08:15:00" "$U/finndaemon-submissions-poll.timer" && [ "$(ls "$U"/*.timer | wc -l | tr -d " ")" = 3 ]'
-check "the services run the project commands: registrar label, registrar track (REGISTRAR_HOME = the personal home, no --plane hub), finn submissions poll with FINN_AGENT_ROLE=scheduler" \
-  'grep -q "^ExecStart=$WS/lib/Registrar/.venv/bin/registrar label$" "$U/finndaemon-personal-label.service" && grep -q "^ExecStart=$WS/lib/Registrar/.venv/bin/registrar track$" "$U/finndaemon-personal-track.service" && grep -qx "Environment=REGISTRAR_HOME=$WS/var/registrar" "$U/finndaemon-personal-track.service" && grep -q "^ExecStart=$WS/lib/Analysts/.venv/bin/finn submissions poll$" "$U/finndaemon-submissions-poll.service" && grep -qx "Environment=FINN_AGENT_ROLE=scheduler" "$U/finndaemon-submissions-poll.service" && ! grep -q "hub" "$U/finndaemon-personal-label.service"'
 check "units hold no secret and the timers are linked and enabled by the user manager only" '! grep -q "postgresql://\|token" "$U"/finndaemon-personal-* "$U"/finndaemon-submissions-poll.* && grep -q "^systemctl --user enable --now finndaemon-submissions-poll.timer" "$CALLS" && ! grep -q "^sudo" "$CALLS"'
 fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
 check "without --calendar no Workstation job unit exists" '[ ! -e "$WS/share/systemd-user/finndaemon-personal-label.timer" ] && ! grep -q "personal-label" "$CALLS"'
-fresh; lin --mode C --yes --dry-run --backup-dir "$BK" --calendar 'personal-track=*-*-* 19:30:00'; rc=$?
+fresh; INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-user me --pg-admin-user me --calendar 'personal-track=*-*-* 19:30:00'; rc=$?
 check "mode C: the units live in the Workstation prefix and reach the code through the Server symlink (an upgrade flip switches them)" '[ $rc -eq 0 ] && grep -q "install -m 644 .* $WS/share/systemd-user/finndaemon-personal-track.timer" "$T/out"'
 lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'screener-run=*-*-* 19:30:00'; rc=$?
 check "a Server job name is refused on Linux and the Workstation job names are listed" '[ $rc -ne 0 ] && grep -q "personal-label" "$T/out" && grep -q "screener-run" "$T/out"'

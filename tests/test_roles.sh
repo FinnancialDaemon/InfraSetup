@@ -14,7 +14,7 @@ bad()  { fail=$((fail + 1)); echo "FAIL - $1"; [ -z "${ROLEDEBUG:-}" ] || { echo
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 mkfd() {   # mkfd DIR: a prefix bin with the stub finndaemon and both scripts
   mkdir -p "$1/bin"
-  printf '#!/bin/sh\necho "finndaemon $*" >> "$CALLS"\necho "stubfd: $*"\nexit "${STUB_RC:-0}"\n' > "$1/bin/finndaemon"
+  printf '#!/bin/sh\necho "finndaemon $*" >> "$CALLS"\ncase "$*" in *"${STUB_FAIL_ON:-@@none@@}"*) exit 1 ;; esac\necho "stubfd: $*"\nexit "${STUB_RC:-0}"\n' > "$1/bin/finndaemon"
   cp "$ROOT/bin/finndaemon-server" "$ROOT/bin/finndaemon-workstation" "$1/bin/" 2>/dev/null
   chmod +x "$1/bin/"* 2>/dev/null
 }
@@ -57,7 +57,9 @@ check "start: the personal database (PostgreSQL) and the private EventHub go to 
 check "the Waker and the Operator Tools are reported as unknown to this finndaemon, by name, and skipped" 'grep -q "^waker: .*finndaemon does not know" "$T/out" && grep -q "^operator-tools: .*finndaemon does not know" "$T/out"'
 run bash "$WSS" status; check "status: the same two services, same reports" '[ "$(calls)" = "finndaemon status postgres events-local|" ] && grep -q "^waker: " "$T/out"'
 run bash "$WSS" stop
-check "stop: the same two; a warning says PostgreSQL also serves the Server components on a one-machine install" '[ "$(calls)" = "finndaemon stop postgres events-local|" ] && grep -qi "postgresql.*also serves the Server" "$T/out"'
+check "stop with no name: only the private EventHub; PostgreSQL is NOT stopped (it also serves the Server components on a one-machine install) and the note says how to stop it" '[ "$(calls)" = "finndaemon stop events-local|" ] && grep -qi "left running.*also serves the Server" "$T/out" && grep -q "finndaemon-workstation stop postgres" "$T/out"'
+run bash "$WSS" stop postgres
+check "stop postgres, named: it is stopped, with the warning" '[ "$(calls)" = "finndaemon stop postgres|" ] && grep -qi "also serves the Server" "$T/out"'
 run bash "$WSS" check;  check "check: the same two" '[ "$(calls)" = "finndaemon check postgres events-local|" ]'
 run bash "$WSS" start waker; rc=$?
 check "naming only an unknown service calls finndaemon with nothing and reports it (exit 0 for a report, not a failure)" '[ ! -s "$CALLS" ] && grep -q "^waker: " "$T/out" && [ $rc -eq 0 ]'
@@ -91,6 +93,17 @@ check "logs: this finndaemon has no logs command: the journal command is printed
 run bash "$LS" status events
 check "status of a named service: no pg call" '[ "$(calls)" = "finndaemon status events|" ]'
 
+
+echo "# review fixes: the older finndaemon (no supervisor)"
+run bash "$LS" check postgres
+check "check postgres runs the PostgreSQL check (pg status), it does not pass silently" '[ "$(calls)" = "finndaemon pg status|" ]'
+STUB_FAIL_ON="pg start" run bash "$LS" start; rc=$?
+check "start: when pg start fails no service is started and the exit code is non-zero" '[ $rc -ne 0 ] && [ "$(calls)" = "finndaemon pg start|" ]'
+STUB_FAIL_ON="stop events" run bash "$LS" stop; rc=$?
+check "stop: when a service fails to stop PostgreSQL is left running and the message says why" '[ $rc -ne 0 ] && ! grep -q "pg stop" "$CALLS" && grep -qi "postgres.*left running" "$T/out"'
+mkdir -p "$T/lnkbin"; ln -s "$SUPP/bin/finndaemon" "$T/lnkbin/finndaemon"
+FINNDAEMON_BIN="$T/lnkbin/finndaemon" run bash "$SRVS" start events
+check "a finndaemon reached through a symlink: its prefix is resolved to the real one, so the supervisor set is used" 'FINNDAEMON_BIN="$T/lnkbin/finndaemon" run bash "$SRVS" start; [ "$(calls)" = "finndaemon start postgres events data news screener registrar-hub predictor desk proxy|" ]'
 echo "# finding finndaemon, and what the scripts are not"
 mkdir -p "$T/lone/bin"; cp "$ROOT/bin/finndaemon-workstation" "$T/lone/bin/"
 mkdir -p "$T/opt/real"; mkfd "$T/opt/real"; ln -s "$T/opt/real" "$T/opt/FinnDaemon"; mkdir -p "$T/opt/real/share/libexec" "$T/opt/real/var/run"; : > "$T/opt/real/share/libexec/supervisor.sh"

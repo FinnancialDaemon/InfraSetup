@@ -227,7 +227,7 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   fi
   plan_add install -m 644 -o root -g "$ROOT_GRP" "$INFRA_DIR/share/VERSION" "$PFX/share/VERSION"
   for c in finndaemon findaemon finndaemon-server; do plan_add install -m 755 -o root -g "$ROOT_GRP" "$INFRA_DIR/bin/$c" "$PFX/bin/$c"; done   # mode A: the Server script
-  for c in backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py pgrun.py mkdsn.py layout.sh; do plan_add install -m 755 -o root -g "$ROOT_GRP" "$DEPLOY_DIR/$c" "$LIBDIR/$c"; done
+  for c in backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py pgrun.py mkdsn.py layout.sh pgdemand.sh; do plan_add install -m 755 -o root -g "$ROOT_GRP" "$DEPLOY_DIR/$c" "$LIBDIR/$c"; done
   if [ "$SKIP_PR" -eq 0 ]; then
     { printf '#!/bin/sh\n# the Predictor resolves its home as $FINNDAEMON_HOME/predictor\nFINNDAEMON_HOME="${FINNDAEMON_HOME:-'; printf '%q' "$SRV_LINK/var"; printf '}" exec '; printf '%q' "$SRV_LINK/lib/Predictor/.venv/bin/predictor"; printf ' "$@"\n'; } > "$WORK/predictor.launcher"
     plan_add install -m 755 -o root -g "$ROOT_GRP" "$WORK/predictor.launcher" "$PFX/bin/predictor"
@@ -281,7 +281,14 @@ modes_user_part() {   # modes_user_part PREFIX COMPONENT:HOME...: folders with m
   done
   run install -m 644 "$INFRA_DIR/share/VERSION" "$pfx/share/VERSION"
   local f; for f in finndaemon findaemon; do run install -m 755 "$INFRA_DIR/bin/$f" "$pfx/bin/$f"; done
-  # B: the Workstation script; C: the Server script in the Server prefix and the Workstation script in the Workstation prefix
+  # B: the Workstation script; C: the Server script in the Server prefix and the Workstation script in the Workstation prefix.
+  # share/libexec/pgdemand.sh is what `finndaemon pg start|stop|status` (and so the two scripts) call for PostgreSQL.
+  if [ "$pfx" = "$WS_PREFIX" ] && [ "${DEFER_LINKS:-0}" = 1 ]; then
+    note "another version is live on $SRV_LINK: $pfx/bin/finndaemon-workstation and share/libexec are NOT replaced (the live Workstation keeps working); ./setup.sh upgrade --mode C and a re-run bring them"
+    return 0
+  fi
+  run install -d -m 755 "$pfx/share/libexec"
+  run install -m 755 "$DEPLOY_DIR/pgdemand.sh" "$pfx/share/libexec/pgdemand.sh"
   if [ "$pfx" = "$WS_PREFIX" ]; then run install -m 755 "$INFRA_DIR/bin/finndaemon-workstation" "$pfx/bin/finndaemon-workstation"
   else run install -m 755 "$INFRA_DIR/bin/finndaemon-server" "$pfx/bin/finndaemon-server"; fi
 }
@@ -332,21 +339,38 @@ modes_user_units() {   # modes B and C on Linux and WSL2: systemctl --user units
   note "linked, not enabled or started: nothing runs until you enable it (systemctl --user enable --now NAME). To survive logout run, yourself:  loginctl enable-linger $(id -un)   (WSL2: needs systemd enabled; NOT VERIFIED)"
   modes_ws_jobs
 }
+modes_unit_arg() {   # modes_unit_arg VALUE exec|env: a path as one systemd word. A newline would add a directive: refused. Plain paths stay as they are; others are quoted and \ " % escaped ($ too in ExecStart)
+  case "$1" in *"
+"*) die "a value that goes into a unit file contains a newline: refused" ;; esac
+  if printf '%s' "$1" | grep -qE '^[A-Za-z0-9_./:@+,=-]+$'; then printf '%s' "$1"
+  elif [ "$2" = exec ]; then printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g' -e 's/\$/$$/g')"
+  else printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g')"; fi
+}
 modes_ws_jobs() {   # --calendar NAME=EXPR (Linux and WSL2, modes B and C): a user service and timer per Workstation job the owner gave a calendar for; no default exists
   [ -n "${WS_CALS:-}" ] || return 0
-  local c n e cmd envs f files="" reg fin lib
-  lib="$FEEDERS_DIR"; [ "$IMODE" != C ] || lib="$(modes_swap_prefix "$FEEDERS_DIR")"   # mode C: through the symlink, so an upgrade flip switches the code
-  reg="$lib/Registrar/.venv/bin/registrar"; fin="$lib/Analysts/.venv/bin/finn"
+  local c n e cmd envs f files="" reg fin lib q
   step "E2. Workstation job timers (systemd --user, in $WS_PREFIX/share/systemd-user; only the calendars you gave)"
+  if [ "${DEFER_LINKS:-0}" = 1 ]; then
+    note "another version is live on $SRV_LINK: the Workstation job timers are NOT installed now (nothing is overwritten, linked or enabled in the live Workstation prefix); pass the same --calendar flags again after ./setup.sh upgrade --mode C"
+    return 0
+  fi
+  for q in "$FEEDERS_DIR" "$RG_HOME" "${FINN_HOME:-}"; do case "$q" in *"
+"*) die "a path that goes into a unit file contains a newline: refused (it would add a directive)" ;; esac; done
+  lib="$FEEDERS_DIR"; [ "$IMODE" != C ] || lib="$(modes_swap_prefix "$FEEDERS_DIR")"   # mode C: through the symlink, so an upgrade flip switches the code
+  reg="$(modes_unit_arg "$lib/Registrar/.venv/bin/registrar" exec)"; fin="$(modes_unit_arg "$lib/Analysts/.venv/bin/finn" exec)"
   mkdir -p "$WORK/units-ws"
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     n="${c%%=*}"; e="${c#*=}"
     case "$n" in
-      personal-label) cmd="$reg label"; envs="Environment=REGISTRAR_HOME=$RG_HOME" ;;
-      personal-track) cmd="$reg track"; envs="Environment=REGISTRAR_HOME=$RG_HOME" ;;
-      submissions-poll) cmd="$fin submissions poll"; envs="Environment=FINN_AGENT_ROLE=scheduler"; [ -z "${FINN_HOME:-}" ] || envs="$envs
-Environment=FINN_HOME=$FINN_HOME" ;;
+      personal-label|personal-track)
+        if [ "${SKIP_RG:-0}" = 1 ]; then note "$n skipped: the Registrar is not installed here (it needs PostgreSQL and its roles; see the notes above)"; continue; fi
+        q="$(modes_unit_arg "REGISTRAR_HOME=$RG_HOME" env)"; envs="Environment=$q"; cmd="$reg ${n#personal-}" ;;
+      submissions-poll)
+        if [ "${SKIP_AN:-0}" = 1 ]; then note "$n skipped: the Analysts (finn) are not installed here"; continue; fi
+        cmd="$fin submissions poll"; envs="Environment=FINN_AGENT_ROLE=scheduler"
+        if [ -n "${FINN_HOME:-}" ]; then q="$(modes_unit_arg "FINN_HOME=$FINN_HOME" env)"; envs="$envs
+Environment=$q"; fi ;;
     esac
     printf '[Unit]\nDescription=FinnancialDaemon Workstation job %s\n\n[Service]\nType=oneshot\n%s\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nExecStart=%s\n' "$n" "$envs" "$cmd" > "$WORK/units-ws/finndaemon-$n.service"
     printf '[Unit]\nDescription=FinnancialDaemon Workstation job %s schedule (set by you)\n\n[Timer]\nOnCalendar=%s\nPersistent=false\n\n[Install]\nWantedBy=timers.target\n' "$n" "$e" > "$WORK/units-ws/finndaemon-$n.timer"
@@ -354,6 +378,7 @@ Environment=FINN_HOME=$FINN_HOME" ;;
   done <<EOCAL
 $WS_CALS
 EOCAL
+  [ -n "$files" ] || { note "no Workstation job timer was installed"; return 0; }
   run install -d -m 755 "$WS_PREFIX/share/systemd-user"
   for f in $files; do run install -m 644 "$WORK/units-ws/$f" "$WS_PREFIX/share/systemd-user/$f"; done
   for f in $files; do run systemctl --user link "$WS_PREFIX/share/systemd-user/$f"; done

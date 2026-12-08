@@ -5,7 +5,7 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETUP="$HERE/../setup.sh"
-T="$(mktemp -d "${TMPDIR:-/tmp}/infratest.XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/infratest.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export LOG="$T/log"
 pass=0; fail=0

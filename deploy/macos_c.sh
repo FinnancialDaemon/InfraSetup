@@ -47,6 +47,7 @@ printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || die "share/VERSIO
 SRV="$OPT/FinnDaemon-$VER"; LINK="$OPT/FinnDaemon"; WS="$HOME/FinnDaemon"; HV="$SRV/var"; WV="$WS/var"
 UN="${INFRA_UNAME_S:-$(uname -s)}"; [ "$UN" = Darwin ] || die "mode C on macOS only (this is $UN)"
 PY="${PYTHON:-python3.12}"
+LA="${INFRA_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}"
 MF_ARGS=(); [ -z "$MF" ] || MF_ARGS=(--manifest "$MF")
 [ -z "$MF" ] || [ -f "$MF" ] || die "--manifest $MF: file not found"
 phys() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]).casefold())' "$1"; }
@@ -155,7 +156,7 @@ step "7. Databases and roles (the projects' own scripts/create_pg_role.sql; pass
 step "8. Components"
 L="$SRV/lib"
 must() { [ "$DRY" -eq 1 ] || [ -e "$1" ] || die "$1 is missing"; }
-phys_file() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }   # the services refuse a --file with a symlink in any ancestor (var/<c>/secrets is one; /var and /tmp are on macOS)
+phys_file() { local r; r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null)" && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }; r="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" && printf '%s/%s\n' "$r" "$(basename "$1")" || printf '%s\n' "$1"; }   # the services refuse a --file with a symlink in any ancestor (var/<c>/secrets is one; /var and /tmp are on macOS)
 mk_token() {   # mk_token CLI HOME NAME FILE SCOPES [SOURCE [INSTANCE]]: at the owning service's CLI; an existing file is never replaced; the value goes to the file only
   local cli="$1" home="$2" name="$3" file="$4" scopes="$5" source="${6:-}" inst="${7:-}" a=()
   if [ -e "$file" ]; then note "token file $file already exists (kept)"; return 0; fi
