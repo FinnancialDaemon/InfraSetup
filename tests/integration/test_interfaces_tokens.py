@@ -21,10 +21,8 @@ TTL_OPTIONAL = {"datafeeder", "newsfeeder", "eventhub", "screener", "desk"}
 
 
 def gap(svc, r, what):
-    """The brief asks every service to refuse `..` and symlinked ancestors in --file. Only the Screener documents that; the others document
-    'no symlink' (the file itself). A service that accepts is reported as a REAL FINDING (xfail), not hidden."""
-    if r.rc == 0:
-        pytest.xfail(f"REAL FINDING: {svc.name} accepts {what}; only the Screener's CLAUDE.md promises the refusal (others: 'no symlink')")
+    """Every service must refuse `..` and symlinked ancestors in --file (fixed in all repos since the first run; a regression now FAILS)."""
+    assert r.rc != 0, f"{svc.name} accepts {what}"
 
 
 def test_create_refuses_symlink_as_the_file_itself(svc, tmp_path):
@@ -145,9 +143,6 @@ def test_audit_user_json_lists_tokens_without_secrets(svc):
     rows = json.loads(r.out)
     assert isinstance(rows, list)
     if not rows:
-        if svc.name == "registrar":
-            pytest.xfail("REAL FINDING: `registrar --plane hub token audit --user NAME --json` returns [] for a token named NAME.registrar "
-                         "(created by the service's own CLI and by `finn user add`); the Hub matches only NAME.hub or NAME")
         pytest.fail("audit lists no token of the user")
     assert any(row.get("name") == name for row in rows), rows
     secret = secret_of(path)
@@ -163,15 +158,13 @@ def test_audit_expiry_matches_the_ttl(svc):
     name = f"{user}.{svc.spec.suffix}"
     svc.make_token(name, ttl="1d")
     rows = [r for r in json.loads(svc.token("audit", "--user", user, "--json").out) if r.get("name") == name]
-    if not rows:
-        pytest.skip("audit returned no row (see test_audit_user_json_lists_tokens_without_secrets)")
+    assert rows, "audit returned no row"
     raw = rows[0].get("expires") or rows[0].get("expires_at")
     exp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     if exp.tzinfo is None:
         exp = exp.replace(tzinfo=timezone.utc)
     delta = exp - datetime.now(timezone.utc)
-    if not (timedelta(hours=23, minutes=50) < delta < timedelta(hours=24, minutes=5)):
-        pytest.xfail(f"REAL FINDING: {svc.name} audit expiry {raw} is {delta} from now for --ttl 1d (a 'Z' timestamp holding local time?)")
+    assert timedelta(hours=23, minutes=50) < delta < timedelta(hours=24, minutes=5), f"{svc.name} audit expiry {raw} is {delta} from now for --ttl 1d"
 
 
 @pytest.mark.slow

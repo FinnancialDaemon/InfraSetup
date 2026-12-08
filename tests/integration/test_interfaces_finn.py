@@ -80,8 +80,7 @@ def test_user_audit_json_has_no_secret(ctx):
         assert v not in r.out
     assert not re.search(r"\b[0-9a-f]{64}\b", r.out)
     empty = [k for k in FILES if not data.get(k)]
-    if empty:
-        pytest.xfail(f"REAL FINDING: `finn user audit ivy --json` returns no rows for {empty}: the Hub audits NAME.hub|NAME but finn names the token NAME.registrar")
+    assert not empty, f"`finn user audit ivy --json` returns no rows for {empty}"
 
 
 def test_user_rotate_replaces_files_and_old_stays_valid_in_grace(ctx, world):

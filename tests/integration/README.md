@@ -1,4 +1,4 @@
-# Cross-component integration suite (layers 1 and 2)
+# Cross-component integration suite (layers 1 to 4)
 
 Real throwaway daemons of the seven services, driven only through their own CLIs and REST. Nothing here touches the owner's installs.
 
@@ -9,11 +9,13 @@ RUNNER=/Users/<user>/FinnancialDaemon/Analysts/.venv/bin/python     # any python
 cd /Users/<user>/FinnancialDaemon/InfraSetup
 $RUNNER -m pytest tests/integration -m interfaces        # layer 1
 $RUNNER -m pytest tests/integration -m interop           # layer 2
+$RUNNER -m pytest tests/integration -m server_workflow   # layer 3: whole Server chain (chain.py), ~15 s
+$RUNNER -m pytest tests/integration -m full_workflow     # layer 4: operator workflow with finn, ~90 s (waits out a 1m grace)
 $RUNNER -m pytest tests/integration -m "not slow"        # everything but the 66 s grace test
 $RUNNER -m pytest tests/integration -rsx                 # show skips and xfails (the REAL FINDINGs)
 ```
 Markers: `interfaces`, `interop`, `server_workflow`, `full_workflow` (layers 3 and 4, added later on this harness), `slow`.
-Whole run: about 2 minutes (1 for the slow test).
+Whole run: about 5 minutes. `world` (layers 1-2) and `world_wf` (layers 3-4) are two separate throwaway worlds, so workflow tests may mutate state.
 
 ## Prerequisites
 - Sibling repos under `~/FinnancialDaemon` (override with `FINN_INTEGRATION_ROOT`), each with `.venv`, on the expected branch (a different branch makes that component SKIP with the reason): DataFeeder, NewsFeeder, EventHub, Screener `v2.1-token-flags`; Registrar `v2.1-hub-rules`; Predictor `build-predictor`; Desk `v2.1-hosts`; Analysts `v2.1-operator-tools`.
@@ -36,3 +38,10 @@ Whole run: about 2 minutes (1 for the slow test).
 - `finn` commands that need the personal Registrar (W7: `fit`, `size`, `submit`); only `finn user` and finn's read client are tested.
 - Proxy, Operator, install modes, systemd, ports 8701-8708.
 - `price_drop` runs inside the profile's market window on the wall clock; the test skips (NOT COVERED) outside it.
+
+## Layers 3 and 4 notes
+- `chain.py` runs the Server chain once per session on `world_wf`: Screener `run --as-of` on 12 past sessions (3 batches), Desk-shaped bundles ingested by the Hub at a SIMULATED time (`harness.registrar_at` freezes the Registrar's application clock through its own `cli.main`; there is no clock flag), Hub `track` at a simulated mid time and at the real now, Screener `grade`, Predictor `train` and `score` (TEST `min_sample_size` 4, evaluation 1/1/1 months, holdout in 2030).
+- Bars were seeded to arrive the evening of their session, so a point-in-time read at a simulated time sees only what was known then.
+- Layer 4 simulates the Desk run job's one effect on a submission (a final state) by SQL on the throwaway database; the run job itself needs a model host (NOT COVERED). Desk settings are read at daemon start: the test restarts the intake after enabling submissions.
+- Still not covered in layers 3-4: personal Registrar (W7 database), `finn fit|size`, real providers, Desk run, grace 0 (no service accepts it; the 1m grace is waited out).
+- Open findings kept as xfail: `--ttl` optional on four services; EventHub carries no `quality`. Other earlier findings were fixed in the repos and are now plain assertions.
