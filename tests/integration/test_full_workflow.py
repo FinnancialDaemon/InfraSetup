@@ -108,6 +108,11 @@ def accepted(world, comp, path) -> bool:
     return H.Http(c.base).get(c.spec.read_route, path).status not in (401, 403)
 
 
+def count_submissions(world) -> int:
+    out = world.pg.psql("SELECT count(*) FROM submission", db="desk")
+    return int(next(t for t in out.split() if t.isdigit()))
+
+
 def w7(op):
     return sqlite3.connect(op.fh / "w7.db")
 
@@ -170,7 +175,7 @@ def test_4_submit_needs_consent_then_counts_against_the_quota(op, world_wf):
     assert out["consent_required"] is True and r.rc == 1
     nrows = lambda t: (sqlite3.connect(op.fh / "w7.db").execute(f"select count(*) from {t}").fetchone()[0]) if (op.fh / "w7.db").exists() else 0  # noqa: E731
     assert nrows("consents") == 0, "nothing is recorded or sent before the consent"
-    assert world_wf.pg.psql("SELECT count(*) FROM submission", db="desk").split()[-1] == "0"
+    assert count_submissions(world_wf) == 0
     r = op.finn("submit", "A001", "--said", "please look at A001", "--consent", "yes")
     assert r.rc == 0, H.scrub(r.err)
     sub = json.loads(r.out)
@@ -182,8 +187,7 @@ def test_4_submit_needs_consent_then_counts_against_the_quota(op, world_wf):
     # the quota (TEST value 1 per 24 h) is counted against the user: the second submission is refused and stored nowhere
     r2 = op.finn("submit", "A002", "--said", "and A002", "--consent", "yes")
     assert r2.rc != 0 and "429" in r2.err and "refused_quota" in r2.err
-    n = world_wf.pg.psql("SELECT count(*) FROM submission", db="desk")
-    assert n.split()[-1] == "1"
+    assert count_submissions(world_wf) == 1
 
 
 def test_5_poll_follows_the_submission_to_a_final_state_and_publishes_privately(op, world_wf):
