@@ -1299,7 +1299,8 @@ setup_hub() {
   if [ $SKIP_DF -eq 0 ]; then mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar-hub "$sec/datafeeder.token" ""; fi
   note "Registrar-Hub: NOT done here (the owner's steps, nothing is defaulted):"
   note "  - numbers: REGISTRAR_HOME=$home $bin --plane hub settings set max_filing_lag_sessions N   (and calendar_symbol, min_sample_size, confidence_level, bootstrap_seed, bootstrap_resamples, gate_*; owner role only; unset means ingest refuses)"
-  note "  - EventHub kinds thesis_published and thesis_updated, then the publish token: $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $FD_HOME/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --file $sec/eventhub-publish.token   (the relay unit is enabled only once that file exists)"
+  local hsec="$sec"; [ -z "$PFX" ] || hsec="$PFX/etc/secrets/registrar-hub"   # the real folder: secrets/ under var is a symlink and --file refuses one in any ancestor
+  note "  - EventHub kinds thesis_published and thesis_updated, then the publish token: $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $FD_HOME/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --file $hsec/eventhub-publish.token   (the relay unit is enabled only once that file exists)"
   note "  - read-API tokens: REGISTRAR_HOME=$home $bin --plane hub token create NAME --ttl N --file PATH   (--ttl is required, no default; also token list|revoke|rotate NAME|audit)"
   return 0
 }
@@ -1326,14 +1327,15 @@ setup_predictor() {
     if [ -x "$dir/.venv/bin/python" ]; then note "Predictor: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
     run "$dir/.venv/bin/pip" install --quiet -e "$dir"
   fi
-  local sec="$FD_HOME/predictor/secrets"
+  local sec="$FD_HOME/predictor/secrets" rsec   # rsec: the REAL folder (secrets/ under var is a symlink, and the services' --file refuses a symlink in any ancestor)
+  rsec="$sec"; [ -z "$PFX" ] || rsec="$PFX/etc/secrets/predictor"
   note "Predictor: wiring only (database predictor and role predictor from its scripts/create_pg_role.sql, secrets/pg.dsn, unit finndaemon-predictor on 8708, launcher $PFX/bin/predictor): no table, job, token or number is made here"
   must_have "$dir/setup.sh"
   asvc "$dir/setup.sh" --home "$FD_HOME/predictor"   # creates the home (750) and secrets (700), writes no secret, prints its own next commands
   note "Predictor: NOT done here (the owner's steps; every token needs --ttl, no default; run as $SVC_USER, with FINNDAEMON_HOME set by the launcher):"
   note "  - tokens for readers (one per user): sudo -u $SVC_USER $PFX/bin/predictor token create NAME --ttl N --file PATH   (pd_ tokens; also: token list|revoke|rotate|audit)"
-  note "  - $sec/hub.token: REGISTRAR_HOME=$FD_HOME/registrar-hub $FEEDERS_DIR/Registrar/.venv/bin/registrar --plane hub token create predictor --ttl N --file $sec/hub.token"
-  note "  - $sec/screener.token: the Screener's own CLI (as the Predictor's setup.sh prints it): screener tokens create predictor --scopes read --file $sec/screener.token"
+  note "  - $rsec/hub.token: REGISTRAR_HOME=$FD_HOME/registrar-hub $FEEDERS_DIR/Registrar/.venv/bin/registrar --plane hub token create predictor --ttl N --file $rsec/hub.token"
+  note "  - $rsec/screener.token: the Screener's own CLI (as the Predictor's setup.sh prints it): screener tokens create predictor --scopes read --file $rsec/screener.token"
   note "  - settings (min_sample_size, hub.url, hub.token_file, screener.url, screener.token_file, evaluation.*, holdout.*, http.timeout_s): predictor config set|unset|show (approved 2026-12-07; until it exists in the Predictor build, train and score refuse and name the key)"
   note "  - the train and score jobs: pass --predictor-train-calendar and --predictor-score-calendar to get their timers (installed only for a calendar you give; no default)"
   return 0

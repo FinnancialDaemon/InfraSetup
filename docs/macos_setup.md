@@ -79,19 +79,19 @@ Per daemon it must print `PASS` for: health ready; a documented read route witho
 
 Tokens (always with `--ttl N`, your N, and a file you name; the value goes to the file only):
 
-**The Desk's four feeder read tokens** (each with the feeder's own CLI; N is yours, there is no default; the file is the one the Desk setting below names, mode 600):
+**The Desk's four feeder read tokens** (each with the feeder's own CLI, and with the REAL prefix path `/opt/FinnDaemon-<VERSION>/...` (for example `/opt/FinnDaemon-2.1`): the services refuse a `--file` that has a symlink in any ancestor or a `..`, and `/opt/FinnDaemon` is a symlink to the versioned folder; likewise the Desk settings below want that stable real path; on macOS `/tmp` and `/var` are symlinks too, so any other path you use must start with `/private/...`; N is yours, there is no default; the file is the one the Desk setting below names, mode 600):
 ```
-datafeeder --home /opt/FinnDaemon/var/datafeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/datafeeder.token
-newsfeeder --home /opt/FinnDaemon/var/newsfeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/newsfeeder.token
-screener --home /opt/FinnDaemon/var/screener tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/screener.token
-REGISTRAR_HOME=/opt/FinnDaemon/var/registrar-hub registrar --plane hub token create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/registrar-hub.token
+datafeeder --home /opt/FinnDaemon-<VERSION>/var/datafeeder tokens create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/datafeeder.token
+newsfeeder --home /opt/FinnDaemon-<VERSION>/var/newsfeeder tokens create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/newsfeeder.token
+screener --home /opt/FinnDaemon-<VERSION>/var/screener tokens create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/screener.token
+REGISTRAR_HOME=/opt/FinnDaemon-<VERSION>/var/registrar-hub registrar --plane hub token create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/registrar-hub.token
 ```
-Then tell the Desk where each file is (a path, never the token; PATH is the file made above; an unset or unreadable file makes the run refuse and name the key):
+Then tell the Desk where each file is (a path, never the token; PATH is the file made above, written with the real `/opt/FinnDaemon-<VERSION>/etc/secrets/desk/...` path; an unset or unreadable file makes the run refuse and name the key):
 ```
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.DataFeeder PATH
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.NewsFeeder PATH
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Screener PATH
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Registrar-Hub PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.DataFeeder PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.NewsFeeder PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.Screener PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.Registrar-Hub PATH
 ```
 Other tokens:
 ```
@@ -133,7 +133,7 @@ Old homes (`~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon`) ar
 
 ## 7. Known not to work yet (read before you trust a green check)
 
-- **Desk: `no_source` until the feeder token files exist and the four `feeder_token_file.*` settings name them.** The installer makes neither (it would put them in the run job's reach without your decision). Make the four tokens and set the four lines of section 4.
+- **Desk: `no_source` until the feeder token files exist and the four `feeder_token_file.*` settings name them.** The installer makes neither (it would put them in the run job's reach without your decision). Make the four tokens and set the four lines of section 4 (real `/opt/FinnDaemon-<VERSION>` paths, never the symlink).
 - **The Desk has no host configured**: its `analyst_host` / `counsel_host` are unset, so a run refuses and names the key. Its database role script exists; the Desk's own migration/DDL step is the Desk's, run by you as the owner role (`pg_owner.dsn` is never written here).
 - **Personal Registrar database is made but not migrated.** `registrar_personal` and its five `registrar_personal_*` roles exist after the install; `registrar migrate` and the doctor still name the plain role names, so the personal Registrar cannot be used until the Registrar's migration step accepts the prefix (open in the Registrar repository, not decided here).
 - **Workstation Scheduler (W11) is not built** (design.md 5.2); until it is, the three Workstation job names of section 5 give you OS timers. **Workstation containers (5.1) are not built**; mode C runs natively, which the blueprint calls a development convenience.

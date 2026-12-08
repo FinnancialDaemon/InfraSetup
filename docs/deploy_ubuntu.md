@@ -288,19 +288,19 @@ Built and tested offline only; nothing here has run on a real server.
 
 **The Server script.** Mode A installs `/opt/FinnDaemon/bin/finndaemon-server` (mode B installs `finndaemon-workstation` in `~/FinnDaemon/bin`, mode C both). `finndaemon-server start|stop|status [SERVICE...]`, `check` and `logs [SERVICE] [-n N]` act on the Server set: PostgreSQL (on demand), EventHub 8704, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk and the Proxy if installed. **Its first output line is `SERVER`.** It is a thin wrapper over `finndaemon`, which is unchanged. Without a supervisor prefix `logs` prints the `journalctl -u finndaemon-<service>` command instead.
 
-**The Desk's four feeder read tokens** (each with the feeder's own CLI, as the service account; N is yours, no default; the value goes only to the file). The folder `etc/secrets/desk` is 700 and owned by `finndaemon-desk`, and the Desk refuses a token file that is not mode 600, so each file must end up there owned by `finndaemon-desk` with mode 600:
+**The Desk's four feeder read tokens** (each with the feeder's own CLI, as the service account, and with the REAL prefix path `/opt/FinnDaemon-<VERSION>/...` (for example `/opt/FinnDaemon-2.1`): the services refuse a `--file` with a symlink in any ancestor or a `..`, and `/opt/FinnDaemon` is a symlink to the versioned folder, so the Desk settings below use the real path too; N is yours, no default; the value goes only to the file). The folder `etc/secrets/desk` is 700 and owned by `finndaemon-desk`, and the Desk refuses a token file that is not mode 600, so each file must end up there owned by `finndaemon-desk` with mode 600:
 ```
-datafeeder --home /opt/FinnDaemon/var/datafeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/datafeeder.token
-newsfeeder --home /opt/FinnDaemon/var/newsfeeder tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/newsfeeder.token
-screener --home /opt/FinnDaemon/var/screener tokens create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/screener.token
-REGISTRAR_HOME=/opt/FinnDaemon/var/registrar-hub registrar --plane hub token create desk --ttl N --file /opt/FinnDaemon/etc/secrets/desk/registrar-hub.token
+datafeeder --home /opt/FinnDaemon-<VERSION>/var/datafeeder tokens create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/datafeeder.token
+newsfeeder --home /opt/FinnDaemon-<VERSION>/var/newsfeeder tokens create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/newsfeeder.token
+screener --home /opt/FinnDaemon-<VERSION>/var/screener tokens create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/screener.token
+REGISTRAR_HOME=/opt/FinnDaemon-<VERSION>/var/registrar-hub registrar --plane hub token create desk --ttl N --file /opt/FinnDaemon-<VERSION>/etc/secrets/desk/registrar-hub.token
 ```
 Then four settings (a path, never the token; PATH is the file made above; an unset or unreadable file makes the run refuse and name the key):
 ```
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.DataFeeder PATH
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.NewsFeeder PATH
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Screener PATH
-desk --home /opt/FinnDaemon/var/desk settings set feeder_token_file.Registrar-Hub PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.DataFeeder PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.NewsFeeder PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.Screener PATH
+desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.Registrar-Hub PATH
 ```
 
 **Flags of `setup.sh`** (all without defaults):
