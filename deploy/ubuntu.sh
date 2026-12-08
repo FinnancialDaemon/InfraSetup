@@ -121,7 +121,7 @@ sudoize_plan() {   # put sudo in front of every queued command that does not sta
   local i
   for ((i = 0; i < ${#PLAN_DESC[@]}; i++)); do
     case "${PLAN_CMD[$i]}" in
-      sudo\ *|curl\ *|pg_*|ud_*) ;;
+      sudo\ *|curl\ *|pg_*|ud_*|command\ *) ;;
       *) PLAN_DESC[$i]="sudo ${PLAN_DESC[$i]}"; PLAN_CMD[$i]="sudo ${PLAN_CMD[$i]}" ;;
     esac
   done
@@ -298,7 +298,7 @@ pg_make_desk() {   # the Desk's database and its three roles (script in this rep
   note "Desk: psql will now ask you for the passwords of THREE roles (hidden, each typed twice)"
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f - < "$script" || die "the Desk DBA script failed"
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -f - < "$script" || die "the Desk DBA script failed for ${db}_test"
-  for r in owner:desk_owner run:desk_run; do
+  for r in run:desk_run; do
     pg_read_pw "${r#*:}" "$db" || die "could not confirm the password for ${r#*:}; re-run: it will ask again"
     printf '%s' "$PG_PASS" | sudo -u "$DESK_USER" "$LIBDIR/mkdsn.py" --role "${r#*:}" --out "$sec/pg_${r%%:*}.dsn:$db" >/dev/null || die "could not write pg_${r%%:*}.dsn"
     PG_PASS=""
@@ -307,7 +307,7 @@ pg_make_desk() {   # the Desk's database and its three roles (script in this rep
   pg_read_pw desk_intake "$db" || die "could not confirm the password for desk_intake; re-run: it will ask again"
   printf '%s' "$PG_PASS" | sudo -u "$SVC_USER" "$LIBDIR/mkdsn.py" --role desk_intake --env-out "$isec/pg_intake.dsn:DESK_PG_DSN_INTAKE:$db" >/dev/null || die "could not write pg_intake.dsn"
   PG_PASS=""
-  note "Desk: pg_owner.dsn and pg_run.dsn written (mode 600, not shown) in $sec; pg_intake.dsn (DESK_PG_DSN_INTAKE=..., mode 600, not shown) in $isec. The Desk's tables are made by its own DDL (src/desk/ddl.py): not run here"
+  note "Desk: pg_owner.dsn is NOT written: it is the DDL owner's connection and the run job (finndaemon-desk) can read everything in $sec; make it yourself where you run the Desk's DDL, outside that folder. pg_run.dsn written (mode 600, not shown) in $sec; pg_intake.dsn (DESK_PG_DSN_INTAKE=..., mode 600, not shown) in $isec. The Desk's tables are made by its own DDL (src/desk/ddl.py): not run here"
 }
 server_roles() {
   step "D. PostgreSQL roles (least privilege: one per feeder, five for the Registrar)"
@@ -318,9 +318,9 @@ server_roles() {
   [ $SKIP_NF -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_NF -v dbname=$PG_DB_NF -v set_password=1 -f NewsFeeder/scripts/create_pg_role.sql   (then the same for ${PG_DB_NF}_test)" "pg_make_role NewsFeeder $PG_DB_NF newsfeeder"
   [ $SKIP_SC -eq 0 ] && plan_fn "sudo -u postgres psql -v role=$PG_DB_SC -v dbname=$PG_DB_SC -v set_password=1 -f Screener/scripts/create_pg_role.sql   (then the same for ${PG_DB_SC}_test)" "pg_make_role Screener $PG_DB_SC screener"
   [ $SKIP_RG -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_RG -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (five roles registrar_owner, registrar_app, registrar_ro, predictor_app, registrar_release, five hidden password prompts; then the same for ${PG_DB_RG}_test)" "pg_make_registrar $PG_DB_RG"
-  [ $SKIP_HB -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_HB -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (Registrar-Hub: the same script and role names, database $PG_DB_HB; hidden password prompts; then the same for ${PG_DB_HB}_test)" "pg_make_registrar $PG_DB_HB $FD_HOME/registrar-hub/secrets"
+  [ $SKIP_HB -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=$PG_DB_HB -v set_password=1 -f Registrar/scripts/create_pg_role.sql   (Registrar-Hub: the same script and role names, database $PG_DB_HB; hidden password prompts; then the same for ${PG_DB_HB}_test)" "pg_make_registrar $PG_DB_HB $(printf '%q' "$FD_HOME/registrar-hub/secrets")"
   [ $SKIP_PR -eq 0 ] && plan_fn "sudo -u postgres psql -v role=predictor -v dbname=predictor -v set_password=1 -f Predictor/scripts/create_pg_role.sql   (the Predictor repository's own script, as the feeders; then the same for predictor_test; pg.dsn and pg-test.dsn written to its secrets)" "pg_make_role Predictor predictor predictor"
-  [ $SKIP_DK -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=desk -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f deploy/desk_create_pg_roles.sql   (database desk and the three roles, no table; three hidden password prompts; then the same for desk_test); then the passwords of desk_owner and desk_run once more into $PFX/etc/secrets/desk/pg_owner.dsn and $PFX/etc/secrets/desk/pg_run.dsn (mode 600, owned by $DESK_USER, the run job's folder), and of desk_intake into $PFX/etc/secrets/desk-intake/pg_intake.dsn as DESK_PG_DSN_INTAKE=... (mode 600, owned by $SVC_USER; the intake unit loads it with EnvironmentFile)" pg_make_desk
+  [ $SKIP_DK -eq 0 ] && plan_fn "sudo -u postgres psql -v dbname=desk -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f deploy/desk_create_pg_roles.sql   (database desk and the three roles, no table; three hidden password prompts; then the same for desk_test); then the password of desk_run once more into $PFX/etc/secrets/desk/pg_run.dsn (mode 600, owned by $DESK_USER, the run job's folder); pg_owner.dsn is NOT written (the run job could read it and connect as the DDL owner: the owner makes it by hand elsewhere); the password of desk_intake into $PFX/etc/secrets/desk-intake/pg_intake.dsn as DESK_PG_DSN_INTAKE=... (mode 600, owned by $SVC_USER; the intake unit loads it with EnvironmentFile)" pg_make_desk
   if [ "$DRY" -eq 0 ] && [ "$YES" -eq 1 ] && [ "${#PLAN_DESC[@]}" -gt 0 ]; then die "creating the roles asks for passwords on the terminal (psql's hidden prompt); run without --yes for this step"; fi
   plan_run "PostgreSQL roles"
 }
@@ -328,12 +328,22 @@ server_roles() {
 # ---------------------------------------------------------------------------------------------------------------
 # systemd
 UNITS_SVC="eventhub datafeeder newsfeeder screener predictor registrar-hub registrar-hub-relay desk proxy waker"
+sed_esc() {   # a value for the replacement side of s#..#..#: backslash, & and the delimiter are escaped; a newline is refused (it would add a directive to a root-owned unit)
+  case "$1" in *"
+"*) die "a value that goes into a unit file contains a newline: refused" ;; esac
+  printf '%s' "$1" | sed -e 's/[\\&#]/\\&/g'
+}
 render_unit() {   # render_unit TEMPLATE DEST
-  sed -e "s#@ANALYSTS_HOME@#$UNIT_AN_HOME#g" -e "s#@FINNDAEMON_HOME@#$UNIT_HOME#g" -e "s#@SECRETS_DIR@#$UNIT_SECRETS#g" -e "s#@CODE_DIR@#$UNIT_CODE#g" -e "s#@USER@#$SVC_USER#g" \
-      -e "s#@BACKUP_DIR@#$BACKUP_DIR#g" -e "s#@BACKUP_CALENDAR@#$BACKUP_CAL#g" -e "s#@SCAN_CALENDAR@#$SCAN_CAL#g" \
+  local a h c sd bd bc sc ds hi ht dr px sr sg sdr
+  a="$(sed_esc "$UNIT_AN_HOME")"; h="$(sed_esc "$UNIT_HOME")"; c="$(sed_esc "$UNIT_CODE")"; sd="$(sed_esc "${UNIT_SECRETS:-}")"
+  bd="$(sed_esc "$BACKUP_DIR")"; bc="$(sed_esc "$BACKUP_CAL")"; sc="$(sed_esc "$SCAN_CAL")"; ds="$(sed_esc "$DESK_USER")"
+  hi="$(sed_esc "$HB_ING_CAL")"; ht="$(sed_esc "$HB_TRK_CAL")"; dr="$(sed_esc "$DK_RUN_CAL")"; px="$(sed_esc "$PX_NETS")"
+  sr="$(sed_esc "$SC_RUN_CAL")"; sg="$(sed_esc "$SC_GRADE_CAL")"; sdr="$(sed_esc "$SC_DROP_CAL")"
+  sed -e "s#@ANALYSTS_HOME@#$a#g" -e "s#@FINNDAEMON_HOME@#$h#g" -e "s#@SECRETS_DIR@#$sd#g" -e "s#@CODE_DIR@#$c#g" -e "s#@USER@#$(sed_esc "$SVC_USER")#g" \
+      -e "s#@BACKUP_DIR@#$bd#g" -e "s#@BACKUP_CALENDAR@#$bc#g" -e "s#@SCAN_CALENDAR@#$sc#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
-      -e "s#@DESK_USER@#$DESK_USER#g" -e "s#@HUB_INGEST_CALENDAR@#$HB_ING_CAL#g" -e "s#@HUB_TRACK_CALENDAR@#$HB_TRK_CAL#g" -e "s#@DESK_RUN_CALENDAR@#$DK_RUN_CAL#g" -e "s#@PROXY_ALLOW_NETWORKS@#$PX_NETS#g" \
-      -e "s#@SCREENER_RUN_CALENDAR@#$SC_RUN_CAL#g" -e "s#@SCREENER_GRADE_CALENDAR@#$SC_GRADE_CAL#g" -e "s#@SCREENER_DROP_CALENDAR@#$SC_DROP_CAL#g" "$1" > "$2"
+      -e "s#@DESK_USER@#$ds#g" -e "s#@HUB_INGEST_CALENDAR@#$hi#g" -e "s#@HUB_TRACK_CALENDAR@#$ht#g" -e "s#@DESK_RUN_CALENDAR@#$dr#g" -e "s#@PROXY_ALLOW_NETWORKS@#$px#g" \
+      -e "s#@SCREENER_RUN_CALENDAR@#$sr#g" -e "s#@SCREENER_GRADE_CALENDAR@#$sg#g" -e "s#@SCREENER_DROP_CALENDAR@#$sdr#g" "$1" > "$2"
 }
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
@@ -356,8 +366,8 @@ server_systemd() {
   modes_unit_vars
   plan_reset
   local u files="" f
-  case "$FEEDERS_DIR" in /home/*|/root/*) die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/FinnDaemon/lib), not $FEEDERS_DIR" ;; esac
-  case "$FD_HOME" in /home/*|/root/*) die "the data home must be outside /home for the units (the default /opt/FinnDaemon/var)" ;; esac
+  modes_under_home "$FEEDERS_DIR" && die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/FinnDaemon/lib), not $FEEDERS_DIR"
+  modes_under_home "$FD_HOME" && die "the data home must be outside /home for the units (the default /opt/FinnDaemon/var)"
   mkdir -p "$WORK/units"
   for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/units/finndaemon-$u.service"; files="$files finndaemon-$u.service"; }; done
   render_unit "$DEPLOY_DIR/systemd/finndaemon.target" "$WORK/units/finndaemon.target"; files="$files finndaemon.target"
@@ -365,9 +375,9 @@ server_systemd() {
     for f in finndaemon-backup.service finndaemon-backup.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     plan_add install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR"
     if [ -n "$OFFBOX_CMD" ]; then
-      printf '%s\n' "$OFFBOX_CMD" > "$WORK/offbox.cmd"; chmod 600 "$WORK/offbox.cmd"
-      plan_add install -m 640 -o root -g "$SVC_USER" "$WORK/offbox.cmd" "$PFX/etc/offbox.cmd"
-      note "off-box command: stored in $PFX/etc/offbox.cmd (root:$SVC_USER, mode 640), not in any unit, not shown here"
+      ( umask 077; printf '%s\n' "$OFFBOX_CMD" > "$WORK/offbox.cmd" )
+      plan_add install -m 600 -o "$SVC_USER" -g "$SVC_USER" "$WORK/offbox.cmd" "$PFX/etc/secrets/backup/offbox.cmd"
+      note "off-box command: stored in $PFX/etc/secrets/backup/offbox.cmd ($SVC_USER, mode 600), not in any unit, not shown here"
     fi
   fi
   if [ -n "$SCAN_CAL" ] && unit_wanted waker; then
@@ -392,6 +402,10 @@ server_systemd() {
     for f in finndaemon-tokencheck.service finndaemon-tokencheck.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
   for f in $files; do plan_add install -m 644 -o root -g root "$WORK/units/$f" "$PFX/share/systemd/$f"; done
+  if [ "$DEFER_LINKS" = 1 ]; then
+    note "$SRV_LINK points at an older prefix: the units are kept in $PFX/share/systemd but NOT linked, enabled or started now; ./setup.sh upgrade --mode A links them after the flip"
+    sudoize_plan; plan_run "systemd units (files only)"; return 0
+  fi
   for f in $files; do plan_add systemctl link "$SRV_LINK/share/systemd/$f"; done   # the units stay in the prefix; only the link is outside
   plan_add systemctl daemon-reload
   local en="finndaemon.target"
@@ -423,13 +437,13 @@ server_systemd() {
   if [ -z "$SCAN_CAL" ]; then note "no scan timer: pass --scan-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"; fi
 }
 
-ALL_UNITS="finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
+ALL_UNITS="finndaemon-predictor.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
 server_remove() {
   step "Remove the systemd units (data, users, backups and secrets are NOT touched)"
   plan_reset
   local u present=""
   for u in $ALL_UNITS; do
-    if [ "$DRY" -eq 1 ] || [ -f "$UNIT_DIR/$u" ]; then present="$present $u"; fi
+    if [ "$DRY" -eq 1 ] || [ -e "$UNIT_DIR/$u" ] || [ -L "$UNIT_DIR/$u" ]; then present="$present $u"; fi
   done
   [ -n "$present" ] || { note "no finndaemon units are installed"; return 0; }
   for u in $present; do
@@ -441,7 +455,7 @@ server_remove() {
   plan_add systemctl reset-failed
   sudoize_plan
   plan_run "removing the units"
-  [ $SKIP_S11 -eq 0 ] && note "kept (not removed silently): $SUDOERS_DIR/finndaemon-sysop, the user $SYSOP_USER, /usr/local/bin/server-operator, $LIBDIR/operator and the action log; remove them by hand if you want them gone"
-  note "kept: the user $SVC_USER, $FD_HOME (data, secrets), the backup folder, /opt/FinnDaemon/etc, $LIBDIR"
+  [ $SKIP_S11 -eq 0 ] && note "kept (not removed silently): $SUDOERS_DIR/finndaemon-sysop, the user $SYSOP_USER, $PFX/bin/server-operator, $LIBDIR/operator and the action log; remove them by hand if you want them gone"
+  note "kept: the user $SVC_USER, $FD_HOME (data, secrets), the backup folder, $PFX/etc, $LIBDIR"
   note "(unit files are configuration this installer wrote; they are the only files removed)"
 }

@@ -1,6 +1,6 @@
 # Backup of every FinnancialDaemon database into @BACKUP_DIR@ (never deletes anything). Run by finndaemon-backup.timer.
 # If the backup fails the unit fails: `systemctl --failed`, `journalctl -u finndaemon-backup`.
-# The optional off-box command is read from /opt/FinnDaemon/etc/offbox.cmd (root:@USER@, mode 640) when that file exists; it is never
+# The optional off-box command is read from /opt/FinnDaemon/etc/secrets/backup/offbox.cmd (@USER@, mode 600) when that file exists; it is never
 # written in this unit and never logged.
 [Unit]
 Description=FinnancialDaemon backup (SQLite online backup + pg_dump)
@@ -11,7 +11,7 @@ Type=oneshot
 User=@USER@
 Group=@USER@
 Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
-Environment=FINNDAEMON_OFFBOX_CMD_FILE=/opt/FinnDaemon/etc/offbox.cmd
+Environment=FINNDAEMON_OFFBOX_CMD_FILE=@SECRETS_DIR@/backup/offbox.cmd
 ExecStart=/opt/FinnDaemon/share/libexec/backup.sh --backup-dir @BACKUP_DIR@ --home @FINNDAEMON_HOME@
 StandardOutput=journal
 StandardError=journal

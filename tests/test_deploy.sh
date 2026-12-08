@@ -21,7 +21,7 @@ PY="${PYTHON:-python3}"
 # ---------------------------------------------------------------------------------------------------------------
 echo "# systemd templates"
 render() {  # render TEMPLATE -> stdout, with test values
-  sed -e 's#@ANALYSTS_HOME@#/opt/FinnDaemon/var/analysts#g' -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@BACKUP_DIR@#/srv/finndaemon-backup#g' \
+  sed -e 's#@SECRETS_DIR@#/opt/FinnDaemon/etc/secrets#g' -e 's#@ANALYSTS_HOME@#/opt/FinnDaemon/var/analysts#g' -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@BACKUP_DIR@#/srv/finndaemon-backup#g' \
       -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' \
       -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' \
       -e 's#@SECRETS_DIR@#/opt/FinnDaemon/etc/secrets#g' -e 's#@DESK_USER@#finndaemon-desk#g' -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#*-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#*-*-* 23:00:00#g' -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' "$1"
@@ -54,7 +54,7 @@ check "no unit assumes a claude binary" '! grep -qi "claude" "$T"/units/* "$D"/s
 check "NO secrets in any unit: no token/DSN/password values, no Environment= with a secret, only token PATHS" \
   '! grep -Eqi "eh_[0-9a-f]{6}|df_[0-9a-f]{6}|nf_[0-9a-f]{6}|postgres(ql)?://|PASSWORD|Bearer|SECRET=|TOKEN=" "$T"/units/*'
 check "the backup unit calls the installed script, reads the off-box command from a file (never inline), and writes only the backup dir and the home" \
-  'grep -q "^ExecStart=/opt/FinnDaemon/share/libexec/backup.sh --backup-dir /srv/finndaemon-backup" "$T/units/finndaemon-backup.service" && grep -q "FINNDAEMON_OFFBOX_CMD_FILE=/opt/FinnDaemon/etc/offbox.cmd" "$T/units/finndaemon-backup.service" && grep -q "^ReadWritePaths=/srv/finndaemon-backup /opt/FinnDaemon/var$" "$T/units/finndaemon-backup.service"'
+  'grep -q "^ExecStart=/opt/FinnDaemon/share/libexec/backup.sh --backup-dir /srv/finndaemon-backup" "$T/units/finndaemon-backup.service" && grep -q "FINNDAEMON_OFFBOX_CMD_FILE=/opt/FinnDaemon/etc/secrets/backup/offbox.cmd" "$T/units/finndaemon-backup.service" && grep -q "^ReadWritePaths=/srv/finndaemon-backup /opt/FinnDaemon/var$" "$T/units/finndaemon-backup.service"'
 check "timers: backup has OnCalendar from the install, scan has NO default calendar in the template, tokencheck daily" \
   'grep -q "^OnCalendar=\*-\*-\* 03:15:00" "$T/units/finndaemon-backup.timer" && grep -q "^OnCalendar=@SCAN_CALENDAR@" "$D/systemd/finndaemon-scan.timer" && grep -q "^OnCalendar=daily" "$T/units/finndaemon-tokencheck.timer"'
 check "the scan unit runs 'waker scan', loopback only" 'grep -q "waker scan$" "$T/units/finndaemon-scan.service" && grep -qx "IPAddressAllow=localhost" "$T/units/finndaemon-scan.service"'

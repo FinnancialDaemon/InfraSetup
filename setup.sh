@@ -189,7 +189,7 @@ SKIP_S11=1; SYSOP_USER="finndaemon-sysop"   # the Server Operator (S11) is opt-i
 SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
 HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="finndaemon-desk"
 YES=0; DRY=0
-UB_VERSION=""; MODE_OPT=""; IMODE=""; ALIAS_NOTE=""; MAC_A=0; SKIP_PR=1; PG_DB_PR="predictor"; MODE_A_EXPLICIT=0; ROOT_GRP=root; PFX=""; MODES_OLD_PFX=""
+DEFER_LINKS=0; UB_VERSION=""; MODE_OPT=""; IMODE=""; ALIAS_NOTE=""; MAC_A=0; SKIP_PR=1; PG_DB_PR="predictor"; MODE_A_EXPLICIT=0; ROOT_GRP=root; PFX=""; MODES_OLD_PFX=""
 INCLUDES=""; IP_WS=0; LH_HOME_OPT=""; LH_HOME=""; IP_RG_WHY=""; TOKEN_INST=""
 PROFILE=""; SERVER=0; SYSTEMD=0; MODE=install; SVC_USER="finndaemon"; APPROVE_SUDO=0; ALLOW_DEADSNAKES=0
 OC_ARGS=()
@@ -201,7 +201,7 @@ DAILY_CRON=""; ADOPT_CRON=0; SKIP_LA=0; SKIP_OP=0; WSL_AUTO=0
 VERIFY_ARGS_SKIP=""
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$INFRA_DIR/deploy"
-INFRA_VERSION="$(head -n 1 "$INFRA_DIR/share/VERSION" 2>/dev/null | tr -d ' \r')"   # the release number: the prefix is /opt/FinnDaemon-<version>
+INFRA_VERSION="${INFRA_VERSION_OVERRIDE-$(head -n 1 "$INFRA_DIR/share/VERSION" 2>/dev/null | tr -d ' \r\t')}"   # INFRA_VERSION_OVERRIDE: for the tests only   # the release number: the prefix is /opt/FinnDaemon-<version>
 OPT_ROOT="${INFRA_OPT_ROOT:-/opt}"; SRV_PREFIX="$OPT_ROOT/FinnDaemon-$INFRA_VERSION"; SRV_LINK="$OPT_ROOT/FinnDaemon"; WS_PREFIX="$HOME/FinnDaemon"
 LAUNCHD_DIR="${INFRA_LAUNCHD_DIR:-/Library/LaunchDaemons}"
 URL_AN="${ANALYSTS_URL:-https://github.com/FinnancialDaemon/Analysts.git}"
@@ -459,7 +459,7 @@ if [ "$SERVER" = 1 ]; then
   [ "$TRADING_DIR" = "$HOME/agentic_trading" ] && TRADING_DIR="$FEEDERS_DIR/agentic_trading"
   REGMCP=0   # no Claude Code on the server: no `claude mcp add`, no --register-mcp-run (OpenCode: --register-opencode)
 fi
-[ -z "$IMODE" ] || [ "$MODE" != install ] || [ -z "$INFRA_VERSION" ] || printf '%s' "$INFRA_VERSION" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || die "share/VERSION must hold one release number such as 2.1"
+[ -z "$IMODE" ] || printf '%s' "$INFRA_VERSION" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || die "share/VERSION must hold one release number such as 2.1 (got '$INFRA_VERSION'): the prefix is /opt/FinnDaemon-<version>"
 printf '%s' "$SVC_USER" | grep -qE '^[a-z_][a-z0-9_-]{0,31}$' || die "--service-user: a plain lowercase account name"
 case "$HIST_DAYS" in ''|*[!0-9]*) die "--history-days takes a number of days" ;; esac
 [ "$HIST_DAYS" -ge 30 ] || die "--history-days: at least 30"
@@ -688,7 +688,7 @@ wizard() {
     PG_HOST="localhost"
     if [ "$PG_USERCLUSTER" = 1 ]; then PG_PORT="${PG_PORT:-5432}"   # a cluster you own may listen on another port
     else [ -z "$PG_PORT" ] || [ "$PG_PORT" = 5432 ] || die "--pg-port ${PG_PORT} with --postgres install is only for --pg-user-cluster (an installed server listens on 5432); use --postgres existing for a server elsewhere"; PG_PORT="5432"; fi
-    if [ "$SERVER" = 1 ]; then PG_USER=""; else PG_USER="${PG_USER:-finndaemon}"; fi
+    if [ "$SERVER" = 1 ] && [ "$MAC_A" = 0 ]; then PG_USER=""; else PG_USER="${PG_USER:-finndaemon}"; fi   # macOS mode A: the Homebrew server runs as you and needs a role name
     [ "$PROFILE" != wsl ] || PREREQ_EXTRA="cron postgresql-$PGV postgresql-client-$PGV"
   fi
 
@@ -770,7 +770,7 @@ wizard() {
   [ "$SERVER" = 1 ] && REGMCP=0
   if [ "$SERVER" = 1 ]; then
     [ "$SYSTEMD" = 0 ] || [ "$HAVE_SYSTEMD" = 1 ] || [ "$DRY" = 1 ] || die "systemd is not running on this machine, so --systemd cannot be used"
-    if [ -n "$BACKUP_DIR" ]; then case "$BACKUP_DIR" in /home/*|/root/*) [ "$SYSTEMD" = 0 ] || die "the backup unit runs with ProtectHome=yes: choose a --backup-dir outside /home (e.g. /srv/finndaemon-backup or a mounted disk)" ;; esac; fi
+    if [ -n "$BACKUP_DIR" ]; then if modes_under_home "$BACKUP_DIR"; then [ "$SYSTEMD" = 0 ] || die "the backup unit runs with ProtectHome=yes: choose a --backup-dir outside /home (e.g. /srv/finndaemon-backup or a mounted disk)"; fi; fi
     [ -z "$OFFBOX_CMD" ] || [ -n "$BACKUP_DIR" ] || die "--offbox-cmd needs --backup-dir"
     [ "$SYSTEMD" = 1 ] || [ "$MAC_A" = 1 ] || [ -z "$BACKUP_DIR$SCAN_CAL$TOKEN_DAYS" ] || note "backup/scan/token-check timers need the systemd units: they are not installed without --systemd"
     if [ "$PROFILE" = server ] && [ -z "$BACKUP_DIR" ]; then die "--profile server includes backups: give --backup-dir DIR (there is no default location)"; fi
@@ -818,7 +818,9 @@ EOG
   if [ $SKIP_RG -eq 1 ] && { [ "$SEED_EX" = 1 ] || [ "$FIRST_RUN" = 1 ]; }; then note "--registrar-seed-examples / --first-run ignored: the Registrar is skipped"; SEED_EX=0; FIRST_RUN=0; fi
   if [ "$PG_MODE" != no ]; then
     local v
-    for v in "${PG_USER:-finndaemon}" "$PG_DB_DF" "$PG_DB_NF" ${PG_ADMIN:+"$PG_ADMIN"} $([ $SKIP_SC -eq 1 ] || echo "$PG_DB_SC") $([ $SKIP_HB -eq 1 ] || echo "$PG_DB_HB"); do
+    local pgv=("${PG_USER:-finndaemon}" "$PG_DB_DF" "$PG_DB_NF")
+    [ -z "$PG_ADMIN" ] || pgv+=("$PG_ADMIN"); [ $SKIP_SC -eq 1 ] || pgv+=("$PG_DB_SC"); [ $SKIP_HB -eq 1 ] || pgv+=("$PG_DB_HB")
+    for v in "${pgv[@]}"; do
       printf '%s' "$v" | grep -qE '^[a-z_][a-z0-9_]{0,62}$' || die "PostgreSQL role and database names: lowercase letters, digits and _ only (got '$v')"
     done
     printf '%s' "$PG_PORT" | grep -qE '^[0-9]+$' || die "PostgreSQL port must be a number"
@@ -1247,7 +1249,7 @@ setup_desk() {
   if [ -x "$dir/.venv/bin/python" ]; then note "Desk: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
   run "$dir/.venv/bin/pip" install --quiet -e "$dir[test]"
   note "Desk database and roles: NOT BUILT (the Desk repository has no DBA script and no migrate command; this installer invents no role or DDL)."
-  note "Desk: NOT done here (the owner's steps): the database, roles and the files $PFX/etc/secrets/desk/pg_owner.dsn and pg_run.dsn ($DESK_USER, the run job's folder) and $PFX/etc/secrets/desk-intake/pg_intake.dsn (service user; DESK_PG_DSN_INTAKE=..., read by the intake unit through EnvironmentFile), all mode 600 (a run with PostgreSQL writes them); the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create); the first dry run (the owner's, started at the shell before any scheduled run)"
+  note "Desk: NOT done here (the owner's steps): the database, roles and the files pg_run.dsn in $PFX/etc/secrets/desk ($DESK_USER, the run job's folder; the DDL owner's pg_owner.dsn is yours and stays outside it) and $PFX/etc/secrets/desk-intake/pg_intake.dsn (service user; DESK_PG_DSN_INTAKE=..., read by the intake unit through EnvironmentFile), all mode 600 (a run with PostgreSQL writes them); the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create); the first dry run (the owner's, started at the shell before any scheduled run)"
   return 0
 }
 
@@ -1515,7 +1517,7 @@ opencode_register() {
   if [ "$DRY" -eq 0 ] && [ ! -x "$gen" ]; then die "$gen not found or not executable: deploy/opencode/ is not installed in this checkout"; fi
   # The layout flags mirror deploy/ubuntu.sh. The generator writes under the data home (service-user owned), so it runs as the service
   # user: the InfraSetup checkout must be readable by that account (e.g. not under a 750 home directory).
-  local args=(${OC_ARGS[@]+"${OC_ARGS[@]}"} --code-dir "$UNIT_CODE" --data-home "$UNIT_HOME")
+  local args=(${OC_ARGS[@]+"${OC_ARGS[@]}"} --code-dir "$([ "$DEFER_LINKS" = 1 ] && echo "$FEEDERS_DIR" || echo "$UNIT_CODE")" --data-home "$([ "$DEFER_LINKS" = 1 ] && echo "$FD_HOME" || echo "$UNIT_HOME")")
   asvc "$gen" "${args[@]}"
   note "the analyst launcher line (the person sets it): analysts waker launcher set -- $FD_HOME/opencode/run-analyst.sh   (only when an analyst model and prompt were given)"
 }
@@ -1606,7 +1608,8 @@ if [ "$SERVER" = 1 ]; then
   [ "$PG_MODE" = install ] && pg_prepare
   server_account
   preclone
-  [ "$PG_MODE" = install ] && server_roles
+  if [ "$PG_MODE" = install ] && [ "$MAC_A" = 1 ]; then note "macOS mode A: the roles per component (the DBA scripts of the projects, run as the Homebrew superuser) are not made by this installer; make them yourself, see each project's scripts/create_pg_role.sql"
+  elif [ "$PG_MODE" = install ]; then server_roles; fi
 else
   if [ "$PROFILE" = wsl ]; then
     server_prereqs

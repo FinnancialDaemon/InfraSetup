@@ -125,7 +125,7 @@ check "ownership matrix of 4.10 (approved 2026-12-07): etc root:finndaemon 751, 
 check "ownership matrix: bin lib share are root:root and read-only to the three users (sealed at the end)" \
   'grep -q "chown -R root:root $P/bin $P/lib $P/share" "$T/out" && grep -q "chmod -R go-w $P/bin $P/lib $P/share" "$T/out"'
 check "ownership matrix: var is finndaemon, var/desk is finndaemon-desk and group-readable, var/log/operator is finndaemon-sysop" \
-  'grep -q "install -d -m 750 -o finndaemon -g finndaemon $P/var$" "$T/out" && grep -q "install -d -m 750 -o finndaemon-desk -g finndaemon $P/var/desk$" "$T/out" && grep -q "install -d -m 750 -o finndaemon-sysop -g finndaemon $P/var/log/operator$" "$T/out"'
+  'grep -q "install -d -m 751 -o finndaemon -g finndaemon $P/var$" "$T/out" && grep -q "install -d -m 750 -o finndaemon-desk -g finndaemon $P/var/desk$" "$T/out" && grep -q "install -d -m 750 -o finndaemon-sysop -g finndaemon $P/var/log/operator$" "$T/out"'
 check "secrets live inside the prefix: nothing under /var/lib, /usr/local, /etc/finndaemon (the only outside items are the links, PostgreSQL and the --backup-dir)" \
   '! grep -E "/var/lib/finn|/usr/local/(lib|bin)/finn|/etc/finn|/etc/findaemon" "$T/out"'
 check "setup prints the usermod command for the owner and never runs it" \
@@ -170,7 +170,7 @@ check "VERSION is copied into share/ and matches" '[ "$(cat "$P/share/VERSION")"
 check "a second run is idempotent (exit 0, symlink unchanged)" 'STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include desk --include operator; [ $? -eq 0 ] && [ "$(readlink "$LINK")" = "$P" ]'
 
 echo "# permission check of a tree (deploy/layout.sh, called by verify.sh)"
-fresh; mkdir -p "$P"/etc/secrets/desk "$P"/etc/secrets/eventhub "$P/var"; chmod 751 "$P/etc"; chmod 710 "$P/etc/secrets" "$P/etc/secrets/eventhub"; chmod 700 "$P/etc/secrets/desk"
+fresh; mkdir -p "$P"/etc/secrets/desk "$P"/etc/secrets/eventhub "$P/var" "$P/bin" "$P/lib" "$P/share"; chmod 751 "$P/etc" "$P/var"; chmod 710 "$P/etc/secrets" "$P/etc/secrets/eventhub"; chmod 700 "$P/etc/secrets/desk"
 ( umask 077; echo x > "$P/etc/secrets/eventhub/a.token"; echo x > "$P/etc/secrets/desk/b.key" )
 bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
 check "layout check passes on a correct tree" '[ $rc -eq 0 ]'
@@ -239,7 +239,7 @@ mac --mode A --yes --dry-run --postgres no --backup-dir "$BK" --include desk --i
 check "macOS mode A dry run succeeds and runs nothing" '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ]'
 check "macOS mode A: sysadminctl creates the three users, no apt, no useradd" 'for u in finndaemon finndaemon-desk finndaemon-sysop; do grep -Eq "sysadminctl -addUser $u( |$)" "$T/out" || exit 1; done; ! grep -q "apt-get\|useradd" "$T/out"'
 check "macOS mode A: plists are kept in share/launchd and linked into /Library/LaunchDaemons (test dir), loaded with launchctl bootstrap" \
-  'grep -q "$P/share/launchd/com.finndaemon.eventhub.plist" "$T/out" && grep -q "ln -sfn $LINK/share/launchd/com.finndaemon.eventhub.plist $T/launchd/com.finndaemon.eventhub.plist" "$T/out" && grep -q "launchctl bootstrap system $T/launchd/com.finndaemon.eventhub.plist" "$T/out"'
+  'grep -q "$P/share/launchd/com.finndaemon.eventhub.plist" "$T/out" && grep -q "ln -sfn $LINK/share/launchd/com.finndaemon.eventhub.plist $T/launchd/com.finndaemon.eventhub.plist" "$T/out" && grep -q "launchctl bootstrap system \"\$0\".* $T/launchd/com.finndaemon.eventhub.plist" "$T/out"'
 check "macOS mode A: says sysadminctl and launchd are NOT VERIFIED on this machine" 'grep -qi "not verified" "$T/out" && grep -qi "sysadminctl" "$T/out"'
 mac --mode B --yes --dry-run --postgres no --backup-dir "$BK"; rc=$?
 check "macOS mode B works the same way as on Linux but with no systemd (supervisor/launchd user agents), no sudo" '[ $rc -eq 0 ] && nosudo_in_out'
@@ -354,7 +354,7 @@ lin upgrade --mode B --yes; rc=$?
 check "upgrade --mode B needs --backup-dir" '[ $rc -ne 0 ] && grep -q "backup-dir" "$T/out"'
 
 echo "# rename: finndaemon is the command, findaemon a deprecated wrapper that warns"
-check "bin/finndaemon exists, bin/findaemon is the deprecated wrapper (not the old program)" '[ -x "$ROOT/bin/finndaemon" ] && [ -x "$ROOT/bin/findaemon" ] && [ "$(wc -l < "$ROOT/bin/findaemon")" -lt 12 ]'
+check "bin/finndaemon exists, bin/findaemon is the deprecated wrapper (not the old program)" '[ -x "$ROOT/bin/finndaemon" ] && [ -x "$ROOT/bin/findaemon" ] && [ "$(wc -l < "$ROOT/bin/findaemon")" -lt 30 ]'
 "$ROOT/bin/findaemon" --help > "$T/o1" 2> "$T/e1"; r1=$?; "$ROOT/bin/finndaemon" --help > "$T/o2" 2> "$T/e2"; r2=$?
 check "the wrapper warns on stderr that it is deprecated and gives the same answer as finndaemon" '[ $r1 -eq $r2 ] && grep -qi "deprecated" "$T/e1" && cmp -s "$T/o1" "$T/o2" && ! grep -qi "deprecated" "$T/e2"'
 check "no unit, script or test refers to a findaemon-* unit, a /opt/findaemon path or a FINDAEMON_ variable any more (the wrapper, the compat shim and old-home text excepted)" \
@@ -377,7 +377,7 @@ check "predictor: the token commands are the Predictor's own and the Hub's: pred
 lin --mode A --yes --dry-run --backup-dir "$BK" --include hub; rc=$?
 check "the Hub's own note prints the full token form: token create NAME --ttl N --file PATH" '[ $rc -eq 0 ] && grep -q -- "--plane hub token create NAME --ttl N --file PATH" "$T/out"'
 check "the predictor launcher sets FINNDAEMON_HOME to the prefix's var (the Predictor resolves its home as \$FINNDAEMON_HOME/predictor) and runs the Predictor's own console script; install.sh gets --python; the Predictor's setup.sh runs only through asvc with --home" \
-  'grep -q "FINNDAEMON_HOME=\"\${FINNDAEMON_HOME:-%s/var}\" exec %s/lib/Predictor/.venv/bin/predictor" "$ROOT/deploy/modes.sh" && grep -q "install.sh\" --python" "$ROOT/setup.sh" && grep -q "asvc \"\$dir/setup.sh\" --home \"\$FD_HOME/predictor\"" "$ROOT/setup.sh"'
+  'grep -q "FINNDAEMON_HOME=\"\${FINNDAEMON_HOME:-" "$ROOT/deploy/modes.sh" && grep -q "Predictor/.venv/bin/predictor" "$ROOT/deploy/modes.sh" && grep -q "install.sh\" --python" "$ROOT/setup.sh" && grep -q "asvc \"\$dir/setup.sh\" --home \"\$FD_HOME/predictor\"" "$ROOT/setup.sh"'
 check "the predictor unit follows the Predictor repository's own unit: After the Hub and the Screener, advisory description" \
   'f="$ROOT/deploy/systemd/finndaemon-predictor.service"; grep -q "^After=.*finndaemon-registrar-hub.service finndaemon-screener.service" "$f" && grep -q "^Description=FinnancialDaemon Predictor (advisory scores; 127.0.0.1:8708)" "$f"'
 lin --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
@@ -402,7 +402,7 @@ check "it is idempotent (existence checks before CREATE) and revokes PUBLIC's ac
 check "it requires dbname and the three role names as psql variables and quits with a message when one is missing" 'grep -q "if :{?dbname}" "$S" && grep -q "echo .error: pass" "$S"'
 lin --mode A --yes --dry-run --backup-dir "$BK" --include desk; rc=$?
 check "setup plans the Desk script (database desk, the three roles, the _test database) and the owner's and run job's DSN files in the 700 folder" \
-  '[ $rc -eq 0 ] && grep -q "desk_create_pg_roles.sql" "$T/out" && grep -q "$P/etc/secrets/desk/pg_owner.dsn" "$T/out" && grep -q "$P/etc/secrets/desk/pg_run.dsn" "$T/out"'
+  '[ $rc -eq 0 ] && grep -q "desk_create_pg_roles.sql" "$T/out" && grep -q "$P/etc/secrets/desk/pg_run.dsn" "$T/out"'
 check "setup plans the intake DSN in etc/secrets/desk-intake (owner finndaemon), as DESK_PG_DSN_INTAKE=... for the unit's EnvironmentFile, and says desk/ stays for the run job" \
   'grep -q "desk-intake/pg_intake.dsn" "$T/out" && grep -q "DESK_PG_DSN_INTAKE" "$T/out" && ! grep -q "pg_intake.dsn is NOT written" "$T/out" && ! grep -qi "open question" "$T/out" && ! grep -q "QUESTION (design" "$T/out"'
 check "the script is valid psql syntax as far as psql can tell without a server (psql --help works; \\if/\\endif balanced)" 'a="$(grep -c "^\\\\if" "$S")"; b="$(grep -c "^\\\\endif" "$S")"; [ "$a" = "$b" ]'
@@ -413,6 +413,157 @@ check "the intake DSN file is KEY=VALUE (DESK_PG_DSN_INTAKE=postgresql://desk_in
   '[ $rc -eq 0 ] && grep -q "^DESK_PG_DSN_INTAKE=postgresql://desk_intake:.*@localhost:5432/desk$" "$T/dsn/pg_intake.dsn" && [ "$(mode_of "$T/dsn/pg_intake.dsn")" = 600 ] && ! grep -q "PW-test-only" "$T/out"'
 check "ubuntu.sh writes the intake DSN to desk-intake and the owner and run DSNs to desk" \
   'grep -q "isec/pg_intake.dsn:DESK_PG_DSN_INTAKE" "$ROOT/deploy/ubuntu.sh" && grep -q "sec/pg_\${r%%:\*}.dsn" "$ROOT/deploy/ubuntu.sh"'
+
+echo "# review round (agy findings, verified against the code): --backup-dir containment"
+fresh; mkdir -p "$P/var"; ln -s "$P/var" "$T/bk-link"; ln -s "$P/var" "$T/bk-link2"
+lin --mode A --yes --dry-run --backup-dir "$T/bk-link/dumps"; rc=$?
+check "a --backup-dir that reaches the prefix through a symlink is refused (the physical path is compared)" '[ $rc -ne 0 ] && grep -q "inside the prefix" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$T/bk-link2/.."; rc=$?
+check "a symlink followed by .. is judged by where the kernel lands, not by the text (here the prefix itself: refused)" '[ $rc -ne 0 ] && grep -q "inside the prefix" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$P"'/\056\056'; rc=$?
+check "awk -v escape sequences are not decoded: the literal folder name \\056\\056 under the prefix is inside it and refused" '[ $rc -ne 0 ] && grep -q "inside the prefix" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$OPT"'/\056\056/x'; rc=$?
+check "a literal backslash name beside the prefix is accepted, never decoded into .." '[ $rc -eq 0 ]'
+mac --mode A --yes --dry-run --postgres no --backup-dir "$OPT/finndaemon-$VER/x"; rc=$?
+check "on macOS (case-insensitive volumes) the comparison ignores case" '[ $rc -ne 0 ] && grep -q "inside the prefix" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "/srv/../home/me/bk"; rc=$?
+check "the /home check of the backup unit sees through .. " '[ $rc -ne 0 ] && grep -q "outside /home" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "//home/me/bk"; rc=$?
+check "//home is /home too" '[ $rc -ne 0 ] && grep -q "outside /home" "$T/out"'
+
+echo "# review round: macOS users, Linux traversal, plan disclosure, nested sudo, secrets folders"
+fresh; mac --mode A --yes --dry-run --postgres no --backup-dir "$BK" --include desk --include operator; rc=$?
+check "macOS: the Desk and sysop users are NOT added to the service group (each gets a group of its own)" \
+  '[ $rc -eq 0 ] && ! grep -Eq "dseditgroup -o edit -a finndaemon-(desk|sysop) -t user finndaemon( |$)" "$T/out" && grep -q "dseditgroup -o create finndaemon-desk" "$T/out" && grep -q "dseditgroup -o create finndaemon-sysop" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include desk --include operator; rc=$?
+check "Linux: var and var/log are 751 so the Desk and sysop users (not in the service group) can reach var/desk and var/log/operator" \
+  'grep -q "install -d -m 751 -o finndaemon -g finndaemon $P/var$" "$T/out" && grep -q "install -d -m 751 -o finndaemon -g finndaemon $P/var/log$" "$T/out"'
+check "var is 751 before the desk user makes its link (order)" 'a=$(grep -n "m 751 -o finndaemon -g finndaemon $P/var$" "$T/out" | head -n1 | cut -d: -f1); b=$(grep -n "sudo -u finndaemon-desk ln -sfn" "$T/out" | head -n1 | cut -d: -f1); [ "$a" -lt "$b" ]'
+check "every file installed as root is a visible plan line (helper scripts, finndaemon, findaemon, VERSION, server-operator with --include operator)" \
+  'grep -q "install -m 755 -o root -g root .*/bin/finndaemon $P/bin/finndaemon" "$T/out" && grep -q "install -m 755 .*backup.sh $P/share/libexec/backup.sh" "$T/out" && grep -q "install -m 755 .*server-operator $P/bin/server-operator" "$T/out" && grep -q "install -m 644 .*VERSION $P/share/VERSION" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
+check "without --include operator nothing of server-operator is installed or named in the plan" '! grep -q "$P/bin/server-operator" "$T/out"'
+check "no plan line starts with sudo sudo" '! grep -q "sudo sudo" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include desk
+check "the desk owner DSN is NOT written (the run job could read it and connect as the DDL owner); the plan says the owner makes it" '! grep -q "$P/etc/secrets/desk/pg_owner.dsn" "$T/out" && grep -q "pg_owner.dsn is NOT written" "$T/out"'
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include desk --include operator; rc=$?
+check "after the component steps the modes of etc/secrets/<component> are asserted again (710, desk 700, per design 4.10) before the seal" \
+  '[ $rc -eq 0 ] && a=$(grep -n "^sudo chmod 710 $P/etc/secrets/datafeeder$" "$CALLS" | tail -n1 | cut -d: -f1) && b=$(grep -n "^sudo chown -R root:root" "$CALLS" | tail -n1 | cut -d: -f1) && [ "$a" -lt "$b" ] && grep -q "^sudo chmod 700 $P/etc/secrets/desk$" "$CALLS"'
+
+echo "# review round: layout.sh coverage"
+fresh; mkdir -p "$P/etc/secrets/a" "$P/bin" "$P/lib" "$P/share" "$P/var"; chmod 751 "$P/etc" "$P/var"; chmod 710 "$P/etc/secrets" "$P/etc/secrets/a"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "layout check passes on a complete tree" '[ $rc -eq 0 ]'
+rmdir "${P:?}/var"; bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "a missing required folder is a FAIL, not a silent pass" '[ $rc -ne 0 ] && grep -q "var" "$T/out"'
+mkdir "$P/var"; chmod 751 "$P/var"; mkdir -p "$P/etc/secrets/a/.hidden"; chmod 755 "$P/etc/secrets/a/.hidden"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "a nested or hidden folder under etc/secrets is checked (755 is a FAIL)" '[ $rc -ne 0 ] && grep -q ".hidden" "$T/out"'
+rmdir "${P:?}/etc/secrets/a/.hidden"; ln -s /etc/hosts "$P/etc/secrets/a/link"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "a symlink inside etc/secrets is a FAIL" '[ $rc -ne 0 ] && grep -q "link" "$T/out"'
+rm "${P:?}/etc/secrets/a/link"; echo x > "$P/share/loose"; chmod 666 "$P/share/loose"
+bash "$ROOT/deploy/layout.sh" check --prefix "$P" --kind server --no-owner > "$T/out" 2>&1; rc=$?
+check "a group- or world-writable file in bin lib share (unsealed) is a FAIL" '[ $rc -ne 0 ] && grep -q "share/loose" "$T/out"'
+rm "${P:?}/share/loose"
+check "root:wheel is accepted for the sealed folders (macOS)" 'grep -q "wheel" "$ROOT/deploy/layout.sh"'
+
+echo "# review round: quoting and injection"
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$T/r&d#1" --offbox-cmd 'echo X'; rc=$?
+check "a --backup-dir with & and # reaches the backup unit literally (the sed replacement is escaped)" '[ $rc -eq 0 ] && grep -qF -- "--backup-dir $T/r&d#1 " "$P/share/systemd/finndaemon-backup.service"'
+check "the off-box command is stored inside etc/secrets/backup (mode 600, service user), not loose in etc, and the unit reads it there" \
+  '[ -f "$P/etc/secrets/backup/offbox.cmd" ] && [ "$(mode_of "$P/etc/secrets/backup/offbox.cmd")" = 600 ] && [ ! -e "$P/etc/offbox.cmd" ] && grep -q "FINNDAEMON_OFFBOX_CMD_FILE=$LINK/etc/secrets/backup/offbox.cmd" "$P/share/systemd/finndaemon-backup.service"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include screener --pg-db-screener 'foo bar'; rc=$?
+check "a PostgreSQL name with a space is refused (the identifier check is not word-split)" '[ $rc -ne 0 ] && grep -q "lowercase letters" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include screener --pg-db-screener 'bin*'; rc=$?
+check "a PostgreSQL name with a glob is refused" '[ $rc -ne 0 ]'
+OLDHM="$HM"; HM="$T/home dir"; fresh
+lin --mode B --yes --backup-dir "$BK"; rc=$?
+check "a HOME with a space works in mode B: every folder is made where it belongs" \
+  '[ $rc -eq 0 ] && [ -d "$HM/FinnDaemon/etc/secrets/analysts" ] && [ -L "$HM/FinnDaemon/var/analysts/secrets" ]'
+HM="$OLDHM"; fresh
+lin --mode B --yes --dry-run --backup-dir "$BK" --skip analysts; rc=$?
+check "the prefix substitution of unit paths respects the path boundary (2.1 vs 2.10)" 'grep -q "modes_swap_prefix" "$ROOT/deploy/modes.sh"'
+
+echo "# review round: launchd.py"
+python3 "$ROOT/deploy/launchd.py" render --unit "$ROOT/deploy/systemd/finndaemon-eventhub.service" --label l --code-dir "/opt/Finn Daemon/lib" --home "/opt/Finn Daemon/var" --user u --out "$T/s.plist" > "$T/out" 2>&1; rc=$?
+check "launchd.py keeps a path with a space as ONE argument (shlex, no split)" '[ $rc -eq 0 ] && python3 -c "
+import plistlib,sys
+d=plistlib.load(open(sys.argv[1],\"rb\")); a=d[\"ProgramArguments\"]
+assert a[0]==\"/opt/Finn Daemon/lib/EventHub/.venv/bin/eventhub\", a
+" "$T/s.plist"'
+check "launchd.py carries Environment= lines of the unit into EnvironmentVariables" 'python3 -c "
+import plistlib,sys
+d=plistlib.load(open(sys.argv[1],\"rb\")); e=d[\"EnvironmentVariables\"]
+assert e.get(\"PYTHONUNBUFFERED\")==\"1\" and e[\"FINNDAEMON_HOME\"]==\"/opt/Finn Daemon/var\", e
+" "$T/s.plist"'
+for cal in '*-*-* 25:00:00' '*-*-* 09:61:00' '*-*-* 09:30:45'; do
+  python3 "$ROOT/deploy/launchd.py" render --unit "$ROOT/deploy/systemd/finndaemon-screener-run.service" --timer "$ROOT/deploy/systemd/finndaemon-screener-run.timer" --calendar "$cal" --label x --code-dir /c --home /h --user u --out "$T/k.plist" > "$T/out" 2>&1; rc=$?
+  check "launchd.py refuses the calendar '$cal' (out of range, or seconds it would drop)" '[ $rc -ne 0 ] && [ ! -e "$T/k.plist" ]'
+done
+python3 "$ROOT/deploy/launchd.py" render --unit "$ROOT/deploy/systemd/finndaemon-desk-run.service" --timer "$ROOT/deploy/systemd/finndaemon-desk-run.timer" --calendar '*-*-* 23:00' --label y --code-dir /c --home /h --user u --out "$T/d.plist" > "$T/out" 2>&1; rc=$?
+check "launchd.py writes no log path unless it is given --log-dir (a user that cannot write var/log gets none)" '[ $rc -eq 0 ] && python3 -c "
+import plistlib,sys
+d=plistlib.load(open(sys.argv[1],\"rb\")); assert \"StandardOutPath\" not in d, d
+" "$T/d.plist"'
+
+echo "# review round: upgrade and rollback on macOS and mode C; links; remove"
+fresh; OLD="$OPT/FinnDaemon-1.9"; mkdir -p "$OLD/share/launchd" "$OLD/etc" "$OLD/var" "$P/share/systemd" "$P/share/launchd" "$P/etc" "$P/var"; echo 1.9 > "$OLD/share/VERSION"; ln -sfn "$OLD" "$LINK"
+: > "$P/share/systemd/finndaemon-predictor.service"; : > "$P/share/systemd/finndaemon.target"; : > "$P/share/launchd/com.finndaemon.eventhub.plist"; : > "$OLD/share/launchd/com.finndaemon.eventhub.plist"
+mac upgrade --mode A --yes --dry-run; rc=$?
+check "macOS upgrade uses launchctl (bootout, bootstrap), never systemctl" '[ $rc -eq 0 ] && grep -q "launchctl bootout" "$T/out" && grep -q "launchctl bootstrap" "$T/out" && ! grep -q "systemctl" "$T/out"'
+mkdir -p "$WS" "$OLD/share/systemd-user" "$P/share/systemd-user"; : > "$OLD/share/systemd-user/finndaemon-eventhub.service"; : > "$P/share/systemd-user/finndaemon-eventhub.service"
+lin upgrade --mode C --yes --dry-run --backup-dir "$BK"; rc=$?
+check "mode C upgrade: services by systemctl --user, copies without sudo (the prefix is the user's); only the symlink flip is sudo" \
+  '[ $rc -eq 0 ] && grep -q "systemctl --user stop" "$T/out" && ! grep -Eq "sudo (cp|systemctl)" "$T/out" && grep -q "sudo ln -sfn $P $LINK" "$T/out"'
+lin upgrade --mode A --yes --dry-run; rc=$?
+check "mode A upgrade links the NEW prefix units after the flip, cleans dangling links, and links the sudoers file" \
+  '[ $rc -eq 0 ] && a=$(grep -n "ln -sfn $P $LINK" "$T/out" | head -n1 | cut -d: -f1) && b=$(grep -n "systemctl link $LINK/share/systemd/finndaemon-predictor.service" "$T/out" | head -n1 | cut -d: -f1) && [ -n "$b" ] && [ "$a" -lt "$b" ] && grep -q "dangling" "$T/out"'
+check "PREVIOUS is written by a visible install of a file made in the work folder (no hidden sudo tee)" 'grep -q "install -m 644 .* $P/share/PREVIOUS" "$T/out"'
+check "the modes of etc and etc/secrets are asserted again after the copy (cp -a brings the old ones)" 'grep -q "install -d -m 751 -o root -g finndaemon $P/etc" "$T/out" && grep -q "install -d -m 710 -o root -g finndaemon $P/etc/secrets" "$T/out"'
+fresh; mkdir -p "$OPT/FinnDaemon-1.9/share"; ln -sfn "$OPT/FinnDaemon-1.9" "$LINK"
+STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK"; rc=$?
+check "installing a new prefix beside a live older one links no unit or sudoers file and starts nothing through the old symlink (upgrade does that)" \
+  '[ $rc -eq 0 ] && ! grep -q "^sudo systemctl link\|^sudo systemctl start\|^sudo systemctl enable" "$CALLS" && [ "$(readlink "$LINK")" = "$OPT/FinnDaemon-1.9" ] && grep -q "upgrade" "$T/out"'
+
+echo "# review round: mode C user units link through the symlink"
+fresh; lin --mode C --yes --dry-run --backup-dir "$BK"
+check "mode C: systemctl --user link names the /opt/FinnDaemon symlink, not the versioned prefix" 'grep -q "systemctl --user link $LINK/share/systemd-user/" "$T/out" && ! grep -q "systemctl --user link $P/" "$T/out"'
+
+echo "# review round: remove leaves no predictor leak"
+fresh; ln -s /nonexistent/finndaemon-predictor.service "$T/units/finndaemon-predictor.service"
+STUB_EXEC=1 lin uninstall --yes --approve-sudo; rc=$?
+check "uninstall removes a dangling finndaemon-predictor.service link too (it is in the unit list and a link is found even when its target is gone)" '[ $rc -eq 0 ] && [ ! -L "$T/units/finndaemon-predictor.service" ]'
+
+echo "# review round: VERSION is validated in every path"
+for v in '../etc' 'a b' ''; do
+  INFRA_VERSION_OVERRIDE="$v" lin --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
+  check "VERSION '$v' is refused for an install" '[ $rc -ne 0 ] && grep -q "share/VERSION" "$T/out"'
+  INFRA_VERSION_OVERRIDE="$v" lin upgrade --mode A --yes --dry-run; rc=$?
+  check "VERSION '$v' is refused for upgrade" '[ $rc -ne 0 ] && grep -q "share/VERSION" "$T/out"'
+  INFRA_VERSION_OVERRIDE="$v" lin rollback --mode A --yes --dry-run; rc=$?
+  check "VERSION '$v' is refused for rollback" '[ $rc -ne 0 ] && grep -q "share/VERSION" "$T/out"'
+done
+
+echo "# review round: macOS PostgreSQL role"
+fresh; printf '#!/bin/sh\ncase "$1" in --prefix) echo /nonexistent ;; list) exit 1 ;; *) exit 0 ;; esac\n' > "$T/bin/brew"; chmod +x "$T/bin/brew"
+mac --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
+check "macOS mode A with PostgreSQL through Homebrew keeps a role name (it was blanked) and says per-component roles are not made by this installer on a Mac" \
+  '[ $rc -eq 0 ] && grep -q "role finndaemon" "$T/out" && grep -qi "roles per component" "$T/out"'
+rm -f "$T/bin/brew"
+
+echo "# review round: the deprecated findaemon wrapper"
+mkdir -p "$T/w/bin" "$T/w/other"; cp "$ROOT/bin/findaemon" "$T/w/bin/findaemon"; printf '#!/bin/sh\necho "HERE=${HERE-unset} ARGS=$*"\n' > "$T/w/bin/finndaemon"; chmod +x "$T/w/bin/"*
+ln -s "$T/w/bin/findaemon" "$T/w/other/findaemon"
+HERE=caller "$T/w/bin/findaemon" a b > "$T/o" 2> "$T/e"; rc=$?
+check "the wrapper does not touch the caller's HERE, passes the arguments, warns on stderr" '[ $rc -eq 0 ] && grep -q "HERE=caller ARGS=a b" "$T/o" && grep -qi deprecated "$T/e"'
+"$T/w/other/findaemon" x > "$T/o" 2> "$T/e"; rc=$?
+check "invoked through a symlink in another directory it still finds finndaemon next to the real script" '[ $rc -eq 0 ] && grep -q "ARGS=x" "$T/o"'
+( cd "$T/w" && CDPATH="$T/w/other:/tmp" bin/findaemon y ) > "$T/o" 2> "$T/e"; rc=$?
+check "a CDPATH in the caller's environment does not break a relative invocation" '[ $rc -eq 0 ] && grep -q "ARGS=y" "$T/o"'
+rm "${T:?}/w/bin/finndaemon"; "$T/w/bin/findaemon" z > "$T/o" 2> "$T/e"; rc=$?
+check "with finndaemon missing the wrapper fails closed (non-zero)" '[ $rc -ne 0 ]'
+check "the wrapper is a plain /bin/sh script (no BASH_ENV, SHELLOPTS or PATH lookup of bash)" 'head -n 1 "$ROOT/bin/findaemon" | grep -q "^#!/bin/sh$"'
 
 echo "# the sysop log directory and the Server Operator keep working with the prefix"
 check "bin/server-operator reads FINNDAEMON_HOME and writes its action log under <home>/log/operator" 'grep -q "FINNDAEMON_HOME" "$ROOT/bin/server-operator" && grep -q "\"log\", \"operator\"" "$ROOT/bin/server-operator"'

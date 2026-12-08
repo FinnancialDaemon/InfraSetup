@@ -1,6 +1,19 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # findaemon: DEPRECATED wrapper (v2.1, design.md D43). The command is now `finndaemon`; this name stays for one release, warns, and runs it.
 # FINDAEMON_* variables are still read for that release by finndaemon (FINNDAEMON_* wins when both are set).
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Plain sh: no BASH_ENV or SHELLOPTS, no PATH lookup of bash. No variable of the caller is created or changed; symlinks to this file are followed.
+set -- "$(
+  src="$0"
+  while [ -L "$src" ]; do
+    dir="$(dirname -- "$src")" || exit 1
+    target="$(readlink -- "$src")" || exit 1
+    case "$target" in (/*) src="$target" ;; (*) src="${dir%/}/$target" ;; esac
+  done
+  dir="$(dirname -- "$src")" || exit 1
+  CDPATH= cd -- "$dir" || exit 1
+  printf '%s/finndaemon\n' "$(pwd)"
+)" "$@"
+case "$1" in /*) ;; *) echo "findaemon: cannot locate finndaemon" >&2; exit 1 ;; esac
 echo "findaemon: DEPRECATED, use finndaemon (this wrapper is removed after one release; FINDAEMON_* variables are renamed FINNDAEMON_*)" >&2
-exec "$HERE/finndaemon" "$@"
+[ -x "$1" ] || { echo "findaemon: $1 is not executable" >&2; exit 1; }
+exec "$@"
