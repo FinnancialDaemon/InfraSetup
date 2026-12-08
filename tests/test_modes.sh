@@ -9,7 +9,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 SETUP="$ROOT/setup.sh"
-T="$(mktemp -d "${TMPDIR:-/tmp}/modetest.XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/modetest.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "${T:?}"' EXIT
 export LOG="$T/log" CALLS="$T/calls" OWN="$T/own" STUB_T="$T"
 pass=0; fail=0
@@ -30,7 +30,7 @@ mk() {  # a stub repo whose scripts only log their arguments
 #!/bin/sh
 echo "$c \$*" >> "\$LOG"
 f=""; p=""; for a in "\$@"; do [ "\$p" = "--file" ] && f="\$a"; p="\$a"; done
-if [ -n "\$f" ]; then ( umask 077; echo stub-not-a-token > "\$f" ); fi
+if [ -n "\$f" ]; then d="\$f"; case "\$f" in *..*) echo "stub: .. in \$f" >&2; exit 1 ;; esac; while [ "\$d" != / ] && [ "\$d" != . ]; do d="\$(dirname "\$d")"; [ ! -L "\$d" ] || { echo "stub: symlink ancestor \$d in \$f" >&2; exit 1; }; done; ( umask 077; echo stub-not-a-token > "\$f" ); fi
 exit 0
 E
   done

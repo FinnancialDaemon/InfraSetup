@@ -155,9 +155,11 @@ step "7. Databases and roles (the projects' own scripts/create_pg_role.sql; pass
 step "8. Components"
 L="$SRV/lib"
 must() { [ "$DRY" -eq 1 ] || [ -e "$1" ] || die "$1 is missing"; }
+phys_file() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }   # the services refuse a --file with a symlink in any ancestor (var/<c>/secrets is one; /var and /tmp are on macOS)
 mk_token() {   # mk_token CLI HOME NAME FILE SCOPES [SOURCE [INSTANCE]]: at the owning service's CLI; an existing file is never replaced; the value goes to the file only
   local cli="$1" home="$2" name="$3" file="$4" scopes="$5" source="${6:-}" inst="${7:-}" a=()
   if [ -e "$file" ]; then note "token file $file already exists (kept)"; return 0; fi
+  file="$(phys_file "$file")"
   [ -z "$inst" ] || a+=(--instance "$inst")
   [ -z "$scopes" ] || a+=(--scopes "$scopes"); [ -z "$source" ] || a+=(--source "$source")
   must "$cli"

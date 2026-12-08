@@ -1247,11 +1247,15 @@ setup_eventhub() {
   return 0
 }
 
+# phys_file PATH: the physical path (every symlink in it resolved, also /var -> /private/var on macOS, and when the parent folder is not searchable by you:
+# realpath does not need to enter it). The services refuse a --file with a symlink in any ancestor or a `..`; var/<c>/secrets is a symlink into etc/secrets/<c>.
+phys_file() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 # mk_token CLI HOME NAME FILE SCOPES [SOURCE]: create a token at the OWNING service's CLI; an existing file is never replaced;
 # the secret goes to the file only (mode 600 by the CLI), never to the screen
 mk_token() {
   local cli="$1" home="$2" name="$3" file="$4" scopes="$5" source="${6:-}"
   if [ -e "$file" ] || { [ "$SERVER" = 1 ] && svc_test -e "$file"; }; then note "token file $file already exists (kept; rotate it with 'tokens rotate', docs/deploy_ubuntu.md)"; return 0; fi
+  file="$(phys_file "$file")"
   asvc mkdir -p -m 700 "$(dirname "$file")"
   # an empty SCOPES keeps the service's own default: DataFeeder "read", NewsFeeder "read:untrusted" (the only scope its routes accept)
   local sc=(); [ -n "$scopes" ] && sc=(--scopes "$scopes")
@@ -1557,7 +1561,7 @@ setup_trading() {
     note "price token: $tok already exists (kept; use 'tokens rotate' to renew)"
   else
     asvc mkdir -p "$TRADING_HOME_DIR/secrets"
-    asvc "${tr[@]}" data tokens create trading --file "$tok"
+    asvc "${tr[@]}" data tokens create trading --file "$(phys_file "$tok")"
   fi
   asvc "${tr[@]}" doctor || note "doctor reported problems: read them above (a fresh install usually lacks data until the feeders collect)"
 }

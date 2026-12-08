@@ -7,7 +7,7 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 SETUP="$ROOT/setup.sh"
-T="$(mktemp -d "${TMPDIR:-/tmp}/ipt.XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/ipt.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "${T:?}"' EXIT
 export LOG="$T/log" CALLS="$T/calls"
 pass=0; fail=0
@@ -26,7 +26,7 @@ mk() {  # a stub repo; eventhub/datafeeder/newsfeeder `tokens create ... --file 
 #!/bin/sh
 echo "$c \$*" >> "\$LOG"
 f=""; p=""; for a in "\$@"; do [ "\$p" = "--file" ] && f="\$a"; p="\$a"; done
-if [ -n "\$f" ]; then ( umask 077; echo stub-not-a-token > "\$f" ); fi
+if [ -n "\$f" ]; then d="\$f"; case "\$f" in *..*) echo "stub: .. in \$f" >&2; exit 1 ;; esac; while [ "\$d" != / ] && [ "\$d" != . ]; do d="\$(dirname "\$d")"; [ ! -L "\$d" ] || { echo "stub: symlink ancestor \$d in \$f" >&2; exit 1; }; done; ( umask 077; echo stub-not-a-token > "\$f" ); fi
 exit 0
 E
   done
@@ -130,7 +130,7 @@ check "workstation stubbed run succeeds" '[ $rc -eq 0 ]'
 check "workstation run: the private hub's own setup.sh ran with instance local and port 8714 (and no --start)" \
   'grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714$" "$LOG"'
 check "workstation run: Analysts private tokens came from the LOCAL hub instance (read, read+ack, publish manual)" \
-  'grep -q "^eventhub --home $T/home/FinnDaemon/var/eventhub-local --instance local tokens create analysts --scopes read --file $T/home/FinnDaemon/var/analysts/secrets/eventhub.token" "$LOG" && grep -q "tokens create waker --scopes read,ack --file $T/home/FinnDaemon/var/analysts/secrets/waker.token" "$LOG" && grep -q "tokens create eventhub-manual --scopes publish --source manual --file $T/home/FinnDaemon/var/analysts/secrets/eventhub-manual.token" "$LOG"'
+  'grep -q "^eventhub --home $T/home/FinnDaemon/var/eventhub-local --instance local tokens create analysts --scopes read --file $T/home/FinnDaemon/etc/secrets/analysts/eventhub.token" "$LOG" && grep -q "tokens create waker --scopes read,ack --file $T/home/FinnDaemon/etc/secrets/analysts/waker.token" "$LOG" && grep -q "tokens create eventhub-manual --scopes publish --source manual --file $T/home/FinnDaemon/etc/secrets/analysts/eventhub-manual.token" "$LOG"'
 check "workstation run: no feeder was set up and no feeder or Server-hub token was created" '! grep -q "^datafeeder \|^newsfeeder " "$LOG" && ! grep -q "DataFeeder/setup.sh\|NewsFeeder/setup.sh" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var" "$LOG"'
 check "workstation run: the private hub got no consumer token for trading" '! grep -q "tokens create trading" "$LOG"'
 check "workstation run: nothing started without --start" '! grep -q -- "--start" "$LOG"'
@@ -162,7 +162,7 @@ check "full run: the public hub (default home) and the private hub (local, 8714)
   'grep -q "^setup.sh --non-interactive --home $T/opt/FinnDaemon-$VER/var/eventhub" "$LOG" && grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714" "$LOG"'
 check "full run: the feeders' publish tokens come from the PUBLIC hub, the Analysts' hub tokens from the LOCAL one" \
   'grep -q "tokens create datafeeder-publish --scopes publish --source datafeeder" "$LOG" && grep -q "instance local tokens create waker --scopes read,ack" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var/eventhub.* tokens create waker" "$LOG"'
-check "full run: the Analysts get their DataFeeder and NewsFeeder read tokens from the real feeders (loopback)" 'grep -q "tokens create analysts .*--file $T/home/FinnDaemon/var/analysts/secrets/datafeeder.token" "$LOG" && grep -q "tokens create analysts .*--file $T/home/FinnDaemon/var/analysts/secrets/newsfeeder.token" "$LOG"'
+check "full run: the Analysts get their DataFeeder and NewsFeeder read tokens from the real feeders (loopback)" 'grep -q "tokens create analysts .*--file $T/home/FinnDaemon/etc/secrets/analysts/datafeeder.token" "$LOG" && grep -q "tokens create analysts .*--file $T/home/FinnDaemon/etc/secrets/analysts/newsfeeder.token" "$LOG"'
 check "full run: the verification stage passed" 'grep -q "PASS.*private hub token files" "$T/out" && ! grep -q "FAIL" "$T/out"'
 check "full run: no private token file is shared with the public hub's secrets folder" '[ ! -e "$T/opt/FinnDaemon-$VER/var/eventhub/secrets/waker.token" ]'
 

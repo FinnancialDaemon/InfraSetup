@@ -77,7 +77,7 @@ mkrepo() {   # mkrepo NAME BRANCH
 #!/bin/sh
 echo "$1/$c \$*" >> "\$LOG"
 f=""; p=""; for a in "\$@"; do [ "\$p" = "--file" ] && f="\$a"; p="\$a"; done
-if [ -n "\$f" ]; then ( umask 077; echo stub-not-a-token > "\$f" ); fi
+if [ -n "\$f" ]; then d="\$f"; case "\$f" in *..*) echo "stub: .. in \$f" >&2; exit 1 ;; esac; while [ "\$d" != / ] && [ "\$d" != . ]; do d="\$(dirname "\$d")"; [ ! -L "\$d" ] || { echo "stub: symlink ancestor \$d in \$f" >&2; exit 1; }; done; ( umask 077; echo stub-not-a-token > "\$f" ); fi
 exit 0
 E2
   done
