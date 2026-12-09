@@ -574,8 +574,8 @@ fresh
 INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-port 5433 --pg-user me --pg-admin-user me; rc=$?
 check "mode C: the Registrar role script runs ONCE on the existing server (the port given) with -v dbname=registrar_personal -v role_prefix=registrar_personal" \
   '[ $rc -eq 0 ] && grep -q "^+ psql .*-p 5433 .*-v dbname=registrar_personal -v role_prefix=registrar_personal -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out"'
-check "mode C: no _test database for the personal one, no plain-name database, no migrate or doctor on a database whose roles the migrations do not know yet" \
-  '! grep -q "registrar_personal_test\|dbname=registrar_test\|dbname=registrar " "$T/out" && ! grep -q "^+ env REGISTRAR_HOME=.* migrate" "$T/out" && grep -qi "registrar migrate is not run" "$T/out"'
+check "mode C: no _test database for the personal one, no plain-name database, the personal migrate and doctor carry --role-prefix registrar_personal_ (prefix before the command)" \
+  '! grep -q "registrar_personal_test\|dbname=registrar_test\|dbname=registrar " "$T/out" && grep -q "registrar --role-prefix registrar_personal_ migrate" "$T/out" && ! grep -qi "registrar migrate is not run" "$T/out"'
 check "mode C: the DSN files named in the plan are db.env (four) and release.env (one) in the Workstation prefix, test.env is not" 'grep -q "written to .*var/registrar/secrets/db.env and release.env (mode 600)" "$T/out" && ! grep -q "and test.env (mode 600)" "$T/out"'
 fresh
 INFRA_PG_PASSWORD=x lin --mode B --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-port 5433 --pg-user me --pg-admin-user me; rc=$?

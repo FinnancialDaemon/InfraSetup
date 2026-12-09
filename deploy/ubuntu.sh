@@ -293,7 +293,7 @@ pg_registrar_personal() {   # mode C: pg_registrar_personal SECRETS_DIR
   note "Registrar: psql runs scripts/create_pg_role.sql with -v role_prefix=$pre as the superuser '$PG_ADMIN' on $h:$pt (the existing server, no second cluster) and asks for FIVE passwords (hidden, each typed twice)"
   must_have "$script"
   run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v "role_prefix=$pre" -v set_password=1 -f "$script"
-  if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env and release.env (mode 600); registrar migrate is not run here"; return 0; fi
+  if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env and release.env (mode 600); registrar --role-prefix registrar_personal_ migrate follows in the Registrar step"; return 0; fi
   ( umask 077; mkdir -p "$sec" )
   rg_write_dsns_prefixed "$sec" "$db" "$pre"
 }

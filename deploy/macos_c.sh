@@ -217,7 +217,10 @@ done; fi
 echo "-- personal Registrar (W7): code and home; its database registrar_personal and roles came with step 7 (same cluster)"
 run install -d -m 750 "$WV/registrar"
 if [ "$DEFER" = 1 ]; then :; elif [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Registrar/.venv/bin/registrar $WS/bin/registrar"; else ln -sfn "$L/Registrar/.venv/bin/registrar" "$WS/bin/registrar" || die "could not link registrar"; fi
-note "personal Registrar database: registrar_personal, roles registrar_personal_owner|app|ro|release|predictor, DSNs in $WS/etc/secrets/registrar/db.env and release.env (read through $WV/registrar/secrets); registrar migrate is NOT run here (the migrations still name the plain roles: see the Registrar's own notes)"
+RGP="$L/Registrar/.venv/bin/registrar"
+run env REGISTRAR_HOME="$WV/registrar" "$RGP" --role-prefix registrar_personal_ migrate
+runok env REGISTRAR_HOME="$WV/registrar" "$RGP" --role-prefix registrar_personal_ doctor || note "personal Registrar doctor reported problems: read them above"
+note "personal Registrar database: registrar_personal, roles registrar_personal_owner|app|ro|release|predictor, DSNs in $WS/etc/secrets/registrar/db.env and release.env (read through $WV/registrar/secrets); migrated with registrar --role-prefix registrar_personal_ migrate (owner DSN from db.env), then doctor (not verified against a real PostgreSQL)"
 note "Workstation Scheduler (W11): not built yet (design.md 5.2: to build); nothing to install"
 
 step "9. Service management (user-level launchd agents; started on demand by the supervisor)"

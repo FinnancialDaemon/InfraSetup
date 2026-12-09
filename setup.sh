@@ -953,7 +953,7 @@ summary() {
   [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 0 ] && note "PostgreSQL is left ON DEMAND (not started at boot or login): bin/finndaemon pg start | stop | status"
   [ "$PG_MODE" = install ] && [ "$PG_BOOT" = 1 ] && note "PostgreSQL at boot (--postgres-boot): needs systemd$([ "$OS" = wsl2 ] && echo '; on WSL without systemd it cannot start at boot')"
   if [ $SKIP_RG -eq 1 ]; then note "Registrar     skipped${RG_SKIP_WHY:+: $RG_SKIP_WHY}"
-  elif [ "$PG_PERSONAL" = 1 ]; then note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only: its own database $PG_DB_RG on the existing server (port ${PG_PORT:-5432}), five roles registrar_personal_owner|app|ro|release|predictor, passwords asked hidden; no _test database; registrar migrate is not run (the migrations still name the plain roles); no daemon, no unit"
+  elif [ "$PG_PERSONAL" = 1 ]; then note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only: its own database $PG_DB_RG on the existing server (port ${PG_PORT:-5432}), five roles registrar_personal_owner|app|ro|release|predictor, passwords asked hidden; no _test database; registrar --role-prefix registrar_personal_ migrate then doctor (owner DSN from db.env); no daemon, no unit"
   else note "Registrar     $FEEDERS_DIR/Registrar   data: $RG_HOME   PostgreSQL only (database $PG_DB_RG + ${PG_DB_RG}_test, five roles, passwords asked hidden); no daemon, no unit: its jobs are cron/timer commands you schedule (docs/deploy_ubuntu.md)"; fi
   note "agentic_trading  $([ $SKIP_TR -eq 1 ] && echo skipped || echo "$TRADING_DIR   home: $TRADING_HOME_DIR   instance: $INSTANCE")"
   case "$PG_MODE" in
@@ -1464,7 +1464,9 @@ setup_registrar() {
   fi
   must_have "$bin"
   # migrations as registrar_owner (REGISTRAR_OWNER_DSN from db.env), then the read-only health check
-  if [ "$PG_PERSONAL" = 1 ]; then note "Registrar: registrar migrate and doctor are NOT run on $PG_DB_RG: the migrations and the doctor still name the plain role names (registrar_owner, registrar_app ...), not registrar_personal_*; that is the Registrar's open question, not decided here"
+  if [ "$PG_PERSONAL" = 1 ]; then
+    asvc env REGISTRAR_HOME="$home" "$bin" --role-prefix registrar_personal_ migrate
+    asvc env REGISTRAR_HOME="$home" "$bin" --role-prefix registrar_personal_ doctor || note "registrar doctor reported problems: read them above"
   else
     asvc env REGISTRAR_HOME="$home" "$bin" migrate
     asvc env REGISTRAR_HOME="$home" "$bin" doctor || note "registrar doctor reported problems: read them above"
@@ -1475,7 +1477,7 @@ setup_registrar() {
     mk_token "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" "$FD_HOME/datafeeder" registrar "$sec/datafeeder.token" ""
   elif [ "$IP_WS" = 1 ]; then note "Registrar: DataFeeder token not made here (a Server component): it belongs at $sec/datafeeder.token (commands: see the plan); predictor jobs cannot read prices until then"
   else note "Registrar: no DataFeeder token (DataFeeder skipped): predictor jobs cannot read prices"; fi
-  if [ "$PG_PERSONAL" = 1 ]; then note "Registrar: rules, gate and example politics are not checked or seeded (the database is not migrated yet)"
+  if [ "$PG_PERSONAL" = 1 ]; then note "Registrar: rules, gate and example politics are not checked or seeded on the personal database (migrated, but its politics are yours to set)"
   elif [ "$SEED_EX" = 1 ]; then registrar_seeds; else registrar_rules_check; fi
   note "nothing is scheduled: copy the cron or timer examples you want from docs/deploy_ubuntu.md (Registrar) and decide the times yourself"
   return 0
