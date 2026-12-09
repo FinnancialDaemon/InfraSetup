@@ -50,14 +50,14 @@ run() {  # run ARGS... (user-level, macOS-like): fresh HOME unless HOME_KEEP=1; 
   : > "$LOG"; : > "$CALLS"
   env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" INFRA_PG_PASSWORD="${INFRA_PG_PASSWORD:-}" INFRA_OPT_ROOT="$T/opt" INFRA_UNAME_S="${UNAME_T:-Darwin}" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" "$@" --backup-dir "$T/backups" </dev/null > "$T/out" 2>&1   # v2.1: --backup-dir is required in every mode (outside the prefix)
+    bash "$SETUP" --token-ttl 30d "$@" --backup-dir "$T/backups" </dev/null > "$T/out" 2>&1   # v2.1: --backup-dir is required in every mode (outside the prefix)
 }
 srv() {  # srv ARGS...: the server path with stubs (Linux, systemd forced); every sudo is a logging stub
   : > "$LOG"; : > "$CALLS"
   env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/bin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" \
     INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$T/root/etc/systemd/system" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
+    bash "$SETUP" --token-ttl 30d "$@" </dev/null > "$T/out" 2>&1
 }
 SF="--finndaemon-home $T/root/opt/FinnDaemon/var --feeders-dir $T/root/opt/FinnDaemon/lib"
 mkdir -p "$T/home"
@@ -130,7 +130,7 @@ check "workstation stubbed run succeeds" '[ $rc -eq 0 ]'
 check "workstation run: the private hub's own setup.sh ran with instance local and port 8714 (and no --start)" \
   'grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714$" "$LOG"'
 check "workstation run: Analysts private tokens came from the LOCAL hub instance (read, read+ack, publish manual)" \
-  'grep -q "^eventhub --home $T/home/FinnDaemon/var/eventhub-local --instance local tokens create analysts --scopes read --file $T/home/FinnDaemon/etc/secrets/analysts/eventhub.token" "$LOG" && grep -q "tokens create waker --scopes read,ack --file $T/home/FinnDaemon/etc/secrets/analysts/waker.token" "$LOG" && grep -q "tokens create eventhub-manual --scopes publish --source manual --file $T/home/FinnDaemon/etc/secrets/analysts/eventhub-manual.token" "$LOG"'
+  'grep -q "^eventhub --home $T/home/FinnDaemon/var/eventhub-local --instance local tokens create analysts --scopes read --ttl 30d --file $T/home/FinnDaemon/etc/secrets/analysts/eventhub.token" "$LOG" && grep -q "tokens create waker --scopes read,ack --ttl 30d --file $T/home/FinnDaemon/etc/secrets/analysts/waker.token" "$LOG" && grep -q "tokens create eventhub-manual --scopes publish --source manual --ttl 30d --file $T/home/FinnDaemon/etc/secrets/analysts/eventhub-manual.token" "$LOG"'
 check "workstation run: no feeder was set up and no feeder or Server-hub token was created" '! grep -q "^datafeeder \|^newsfeeder " "$LOG" && ! grep -q "DataFeeder/setup.sh\|NewsFeeder/setup.sh" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var" "$LOG"'
 check "workstation run: the private hub got no consumer token for trading" '! grep -q "tokens create trading" "$LOG"'
 check "workstation run: nothing started without --start" '! grep -q -- "--start" "$LOG"'

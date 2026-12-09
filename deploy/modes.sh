@@ -182,7 +182,6 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   for c in libexec systemd sudoers launchd; do plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX/share/$c"; done
   plan_add install -d -m 751 -o root -g "$SVC_USER" "$PFX/etc"   # 751 (owner decision 2026-12-07): the desk and sysop users reach their own 700 folders without joining the service group
   plan_add install -d -m 710 -o root -g "$SVC_USER" "$PFX/etc/secrets"
-  [ "$SKIP_PX" -ne 0 ] || plan_add install -m 644 -o root -g "$SVC_USER" /dev/null "$PFX/etc/proxy.installed"   # empty marker: the Proxy is installed here (the Predictor's doctor reads it)
   plan_add install -d -m 751 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"   # 751: the desk and sysop users traverse var to their own folders (their folders stay 750/700)
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/run"
   plan_add install -d -m 751 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/log"
@@ -239,6 +238,14 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   else note "$SRV_LINK points at $cur: it is NOT flipped by an install; copy the state and flip it with ./setup.sh upgrade --mode A (rollback flips it back)"; fi
   sudoize_plan
   plan_run "prefix, users and folders"
+}
+modes_proxy_marker() {   # mode A: the empty marker etc/proxy.installed, written only AFTER setup_proxy succeeded (a failed Proxy install leaves none); the Predictor's doctor reads it
+  [ "$IMODE" = A ] || return 0
+  [ "$SKIP_PX" -eq 0 ] || return 0
+  plan_reset
+  plan_add install -m 644 -o root -g "$SVC_USER" /dev/null "$PFX/etc/proxy.installed"
+  sudoize_plan
+  plan_run "Proxy marker"
 }
 modes_seal() {   # the last step of a mode A install: bin lib share are root:$ROOT_GRP and read-only to the three users
   [ "$IMODE" = A ] || return 0
@@ -304,7 +311,6 @@ modes_user_layout() {   # B and C: after the summary, before any component
   if [ "$IMODE" = C ]; then
     specs=(); for c in $(modes_srv_comps); do specs+=("$c:$FD_HOME/$c"); done
     modes_user_part "$SRV_PREFIX" ${specs[@]+"${specs[@]}"}
-    [ "$SKIP_PX" -ne 0 ] || run install -m 644 /dev/null "$SRV_PREFIX/etc/proxy.installed"   # empty marker: the Proxy is installed here
     run install -d -m 700 "$SRV_PREFIX/etc/secrets/backup"   # the owner's offbox.cmd (600) goes here; never created by this installer
   fi
 }
@@ -461,6 +467,10 @@ modes_upgrade() {
     local U=""; [ "$IMODE" = C ] && U=command   # mode C: the prefix is the user's, only the symlink flip needs sudo
     modes_svc stop "$old"
     plan_add $U cp -a "$old/etc/." "$SRV_PREFIX/etc/"
+    plan_add $U rm -f "$SRV_PREFIX/etc/proxy.installed"   # cp -a carried the OLD marker: recomputed below from whether the new prefix includes the Proxy
+    if [ "$SKIP_PX" -eq 0 ] || [ -d "$SRV_PREFIX/lib/Proxy" ]; then
+      if [ "$IMODE" = A ]; then plan_add install -m 644 -o root -g "$SVC_USER" /dev/null "$SRV_PREFIX/etc/proxy.installed"; else plan_add command install -m 644 /dev/null "$SRV_PREFIX/etc/proxy.installed"; fi
+    fi
     plan_add $U cp -a "$old/var/." "$SRV_PREFIX/var/"
     if [ "$IMODE" = A ]; then   # cp -a brings the old folders' modes: the ones of design 4.10 are asserted again
       plan_add install -d -m 751 -o root -g "$SVC_USER" "$SRV_PREFIX/etc"

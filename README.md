@@ -24,9 +24,9 @@ This system predicts and analyses; real orders are placed manually. Nothing here
 
 ## Install modes (v2.1)
 
-`./setup.sh --mode A|B|C --backup-dir DIR` (always `--dry-run` first): **A** server in `/opt/FinnDaemon-<version>` with three OS users and units linked from `share/`; **B** workstation in `$HOME/FinnDaemon`, no sudo; **C** both on one machine (sudo once). `--profile server|workstation|full` is an alias for one release. Every prefix has `bin lib share etc var`, secrets in `etc/secrets/<component>/`. Old homes are never moved: a printed plan gives the backup, copy and verify commands. `./setup.sh upgrade --mode A` and `rollback` move the `/opt/FinnDaemon` symlink. The command is now `finndaemon` (`findaemon` warns and forwards). Tests: `bash tests/test_modes.sh`. Nothing here has run on a real host.
+`./setup.sh --mode A|B|C --backup-dir DIR --token-ttl 30d` (`--token-ttl D` is required, no default, 1d to 90d: every token the installer creates gets it as `--ttl D`; always `--dry-run` first): **A** server in `/opt/FinnDaemon-<version>` with three OS users and units linked from `share/`; **B** workstation in `$HOME/FinnDaemon`, no sudo; **C** both on one machine (sudo once). `--profile server|workstation|full` is an alias for one release. Every prefix has `bin lib share etc var`, secrets in `etc/secrets/<component>/`. Old homes are never moved: a printed plan gives the backup, copy and verify commands. `./setup.sh upgrade --mode A` and `rollback` move the `/opt/FinnDaemon` symlink. The command is now `finndaemon` (`findaemon` warns and forwards). Tests: `bash tests/test_modes.sh`. Nothing here has run on a real host.
 
-**macOS, mode C (this Mac as Server and Workstation):** `./setup.sh --mode C --dry-run --backup-dir DIR` prints the whole plan, the stack manifest (`share/stack.manifest`, `--manifest PATH`) and the preflight; the owner's runbook is `docs/macos_setup.md` (preflight `bin/finndaemon doctor --mode C`, supervisor `bin/finndaemon --prefix /opt/FinnDaemon start|stop|status|check|logs`, smoke test `deploy/smoke_macos.sh`). Prepared and tested against stubs only (`bash tests/test_macos.sh`).
+**macOS, mode C (this Mac as Server and Workstation):** `./setup.sh --mode C --dry-run --backup-dir DIR --token-ttl 30d` prints the whole plan, the stack manifest (`share/stack.manifest`, `--manifest PATH`) and the preflight; the owner's runbook is `docs/macos_setup.md` (preflight `bin/finndaemon doctor --mode C`, supervisor `bin/finndaemon --prefix /opt/FinnDaemon start|stop|status|check|logs`, smoke test `deploy/smoke_macos.sh`). Prepared and tested against stubs only (`bash tests/test_macos.sh`).
 
 ## Run it: `bin/finndaemon`
 
@@ -65,7 +65,7 @@ bin/finndaemon check       # the check alone: PASS / WARN / FAIL / SKIP, exit 1 
 For a server (systemd system units, a dedicated non-login account, local PostgreSQL + TimescaleDB, nightly backups) use the server path:
 
 ```
-./setup.sh --profile server --backup-dir /srv/finndaemon-backup --dry-run     # read every sudo/apt/systemd step, then run without --dry-run
+./setup.sh --profile server --backup-dir /srv/finndaemon-backup --token-ttl 30d --dry-run     # read every sudo/apt/systemd step, then run without --dry-run
 ./setup.sh --verify                                                          # services, health, roles, Postgres + Timescale test suites on <db>_test
 ./setup.sh uninstall                                                         # stop + disable the units, remove their files; data and backups are never touched
 ```

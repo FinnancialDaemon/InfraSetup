@@ -163,6 +163,9 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
                         nothing of that is created or defaulted here. sysop-exec (a proposal in the design) is not built
   --include proxy       Proxy (S6, Remote mode): needs --proxy-allow-networks 'CIDR [CIDR...]' (the owner's private networks, no default); the unit is enabled
                         only when <home>/proxy/proxy.toml exists; no certificate or number is made here
+  --token-ttl D         REQUIRED when a selected component creates tokens (almost always): the lifetime of every token this installer creates, passed as
+                        `--ttl D` to each `tokens create` (also in the dry run). D is whole days written Nd, 1d to 90d (e.g. 30d; the services enforce
+                        90d). No default: the wizard asks with no preset value; --yes and --dry-run without it are refused. Rotate before it ends
   --token-check-days N  daily check that no token expires within N days (no default; empty = no check)
   --register-opencode   run deploy/opencode/gen_opencode_config.sh (OpenCode config; server path). It needs your endpoint, key file and
                         operator model: --oc endpoint-url URL --oc key-file FILE --oc model-operator NAME (asked when missing; no defaults).
@@ -198,7 +201,7 @@ FEEDER_INSTANCE=""; FI="default"; FI_FLAG=(); OPERATE=0; USE_FD=0; NO_CHECK=0; O
 GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BENCH="SPY"; SEED_EX=0; FIRST_RUN=0
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
-SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""; PR_TRAIN_CAL=""; PR_SCORE_CAL=""; WS_CALS=""; MIN_DISK_GB=""; HAVE_MD=0; PG_PERSONAL=0
+SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""; PR_TRAIN_CAL=""; PR_SCORE_CAL=""; WS_CALS=""; MIN_DISK_GB=""; HAVE_MD=0; PG_PERSONAL=0; TOKEN_TTL=""
 SKIP_S11=1; SYSOP_USER="finndaemon-sysop"   # the Server Operator (S11) is opt-in: --include operator (inactive until the owner supplies a credential and a budget)
 SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
 HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="finndaemon-desk"
@@ -306,6 +309,7 @@ while [ $# -gt 0 ]; do
     --backup-calendar) need "$@"; BACKUP_CAL="$2"; shift ;;
     --offbox-cmd) need "$@"; OFFBOX_CMD="$2"; echo "WARNING: --offbox-cmd puts the command in this script's argument list: it shows in the process list (ps) and in your shell history while it runs. Safer: write it into <prefix>/etc/secrets/backup/offbox.cmd yourself (mode 600; the default of FINNDAEMON_OFFBOX_CMD_FILE) and leave this flag out." >&2; shift ;;
     --scan-calendar) need "$@"; SCAN_CAL="$2"; shift ;;
+    --token-ttl) need "$@"; TOKEN_TTL="$2"; "$DEPLOY_DIR/tokenttl.sh" validate "$TOKEN_TTL" || exit 2; shift ;;
     --token-check-days) need "$@"; TOKEN_DAYS="$2"; shift ;;
     --screener-run-calendar) need "$@"; SC_RUN_CAL="$2"; shift ;;
     --screener-grade-calendar) need "$@"; SC_GRADE_CAL="$2"; shift ;;
@@ -719,6 +723,25 @@ wizard_groups() {   # offered, not imposed: skipping (the first choice, so Enter
     *) GROUPS_TXT="" ;;
   esac
 }
+tokens_needed() {   # 0 when a selected component runs `tokens create` (mk_token, the trading price token)
+  local df_nf=1; [ "$SKIP_DF" -eq 0 ] || [ "$SKIP_NF" -eq 0 ] || df_nf=0
+  [ "$SKIP_AN" -eq 0 ] || [ "$SKIP_RG" -eq 0 ] && return 0
+  [ "$SKIP_TR" -eq 0 ] && [ "$SKIP_DF" -eq 0 ] && return 0
+  [ "$SERVER" = 1 ] && { [ "$SKIP_SC" -eq 0 ] || [ "$SKIP_HB" -eq 0 ]; } && return 0
+  [ "$SKIP_EH" -eq 0 ] && [ "$PROFILE" != workstation ] && { [ "$df_nf" = 1 ] || [ "$REGMCP" = 1 ] || [ "$REGOC" = 1 ]; } && return 0
+  [ "$REGOC" = 1 ] && [ "$df_nf" = 1 ] && return 0
+  return 1
+}
+tokens_ttl_resolve() {   # --token-ttl is required when tokens are created: asked in the wizard (no preset value), refused with --yes / --dry-run
+  tokens_needed || return 0
+  [ -z "$TOKEN_TTL" ] || return 0
+  if [ "$YES" -eq 1 ] || [ "$DRY" -eq 1 ]; then die "--token-ttl D is required (e.g. --token-ttl 30d; 1d to 90d, no default): every token this install creates gets it as --ttl"; fi
+  while [ -z "$TOKEN_TTL" ]; do
+    ask "Lifetime of the tokens this install creates, in days written Nd (1d to 90d, e.g. 30d; no default):" ""
+    if [ -z "$REPLY" ]; then echo "an answer is required" >&2; continue; fi
+    if "$DEPLOY_DIR/tokenttl.sh" validate "$REPLY"; then TOKEN_TTL="$REPLY"; fi
+  done
+}
 wizard() {
   step "2. Questions"
   [ "$YES" -eq 1 ] && note "--yes: using the options given and the defaults"
@@ -842,6 +865,7 @@ wizard() {
   START="${START:-0}"; REGMCP="${REGMCP:-0}"
   if [ "$REGOC" = 1 ]; then oc_require; fi
   [ "$SERVER" = 1 ] && REGMCP=0
+  tokens_ttl_resolve
   if [ "$SERVER" = 1 ]; then
     [ "$SYSTEMD" = 0 ] || [ "$HAVE_SYSTEMD" = 1 ] || [ "$DRY" = 1 ] || die "systemd is not running on this machine, so --systemd cannot be used"
     if [ -n "$BACKUP_DIR" ]; then if modes_under_home "$BACKUP_DIR"; then [ "$SYSTEMD" = 0 ] || die "the backup unit runs with ProtectHome=yes: choose a --backup-dir outside /home (e.g. /srv/finndaemon-backup or a mounted disk)"; fi; fi
@@ -1274,9 +1298,9 @@ mk_token() {
   local tf=(${FI_FLAG[@]+"${FI_FLAG[@]}"}); [ -z "$TOKEN_INST" ] || tf=(--instance "$TOKEN_INST")   # TOKEN_INST: the private hub's instance (local)
   # the token goes into the auth database of the instance the daemon serves: the same --instance as every other call (FI_FLAG)
   if [ -n "$source" ]; then
-    asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --source "$source" --file "$file"
+    asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --source "$source" --ttl "$TOKEN_TTL" --file "$file"
   else
-    asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --file "$file"
+    asvc "$cli" --home "$home" ${tf[@]+"${tf[@]}"} tokens create "$name" ${sc[@]+"${sc[@]}"} --ttl "$TOKEN_TTL" --file "$file"
   fi
 }
 
@@ -1573,7 +1597,7 @@ setup_trading() {
     note "price token: $tok already exists (kept; use 'tokens rotate' to renew)"
   else
     asvc mkdir -p "$TRADING_HOME_DIR/secrets"
-    asvc "${tr[@]}" data tokens create trading --file "$(phys_file "$tok")"
+    asvc "${tr[@]}" data tokens create trading --ttl "$TOKEN_TTL" --file "$(phys_file "$tok")"
   fi
   asvc "${tr[@]}" doctor || note "doctor reported problems: read them above (a fresh install usually lacks data until the feeders collect)"
 }
@@ -1709,7 +1733,7 @@ fi
 [ $SKIP_SC -eq 0 ] && [ "$SERVER" = 1 ] && setup_screener
 [ $SKIP_HB -eq 0 ] && [ "$SERVER" = 1 ] && setup_hub
 [ $SKIP_DK -eq 0 ] && [ "$SERVER" = 1 ] && setup_desk
-[ $SKIP_PX -eq 0 ] && [ "$SERVER" = 1 ] && setup_proxy
+[ $SKIP_PX -eq 0 ] && [ "$SERVER" = 1 ] && { setup_proxy; modes_proxy_marker; }
 [ $SKIP_PR -eq 0 ] && [ "$SERVER" = 1 ] && setup_predictor
 [ "$IP_WS" = 1 ] && setup_private_hub
 [ $SKIP_AN -eq 0 ] && setup_analysts

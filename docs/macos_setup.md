@@ -14,6 +14,7 @@ What mode C gives you: the Server part in `/opt/FinnDaemon-<version>` (one `sudo
    bin/finndaemon doctor --mode C --backup-dir ~/FinnBackups
    ```
    Prints one row each for: os, python3.12, brew, git, postgresql, pg-reachable, every port (8701 8703 8704 8705 8706 8707 8708 8714 and the live 8801 8803 8804 8805), disk (reported only), sudo (presence only, never run), `/opt`, the prefixes; then `FOUND` lines for `~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon ~/.trading`, a crontab `daily_after_close` entry, loaded launchd jobs and LaunchAgents with "finn" in their name; then the migration plan (backup, copy, verify, or keep in place with the `*_HOME` variable).
+   - **Token lifetime (required, no default).** `--token-ttl D` (whole days written `Nd`, `1d` to `90d`, e.g. `30d`) is passed as `--ttl D` to every `tokens create` the install runs; without it the install is refused, a bad value is refused naming the flag.
    - **Disk minimum (yours, no default).** `--min-disk-gb N` (a positive whole number of GB, on `finndaemon doctor` and on `setup.sh`) adds two rows, `min-disk-prefix` and `min-disk-postgres` (the PostgreSQL data disk): WARN when fewer than N GB are free, PASS otherwise, never FAIL. Without the flag nothing is judged. `0`, a negative or a non-integer N is refused naming the flag.
    - FAIL rows stop a real run. A `WARN port-87xx in use by ...` means a live daemon holds the port: **a new daemon cannot start there until you stop the old one yourself** (the supervisor refuses and names the holder; nothing is stopped for you).
    - Python 3.12 missing: `brew install python@3.12` is your step.
@@ -21,7 +22,7 @@ What mode C gives you: the Server part in `/opt/FinnDaemon-<version>` (one `sudo
 ## 1. Look at the plan (dry run; runs nothing)
 
 ```
-./setup.sh --mode C --dry-run --backup-dir ~/FinnBackups
+./setup.sh --mode C --dry-run --backup-dir ~/FinnBackups --token-ttl 30d
 ```
 It prints, in order: the plan, the preflight, the **stack manifest**, the sudo step, the layout, PostgreSQL, the checkouts (`git clone --branch ...`), the roles, every component's own `install.sh`/`setup.sh` call, the agents, and your next steps. Nothing is cloned, created or loaded. Check the manifest table: component, repository, branch.
 
@@ -35,7 +36,7 @@ brew install postgresql@17          # your step; or let setup run exactly this w
 ```
 Then, with the sudo step approved after reading it in the dry run (two commands: `sudo install -d -o <you> -g <your group> /opt/FinnDaemon-2.1` and `sudo ln -sfn /opt/FinnDaemon-2.1 /opt/FinnDaemon`):
 ```
-./setup.sh --mode C --backup-dir ~/FinnBackups --approve-sudo
+./setup.sh --mode C --backup-dir ~/FinnBackups --token-ttl 30d --approve-sudo
 ```
 Add `--include proxy` only if you want the Proxy (default off in Mode L). Add `--calendar NAME=EXPR` only for jobs you want scheduled (section 5). It asks "Proceed?" unless `--yes`.
 
@@ -113,7 +114,7 @@ Settings that stay yours (unset means the component refuses and names the key; n
 
 Names: `screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup`, and the Workstation's `personal-label` (runs `registrar label` on the personal Registrar), `personal-track` (the v1.4 `registrar track` on the personal database; the Registrar-Hub's shadow tracking is a separate Server job, `hub-track`, not this one) and `submissions-poll` (`finn submissions poll`, with `FINN_AGENT_ROLE=scheduler`; it reads `FINN_HOME` only if that variable is set when you run setup, else `~/.finn`). On Linux and WSL2 the same three names are accepted by `--calendar NAME=EXPR` in modes B and C and become `systemd --user` timers instead of launchd agents (the Server jobs there keep their own `--*-calendar` flags; `--predictor-train-calendar` and `--predictor-score-calendar` exist for Linux mode A and need `--include predictor`). Calendar shapes launchd can honour exactly: `*-*-* HH:MM` or `Mon..Fri *-*-* HH:MM` (or one weekday). Anything else is refused before anything is installed.
 ```
-./setup.sh --mode C --backup-dir ~/FinnBackups --calendar 'screener-run=Mon..Fri *-*-* HH:MM' --calendar 'backup=*-*-* HH:MM'
+./setup.sh --mode C --backup-dir ~/FinnBackups --token-ttl 30d --calendar 'screener-run=Mon..Fri *-*-* HH:MM' --calendar 'backup=*-*-* HH:MM'
 ```
 (HH:MM is yours.) Each job becomes `StartCalendarInterval` agent `finndaemon.<job>` linked into `~/Library/LaunchAgents` and loaded with `launchctl bootstrap gui/<uid>`; it runs the project's own command (for example `screener --home .../var/screener run`). A Mac that is asleep at the scheduled time: what launchd does then (it normally runs one missed interval on wake) was not tested here; the jobs are idempotent by design.
 

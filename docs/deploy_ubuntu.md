@@ -46,7 +46,7 @@ engine is not started (no new wiring to it; its home is `/opt/FinnDaemon/var/tra
 
 ```
 git clone <InfraSetup URL> /opt/FinnDaemon/lib/InfraSetup && cd /opt/FinnDaemon/lib/InfraSetup     # as your user; sudo mkdir/chown first if /opt/FinnDaemon/lib is root's
-./setup.sh --profile server --backup-dir /srv/finndaemon-backup --dry-run  [--offbox-cmd '...'] [--scan-calendar '*-*-* 21:30:00'] [--token-check-days 10] \
+./setup.sh --profile server --backup-dir /srv/finndaemon-backup --token-ttl 30d --dry-run  [--offbox-cmd '...'] [--scan-calendar '*-*-* 21:30:00'] [--token-check-days 10] \
            [--oc endpoint-url https://HOST/v1 --oc key-file /path/key --oc model-operator NAME]
 ```
 
@@ -304,6 +304,7 @@ desk --home /opt/FinnDaemon-<VERSION>/var/desk settings set feeder_token_file.Re
 ```
 
 **Flags of `setup.sh`** (all without defaults):
+- `--token-ttl D`: REQUIRED when a selected component creates tokens. D is whole days written `Nd`, `1d` to `90d` (the services enforce 90 days), no default; anything else is refused naming the flag before anything runs. The installer passes it as `--ttl D` to every `tokens create` it runs (shown in the dry run). The wizard asks for it with no preset value; `--yes` and `--dry-run` without it are refused.
 - `--min-disk-gb N` (also `finndaemon doctor --min-disk-gb N` on macOS): WARN, never FAIL, when fewer than N GB are free on the prefix disk or the PostgreSQL data disk. Unset: the free space is only reported. N is a positive whole number, anything else is refused naming the flag.
 - `--predictor-train-calendar EXPR` and `--predictor-score-calendar EXPR` (systemd `OnCalendar`; need `--include predictor`, else refused): install `finndaemon-predictor-train` and `-score` service and timer units for the calendars you give, nothing otherwise. The train job exits 4 until the Predictor's owner settings exist.
 - `--calendar NAME=EXPR` in modes B and C: the Workstation jobs `personal-label` (`registrar label`), `personal-track` (`registrar track`) and `submissions-poll` (`finn submissions poll`, `FINN_AGENT_ROLE=scheduler`) as `systemd --user` timers; no default schedule.

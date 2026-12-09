@@ -97,7 +97,7 @@ host() {
   env PATH="$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Darwin INFRA_OPT_ROOT="$OPT" INFRA_LAUNCHAGENTS_DIR="$LA" PYTHON="$PYS" BREWP="$BREWP" \
     PORTS="38801 38803 38804 38805" PGPORT=45432 INFRA_PG_PASSWORD="$PW" STUB_OPT="$OPT" STUB_EXEC="${STUB_EXEC:-0}" "$@"
 }
-inst() { : > "$LOG"; : > "$CALLS"; host bash "$ROOT/setup.sh" "$@" </dev/null > "$T/out" 2>&1; }
+inst() { : > "$LOG"; : > "$CALLS"; host bash "$ROOT/setup.sh" --token-ttl 30d "$@" </dev/null > "$T/out" 2>&1; }
 mutating_calls() { grep -v "^brew --prefix\|^brew list\|^launchctl list\|^launchctl print\|^pg_isready" "$CALLS" | grep -q .; }   # lookups only: brew --prefix, brew list, launchctl list/print
 no_pw_leak() { ! grep -rq -- "$PW" "$T/out" "$LOG" "$CALLS" 2>/dev/null; }
 
@@ -245,7 +245,8 @@ check "the installed prefix carries bin/finndaemon, the supervisor and the helpe
 check "daemon agents were generated (plists in share/launchd-user, labels finndaemon.<component>) and NONE was linked into LaunchAgents or loaded" \
   '[ -f "$SRV/share/launchd-user/finndaemon.events.plist" ] || [ -f "$LINK/share/launchd-user/finndaemon.events.plist" ]; [ -z "$(ls "$LA")" ] && ! grep -q "launchctl bootstrap" "$CALLS"'
 check "no job is scheduled without a calendar: no job plist exists" '! ls "$SRV/share/launchd-user" | grep -q "screener-run\|desk-run\|backup"'
-check "nothing of the owner is set: no settings, no token with a ttl, no model credential, no calendar in the log" '! grep -qi "settings set\|--ttl\|credential\|config set\|waker rule\|profile apply" "$LOG"'
+check "nothing of the owner is set: no settings, no token with a ttl, no model credential, no calendar in the log" '! grep -v -- "tokens create .*--ttl 30d" "$LOG" | grep -qi "settings set\|--ttl\|credential\|config set\|waker rule\|profile apply"'
+check "--token-ttl: every tokens create of the real run carries --ttl 30d before --file" 'grep -q "tokens create" "$LOG" && [ -z "$(grep "tokens create" "$LOG" | grep -v -- "--ttl 30d --file")" ]'
 check "the output ends with the owner's next steps (start, check, smoke, tokens with --ttl, numbers, backup)" 'grep -q "finndaemon start" "$T/out" && grep -q "smoke_macos.sh" "$T/out" && grep -q "token create NAME --ttl N" "$T/out" && grep -q "backup.sh --backup-dir" "$T/out"'
 cp -R "$SRV/etc" "$T/etc.before"
 inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
@@ -520,14 +521,22 @@ check "setup.sh --mode C validates the new job calendars up front like the other
 inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17 --calendar 'personal-track=*-*-* 19:30'; rc=$?
 check "setup.sh --mode C --calendar personal-track=... installs that one agent (its REGISTRAR_HOME is the Workstation personal home)" '[ $rc -eq 0 ] && [ -L "$LA/finndaemon.personal-track.plist" ] && [ "$(ls "$LA" | wc -l | tr -d " ")" = 1 ] && [ "$(pq "$LA/finndaemon.personal-track.plist" "d.EnvironmentVariables.REGISTRAR_HOME")" = "$WS/var/registrar" ]'
 
-echo "# v2.1 build: etc/proxy.installed marker (mode C with the Proxy); no FINNDAEMON_PROXY_INSTALLED in any plist"
+echo "# v2.1 build: no etc/proxy.installed marker in mode C (the Proxy marker is mode A only, design 520); no FINNDAEMON_PROXY_INSTALLED in any plist"
 host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" agents > "$T/out" 2>&1
 check "the Predictor agent carries no FINNDAEMON_PROXY_INSTALLED, with or without the Proxy" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
 mkdaemon Proxy finnproxy "$SP/var/proxy"
 host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" agents > "$T/out" 2>&1
 check "with the Proxy installed the Predictor agent still has no FINNDAEMON_PROXY_INSTALLED" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
 rm -rf "$SP/lib/Proxy" "$SP/var/proxy"
-check "mode C --include proxy: the dry run plans the empty marker etc/proxy.installed; without the Proxy it does not" 'inst --mode C --yes --dry-run --backup-dir "$BK" --include proxy; grep -q "$SRV/etc/proxy.installed" "$T/out" && { inst --mode C --yes --dry-run --backup-dir "$BK"; ! grep -q "proxy.installed" "$T/out"; }'
+check "mode C: no etc/proxy.installed marker, with or without --include proxy (the marker is mode A only)" 'inst --mode C --yes --dry-run --backup-dir "$BK" --include proxy; ! grep -q "proxy.installed" "$T/out" && { inst --mode C --yes --dry-run --backup-dir "$BK"; ! grep -q "proxy.installed" "$T/out"; }'
+
+echo "# --token-ttl: required, validated, passed as --ttl to every tokens create (mode C)"
+: > "$LOG"; host bash "$ROOT/setup.sh" --mode C --yes --dry-run --backup-dir "$BK" </dev/null > "$T/out" 2>&1; rc=$?
+check "mode C without --token-ttl is refused with a message naming --token-ttl, nothing run" '[ $rc -ne 0 ] && grep -q -- "--token-ttl" "$T/out" && [ ! -s "$LOG" ]'
+for bad in 91d 0d 30 abc; do
+  host bash "$ROOT/setup.sh" --mode C --yes --dry-run --backup-dir "$BK" --token-ttl "$bad" </dev/null > "$T/out" 2>&1; rc=$?
+  check "mode C --token-ttl $bad is refused naming the flag" '[ $rc -ne 0 ] && grep -q -- "--token-ttl" "$T/out"'
+done
 
 echo "# v2.1 build: --min-disk-gb (WARN only, no default, a positive whole number)"
 mkdir -p "$T/dfbin"; printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 9000000 1 2097152 1%% /\\n"\n' > "$T/dfbin/df"; chmod +x "$T/dfbin/df"
@@ -545,7 +554,7 @@ done
 fresh
 inst --mode C --yes --dry-run --backup-dir "$BK" --min-disk-gb 0; rc=$?
 check "setup.sh --mode C --min-disk-gb 0 is refused up front naming the flag" '[ $rc -ne 0 ] && grep -q -- "--min-disk-gb" "$T/out" && ! grep -q "Plan: macOS" "$T/out"'
-: > "$LOG"; : > "$CALLS"; dfh bash "$ROOT/setup.sh" --mode C --yes --dry-run --backup-dir "$BK" --min-disk-gb 3 </dev/null > "$T/out" 2>&1; rc=$?
+: > "$LOG"; : > "$CALLS"; dfh bash "$ROOT/setup.sh" --token-ttl 30d --mode C --yes --dry-run --backup-dir "$BK" --min-disk-gb 3 </dev/null > "$T/out" 2>&1; rc=$?
 check "setup.sh --mode C --min-disk-gb 3 dry run: the preflight step shows the WARN rows and the install plan still runs to its end" '[ $rc -eq 0 ] && grep -q "^WARN  min-disk-prefix" "$T/out" && grep -q "done (dry run" "$T/out"'
 inst --mode C --yes --dry-run --backup-dir "$BK"
 check "no --min-disk-gb on setup.sh: no minimum row at all (no invented number)" '! grep -q "min-disk" "$T/out"'

@@ -239,7 +239,7 @@ printf '#!/bin/sh\nexec python3 "$@"\n' > "$T/sbin/python3.12"; chmod +x "$T/sbi
 printf 'ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' > "$T/os-release"
 SF="--finndaemon-home $T/root/opt/FinnDaemon/var --feeders-dir $T/root/opt/FinnDaemon/lib"
 srv() { : > "$T/calls"; env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/sbin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$T/root/etc/systemd/system" INFRA_SUDOERS_DIR="$T/root/etc/sudoers.d" \
-  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" bash "$ROOT/setup.sh" "$@" </dev/null > "$T/out" 2>&1; }
+  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" bash "$ROOT/setup.sh" --token-ttl 30d "$@" </dev/null > "$T/out" 2>&1; }
 BASE="--profile server --yes --dry-run $SF --backup-dir /srv/b"
 srv $BASE; rc=$?
 check "server default: no S11 step (opt-in; no sudoers file, no user)" '[ $rc -eq 0 ] && ! grep -q "useradd .*finndaemon-sysop\|sudoers\.d\|visudo" "$T/out"'

@@ -45,7 +45,7 @@ run() {  # run ARGS... : fresh HOME unless HOME_KEEP=1; stdin closed
   : > "$LOG"
   env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/out" 2>&1
+    bash "$SETUP" --token-ttl 30d "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/out" 2>&1
 }
 
 # 1. dry run changes nothing
@@ -66,12 +66,12 @@ check "NewsFeeder gets the same token name" \
 check "EventHub is installed with its defaults (the MCP extra comes with it; no --no-mcp) and set up SQLite-only; its setup makes trading's consumer token; no MCP flag without --register-mcp" \
   'grep -q "^install.sh $" "$LOG" && grep -q "^setup.sh --non-interactive --home $T/home/.findaemon/eventhub --token-name trading --token-file $T/home/.findaemon/eventhub/secrets/eventhub.token --start$" "$LOG"'
 check "EventHub gets a publish token per feeder, bound to its source, in the feeder's own secrets" \
-  'grep -q "^eventhub --home $T/home/.findaemon/eventhub tokens create datafeeder-publish --scopes publish --source datafeeder --file $T/home/.findaemon/datafeeder/secrets/eventhub-publish.token" "$LOG" && grep -q "^eventhub --home $T/home/.findaemon/eventhub tokens create newsfeeder-publish --scopes publish --source newsfeeder --file $T/home/.findaemon/newsfeeder/secrets/eventhub-publish.token" "$LOG"'
+  'grep -q "^eventhub --home $T/home/.findaemon/eventhub tokens create datafeeder-publish --scopes publish --source datafeeder --ttl 30d --file $T/home/.findaemon/datafeeder/secrets/eventhub-publish.token" "$LOG" && grep -q "^eventhub --home $T/home/.findaemon/eventhub tokens create newsfeeder-publish --scopes publish --source newsfeeder --ttl 30d --file $T/home/.findaemon/newsfeeder/secrets/eventhub-publish.token" "$LOG"'
 check "EventHub never gets the shared token name, and without --register-mcp no MCP flag and no mcp token" \
   '! grep "^setup.sh .*/eventhub " "$LOG" | grep -q -- "register-mcp\|agents" && ! grep -q "tokens create mcp" "$LOG" && ! grep -q -- "--no-mcp" "$LOG"'
 check "no token value is ever printed" '! grep -q "eh_[0-9a-f]\{8\}" "$T/out"'
 check "trading is initialised and gets its price token" \
-  'grep -q "^trading init --instance paper" "$LOG" && grep -q "^trading data tokens create trading --file $T/home/.trading/secrets/datafeeder.token" "$LOG"'
+  'grep -q "^trading init --instance paper" "$LOG" && grep -q "^trading data tokens create trading --ttl 30d --file $T/home/.trading/secrets/datafeeder.token" "$LOG"'
 check "doctor runs last" '[ "$(tail -n1 "$LOG")" = "trading doctor" ]'
 check "sqlite run does not ask for the postgres extra" '! grep -q "with-postgres" "$LOG"'
 
@@ -103,7 +103,7 @@ run --yes --register-mcp --skip trading; rc=$?
 check "register-mcp: EventHub setup gets --register-mcp-run, like the feeders" \
   '[ $rc -eq 0 ] && grep "^setup.sh .*/eventhub " "$LOG" | grep -q -- "--register-mcp-run$" && [ "$(grep -c -- "--register-mcp-run" "$LOG")" -eq 4 ]'
 check "register-mcp: a read-only mcp token is created at secrets/mcp.token" \
-  'grep -q "^eventhub --home $EHH tokens create mcp --scopes read --file $EHH/secrets/mcp.token$" "$LOG"'
+  'grep -q "^eventhub --home $EHH tokens create mcp --scopes read --ttl 30d --file $EHH/secrets/mcp.token$" "$LOG"'
 check "register-mcp: the mcp token is created BEFORE EventHub's setup.sh runs" \
   '[ "$(grep -n "tokens create mcp" "$LOG" | cut -d: -f1)" -lt "$(grep -n "^setup.sh .*/eventhub " "$LOG" | cut -d: -f1)" ]'
 run --yes --register-mcp; rc=$?
@@ -117,7 +117,7 @@ run --yes --register-mcp --skip eventhub; rc=$?
 check "register-mcp with EventHub skipped: no mcp token, EventHub untouched" '[ $rc -eq 0 ] && ! grep -q "tokens create mcp" "$LOG" && ! grep -q "/eventhub " "$LOG"'
 run --yes --dry-run --register-mcp --skip trading; rc=$?
 check "dry run with --register-mcp shows the mcp token step and the flag, runs nothing" \
-  '[ $rc -eq 0 ] && grep -q "tokens create mcp --scopes read --file $EHH/secrets/mcp.token" "$T/out" && grep -q -- "--register-mcp-run" "$T/out" && [ ! -s "$LOG" ]'
+  '[ $rc -eq 0 ] && grep -q "tokens create mcp --scopes read --ttl 30d --file $EHH/secrets/mcp.token" "$T/out" && grep -q -- "--register-mcp-run" "$T/out" && [ ! -s "$LOG" ]'
 
 # 3e. Analysts, the fifth project: tokens made at the owning services' CLIs with the least scopes
 ANH="$T/home/.analysts"; FDH="$T/home/.findaemon"
@@ -127,20 +127,20 @@ check "Analysts is cloned and installed, then set up with its own home (non-inte
 check "Analysts set up AFTER EventHub and the feeders (its tokens need their services)" \
   '[ "$(grep -n "^setup.sh .*/\.analysts$" "$LOG" | cut -d: -f1)" -gt "$(grep -n "^setup.sh .*/eventhub\( \|$\)" "$LOG" | cut -d: -f1)" ]'
 check "Analysts read tokens come from the feeders' own CLIs, with each service's default read scope (NewsFeeder's is read:untrusted, the only one its routes accept), under the names the Analysts docs use" \
-  'grep -q "^datafeeder --home $FDH/datafeeder tokens create analysts --file $ANH/secrets/datafeeder.token$" "$LOG" && grep -q "^newsfeeder --home $FDH/newsfeeder tokens create analysts --file $ANH/secrets/newsfeeder.token$" "$LOG"'
+  'grep -q "^datafeeder --home $FDH/datafeeder tokens create analysts --ttl 30d --file $ANH/secrets/datafeeder.token$" "$LOG" && grep -q "^newsfeeder --home $FDH/newsfeeder tokens create analysts --ttl 30d --file $ANH/secrets/newsfeeder.token$" "$LOG"'
 check "EventHub: a READ-ONLY token for the MCP tools and a separate read,ack token for the waker (agents never hold ack)" \
-  'grep -q "^eventhub --home $FDH/eventhub tokens create analysts --scopes read --file $ANH/secrets/eventhub.token$" "$LOG" && grep -q "^eventhub --home $FDH/eventhub tokens create waker --scopes read,ack --file $ANH/secrets/waker.token$" "$LOG" && ! grep -q "scopes read,ack --file $ANH/secrets/eventhub.token" "$LOG"'
+  'grep -q "^eventhub --home $FDH/eventhub tokens create analysts --scopes read --ttl 30d --file $ANH/secrets/eventhub.token$" "$LOG" && grep -q "^eventhub --home $FDH/eventhub tokens create waker --scopes read,ack --ttl 30d --file $ANH/secrets/waker.token$" "$LOG" && ! grep -q "scopes read,ack --file $ANH/secrets/eventhub.token" "$LOG"'
 check "EventHub: the publish token (source manual) that 'analysts idea submit|request' reads; without it \"any ideas?\" fails on a fresh install" \
-  'grep -q "^eventhub --home $FDH/eventhub tokens create eventhub-manual --scopes publish --source manual --file $ANH/secrets/eventhub-manual.token$" "$LOG"'
+  'grep -q "^eventhub --home $FDH/eventhub tokens create eventhub-manual --scopes publish --source manual --ttl 30d --file $ANH/secrets/eventhub-manual.token$" "$LOG"'
 check "SQLite storage: the Registrar (PostgreSQL only) is skipped with the reason, nothing cloned or run" '! grep -qi registrar "$LOG" && [ ! -e "$T/home/FinnancialDaemon/Registrar" ] && grep -q "Registrar *skipped: needs PostgreSQL" "$T/out"'
 check "no token value in the output (Analysts run)" '! grep -q "eh_[0-9a-f]\{8\}\|df_[0-9a-f]\{8\}\|nf_[0-9a-f]\{8\}" "$T/out"'
 run --yes --skip analysts --skip trading; rc=$?
 check "--skip analysts: no clone, no setup, no Analysts tokens" '[ $rc -eq 0 ] && [ ! -e "$T/home/FinnancialDaemon/Analysts" ] && ! grep -q "analysts" "$LOG"'
 run --yes --skip eventhub --skip trading; rc=$?
-check "EventHub skipped: Analysts gets feeder tokens but no EventHub tokens" '[ $rc -eq 0 ] && grep -q "tokens create analysts --file $ANH/secrets/datafeeder.token" "$LOG" && ! grep -q "waker" "$LOG" && ! grep -q "eventhub-manual" "$LOG"'
+check "EventHub skipped: Analysts gets feeder tokens but no EventHub tokens" '[ $rc -eq 0 ] && grep -q "tokens create analysts --ttl 30d --file $ANH/secrets/datafeeder.token" "$LOG" && ! grep -q "waker" "$LOG" && ! grep -q "eventhub-manual" "$LOG"'
 mkdir -p "$ANH/secrets"; : > "$ANH/secrets/waker.token"
 HOME_KEEP=1 run --yes --skip trading; rc=$?
-check "an existing waker.token is kept, the others still made" '[ $rc -eq 0 ] && ! grep -q "tokens create waker" "$LOG" && grep -q "tokens create analysts --scopes read --file $ANH/secrets/eventhub.token" "$LOG"'
+check "an existing waker.token is kept, the others still made" '[ $rc -eq 0 ] && ! grep -q "tokens create waker" "$LOG" && grep -q "tokens create analysts --scopes read --ttl 30d --file $ANH/secrets/eventhub.token" "$LOG"'
 run --yes --dry-run --skip trading; rc=$?
 check "dry run shows the Analysts steps and runs nothing" '[ $rc -eq 0 ] && grep -q "Analysts" "$T/out" && grep -q "tokens create waker --scopes read,ack" "$T/out" && [ ! -s "$LOG" ]'
 run --yes --register-mcp --skip trading; rc=$?
@@ -172,7 +172,7 @@ check "bad --postgres value refused" '[ $rc -ne 0 ]'
 printf 'n\n\n\n\n\nmytoken\n\nn\nn\nn\ny\n' > "$T/answers"
 rm -rf "$T/home"; mkdir -p "$T/home"; : > "$LOG"
 env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" \
-  TRADING_URL="$T/src/agentic_trading" bash "$SETUP" --no-check < "$T/answers" > "$T/out" 2>&1; rc=$?
+  TRADING_URL="$T/src/agentic_trading" bash "$SETUP" --token-ttl 30d --no-check < "$T/answers" > "$T/out" 2>&1; rc=$?
 check "wizard (SQLite, custom token name) succeeds" '[ $rc -eq 0 ]'
 check "wizard used the typed token name" 'grep -q -- "--token-name mytoken" "$LOG"'
 
@@ -193,7 +193,7 @@ check "no NF_PICK: no source flag at all (nothing is chosen for you)" '! grep "^
 RGH="$T/home/.registrar"
 INFRA_PG_PASSWORD='p@ss:w/rd#1' run --yes --dry-run --postgres existing --pg-host db.example --pg-user fin --pg-db-registrar regdb --pg-admin-user dba --skip trading; rc=$?
 check "dry run with PostgreSQL shows every Registrar step and runs nothing" \
-  '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && [ ! -e "$T/home/FinnancialDaemon" ] && grep -q "^== Registrar" "$T/out" && grep -q "git clone .*Registrar" "$T/out" && grep -q -- "-m venv .*Registrar/.venv" "$T/out" && grep -q "pip install --quiet -e .*Registrar" "$T/out" && grep -q "psql .* -U dba .*-v dbname=regdb -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "psql .*-v dbname=regdb_test -f " "$T/out" && grep -q "registrar migrate" "$T/out" && grep -q "registrar doctor" "$T/out" && grep -q "tokens create registrar --file $RGH/secrets/datafeeder.token" "$T/out"'
+  '[ $rc -eq 0 ] && [ ! -s "$LOG" ] && [ ! -e "$T/home/FinnancialDaemon" ] && grep -q "^== Registrar" "$T/out" && grep -q "git clone .*Registrar" "$T/out" && grep -q -- "-m venv .*Registrar/.venv" "$T/out" && grep -q "pip install --quiet -e .*Registrar" "$T/out" && grep -q "psql .* -U dba .*-v dbname=regdb -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out" && grep -q "psql .*-v dbname=regdb_test -f " "$T/out" && grep -q "registrar migrate" "$T/out" && grep -q "registrar doctor" "$T/out" && grep -q "tokens create registrar --ttl 30d --file $RGH/secrets/datafeeder.token" "$T/out"'
 check "dry run: migrate comes before doctor, and the token after both; no unit, start or waker is planned for the Registrar" \
   '[ "$(grep -n "registrar migrate" "$T/out" | head -n1 | cut -d: -f1)" -lt "$(grep -n "registrar doctor" "$T/out" | head -n1 | cut -d: -f1)" ] && [ "$(grep -n "registrar doctor" "$T/out" | head -n1 | cut -d: -f1)" -lt "$(grep -n "tokens create registrar" "$T/out" | head -n1 | cut -d: -f1)" ] && ! grep -i "^+ .*registrar" "$T/out" | grep -qi "systemctl\|--start\|waker"'
 check "dry run: the plan names the database and says no daemon, and no password or DSN is printed" \
@@ -222,7 +222,7 @@ printf '\n\n\n\n\n\n\n\n\nn\ny\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4
 rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
 env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-  bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --start --register-mcp --skip trading < "$T/answers2" > "$T/out" 2>&1; rc=$?
+  bash "$SETUP" --token-ttl 30d --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --start --register-mcp --skip trading < "$T/answers2" > "$T/out" 2>&1; rc=$?
 check "wizard run with PostgreSQL succeeds and clones the Registrar" '[ $rc -eq 0 ] && [ -d "$T/home/FinnancialDaemon/Registrar/.git" ]'
 check "Registrar: the stub venv is kept, editable install, DBA script run twice (database and _test) as the superuser, passwords asked only for the first" \
   'grep -q "^pip install --quiet -e $T/home/FinnancialDaemon/Registrar$" "$LOG" && [ "$(grep -c "^psql .*-d postgres .*create_pg_role.sql" "$LOG")" -eq 2 ] && grep -q "^psql .*-v dbname=registrar -v set_password=1 -f " "$LOG" && grep -q "^psql .*-v dbname=registrar_test -f " "$LOG" && ! grep "dbname=registrar_test" "$LOG" | grep -q set_password'
@@ -234,7 +234,7 @@ check "Registrar: release.env holds REGISTRAR_RELEASE_DSN alone (registrar_relea
   '[ "$(stat -c %a "$RGH/secrets/release.env" 2>/dev/null || stat -f %Lp "$RGH/secrets/release.env")" = 600 ] && [ "$(wc -l < "$RGH/secrets/release.env" | tr -d " ")" -eq 1 ] && grep -q "^REGISTRAR_RELEASE_DSN=postgresql://registrar_release:PW-rel-Zq5@localhost:5432/registrar$" "$RGH/secrets/release.env" && ! grep -qi release "$RGH/secrets/db.env"'
 check "Registrar: each password is the one typed for that role" 'grep -q "registrar_owner:PW-owner-Zq1@" "$RGH/secrets/db.env" && grep -q "registrar_app:PW-app-Zq2@" "$RGH/secrets/db.env" && grep -q "registrar_ro:PW-ro-Zq3@" "$RGH/secrets/db.env" && grep -q "predictor_app:PW-pred-Zq4@" "$RGH/secrets/db.env"'
 check "Registrar: migrate then doctor run with REGISTRAR_HOME set, then DataFeeder's own CLI makes the token (default read scope); all after the roles" \
-  'grep -q "^registrar migrate home=$RGH$" "$LOG" && grep -q "^registrar doctor home=$RGH$" "$LOG" && grep -q "^datafeeder --home $T/home/.findaemon/datafeeder --instance paper tokens create registrar --file $RGH/secrets/datafeeder.token$" "$LOG" && [ "$(grep -n "^psql .*create_pg_role" "$LOG" | tail -n1 | cut -d: -f1)" -lt "$(grep -n "^registrar migrate" "$LOG" | cut -d: -f1)" ] && [ "$(grep -n "^registrar doctor" "$LOG" | cut -d: -f1)" -lt "$(grep -n "tokens create registrar" "$LOG" | cut -d: -f1)" ]'
+  'grep -q "^registrar migrate home=$RGH$" "$LOG" && grep -q "^registrar doctor home=$RGH$" "$LOG" && grep -q "^datafeeder --home $T/home/.findaemon/datafeeder --instance paper tokens create registrar --ttl 30d --file $RGH/secrets/datafeeder.token$" "$LOG" && [ "$(grep -n "^psql .*create_pg_role" "$LOG" | tail -n1 | cut -d: -f1)" -lt "$(grep -n "^registrar migrate" "$LOG" | cut -d: -f1)" ] && [ "$(grep -n "^registrar doctor" "$LOG" | cut -d: -f1)" -lt "$(grep -n "tokens create registrar" "$LOG" | cut -d: -f1)" ]'
 check "Registrar: no start, no daemon, no MCP flag; the feeders keep their --start" '! grep "^registrar \|^pip " "$LOG" | grep -q -- "--start\|register-mcp\|waker" && grep -q "setup.sh .*datafeeder .*--start" "$LOG"'
 check "Registrar: no password, DSN or token value in the output or the log (the typed passwords reached only the mode-600 files)" \
   '! grep -q "PW-owner\|PW-app\|PW-ro\|PW-pred\|PW-rel\|Zq[1-5]\|p@ss\|w/rd" "$T/out" "$LOG" && ! grep -q "postgresql://" "$T/out" "$LOG"'
@@ -245,7 +245,7 @@ check "Registrar: the final summary names the token and db.env paths and says th
 : > "$LOG"
 env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/stubs:$PATH" HOME="$T/home" LOG="$LOG" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-  bash "$SETUP" --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp --skip trading < <(printf '\n\n\n\n\n\n\n\n\nn\ny\n') > "$T/out" 2>&1; rc=$?
+  bash "$SETUP" --token-ttl 30d --no-check --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp --skip trading < <(printf '\n\n\n\n\n\n\n\n\nn\ny\n') > "$T/out" 2>&1; rc=$?
 check "re-run: existing db.env and release.env are kept (no roles touched, no password asked), migrate still runs (idempotent)" \
   '[ $rc -eq 0 ] && grep -q "db.env and release.env already exist (kept" "$T/out" && ! grep -q "^psql .*create_pg_role" "$LOG" && grep -q "^registrar migrate" "$LOG" && [ "$(wc -l < "$RGH/secrets/db.env" | tr -d " ")" -eq 4 ]'
 
@@ -334,7 +334,7 @@ runpg() {  # runpg ARGS...  (RUNPG_KEEP=1 keeps the home; UP lists the ports the
   local starts='n\n'; case " $* " in *" --start "*|*" --operate "*) starts="" ;; esac   # the "start the daemons?" question is asked unless given
   PATH="$T/curlstub:$T/stubs:$ORIG_PATH" env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" UP="${UP:-}" INFRA_PG_PASSWORD='p@ss:w/rd#1' \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp "$@" < <(printf '\n\n\n\n\n\n\n\n\nn\n%by\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\nPW-rel-Zq5\n' "$starts") > "$T/out" 2>&1
+    bash "$SETUP" --token-ttl 30d --postgres existing --pg-host localhost --pg-port 5432 --pg-user fin --timescaledb --contact me@example.com --register-mcp "$@" < <(printf '\n\n\n\n\n\n\n\n\nn\n%by\nPW-owner-Zq1\nPW-app-Zq2\nPW-ro-Zq3\nPW-pred-Zq4\nPW-rel-Zq5\n' "$starts") > "$T/out" 2>&1
 }
 CFG="$RGH/config"; rm -rf "${RG_STATE:?}"/*
 runpg --no-check --skip trading --feeder-instance paper --symbols aapl,msft; rc=$?
@@ -404,7 +404,7 @@ check "first run without seeds or your own files is skipped with the reason" '[ 
 # --registrar-home: the Registrar's own home elsewhere (the machine where it ran by hand uses ~/.registrar)
 UP="8703" runpg --no-check --skip trading --feeder-instance paper --registrar-home "$T/home/.registrar"; rc=$?
 check "--registrar-home: db.env, the DataFeeder token and migrate/doctor all use that home" \
-  '[ $rc -eq 0 ] && [ -f "$T/home/.registrar/secrets/db.env" ] && grep -q "^registrar migrate home=$T/home/.registrar$" "$LOG" && grep -q "tokens create registrar --file $T/home/.registrar/secrets/datafeeder.token" "$LOG"'
+  '[ $rc -eq 0 ] && [ -f "$T/home/.registrar/secrets/db.env" ] && grep -q "^registrar migrate home=$T/home/.registrar$" "$LOG" && grep -q "tokens create registrar --ttl 30d --file $T/home/.registrar/secrets/datafeeder.token" "$LOG"'
 
 # 9c2. starter ticker groups: offered, never imposed; each group = a DataFeeder list on the scan level; same instance and the same order
 { sym_line AAPL "$SHORT"; sym_line XOM "$LONG"; sym_line QQQ "$LONG"; sym_line _VIX "$LONG"; sym_line SPY "$LONG"; } > "$DF_STATE/symbols"; touch "$DF_STATE/running"
@@ -427,7 +427,7 @@ check "--tickers-file: a missing file and a bad group name are refused" '! RUN_E
 wiz() {  # wiz MENU_CHOICE [GROUP_NAMES]: the SQLite wizard, answers on stdin
   rm -rf "${T:?}/home"; mkdir -p "$T/home"; : > "$LOG"
   env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" --no-check --skip trading --contact me@example.com --register-mcp --start --feeder-instance default < <(printf 'n\n\n\n\n\nmytoken\ny\n\n\n\n%s\n%s\n\n\n\n\n\ny\n' "$1" "${2:-}") > "$T/out" 2>&1
+    bash "$SETUP" --token-ttl 30d --no-check --skip trading --contact me@example.com --register-mcp --start --feeder-instance default < <(printf 'n\n\n\n\n\nmytoken\ny\n\n\n\n%s\n%s\n\n\n\n\n\ny\n' "$1" "${2:-}") > "$T/out" 2>&1
 }
 wiz 1; rc=$?
 check "wizard: the groups are shown as an example; the first choice (Enter) skips: nothing is adopted" '[ $rc -eq 0 ] && grep -q "Starter ticker groups (EXAMPLE, NOT A RECOMMENDATION" "$T/out" && grep -q "energy_power DUK NEE VST" "$T/out" && ! grep -q "lists \|cboe" "$LOG"'
@@ -460,6 +460,21 @@ PATH="$T/curlstub:$ORIG_PATH" UP="8703 8704" RUN_EXTRA="" run --yes --start --sk
 check "operational check: a service that is down is a FAIL and setup exits 1" '[ $rc -eq 1 ] && grep -q "^FAIL  news " "$T/out" && grep -q "at least one FAIL" "$T/out"'
 RUN_EXTRA="" run --yes --skip trading --feeder-instance paper; rc=$?
 check "without --start there is no operational check, and the way to run it is named" '[ $rc -eq 0 ] && ! grep -q "^== Operational check" "$T/out" && grep -q "bin/finndaemon check" "$T/out"'
+
+# 99. --token-ttl: required, validated (Nd, 1d..90d), passed as --ttl to every tokens create
+rawrun() { : > "$LOG"; rm -rf "$T/home"; mkdir -p "$T/home"; env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" \
+  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+  bash "$SETUP" "$@" --feeder-instance default --no-check </dev/null > "$T/out" 2>&1; }
+rawrun --yes --dry-run; rc=$?
+check "--token-ttl missing with --yes --dry-run: refused with one line naming --token-ttl, nothing run" '[ $rc -ne 0 ] && [ "$(grep -c -- "--token-ttl" "$T/out")" -ge 1 ] && [ ! -s "$LOG" ] && [ ! -e "$T/home/FinnancialDaemon" ]'
+rawrun --yes --skip eventhub --skip analysts --skip registrar --skip trading --skip datafeeder --skip newsfeeder --dry-run; rc=$?
+check "--token-ttl is not needed when no selected component creates tokens" '[ $rc -eq 0 ]'
+for bad in 91d 0d 30 d 30h -5d 1.5d; do
+  rawrun --yes --dry-run --token-ttl "$bad"; rc=$?
+  check "--token-ttl $bad is refused naming the flag" '[ $rc -eq 2 ] && grep -q -- "--token-ttl" "$T/out" && [ ! -s "$LOG" ]'
+done
+rawrun --yes --dry-run --token-ttl 90d --register-mcp; rc=$?
+check "--token-ttl 90d is accepted and every tokens create in the dry run carries --ttl 90d" '[ $rc -eq 0 ] && grep -q "tokens create" "$T/out" && [ -z "$(grep "tokens create" "$T/out" | grep -v -- "--ttl 90d --file")" ]'
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

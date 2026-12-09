@@ -16,11 +16,12 @@
 #                         desk-run backup, and the Workstation's personal-label personal-track submissions-poll. Only the calendars you pass are
 #                         scheduled (no defaults); EXPR: '*-*-* HH:MM' or 'Mon..Fri *-*-* HH:MM'.
 #   --min-disk-gb N       WARN (never FAIL) when fewer than N GB are free on the prefix disk or the PostgreSQL data disk; no default, unset = report only
+#   --token-ttl D         REQUIRED: the lifetime of every token created here, passed as --ttl D to each `tokens create` (Nd, 1d to 90d, e.g. 30d; no default)
 #   (--predictor-train-calendar / --predictor-score-calendar are the Linux systemd spelling: on macOS use --calendar predictor-train=EXPR)
 # Environment (tests): INFRA_OPT_ROOT (/opt), INFRA_LAUNCHAGENTS_DIR, INFRA_UNAME_S, PYTHON. Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
-DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; PROXY=0; CALS=(); MINGB=""; MD_ARGS=()
+DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; PROXY=0; CALS=(); MINGB=""; MD_ARGS=(); TTL=""
 die() { echo "setup (macOS mode C): $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 note() { echo "   $*"; }
@@ -35,12 +36,14 @@ while [ $# -gt 0 ]; do
     --include) [ "${2:-}" = proxy ] || die "--include takes proxy here (the other components are always part of mode C)"; PROXY=1; shift ;;
     --calendar) CALS+=("${2:-}"); shift ;;
     --min-disk-gb) MINGB="${2:-}"; "$HERE/mindisk.sh" validate "$MINGB" || exit 1; MD_ARGS=(--min-disk-gb "$MINGB"); [ $# -lt 2 ] || shift ;;
+    --token-ttl) TTL="${2:-}"; "$HERE/tokenttl.sh" validate "$TTL" || exit 1; [ $# -lt 2 ] || shift ;;
     --predictor-train-calendar|--predictor-score-calendar) die "$1 is the Linux systemd spelling (OnCalendar); on macOS use --calendar predictor-${1#--predictor-}=EXPR with the same job name (predictor-train or predictor-score)" ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --include proxy --calendar --min-disk-gb; see --help)" ;;
+    -h|--help) sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --include proxy --calendar --min-disk-gb --token-ttl; see --help)" ;;
   esac
   shift
 done
+[ -n "$TTL" ] || die "--token-ttl D is required (e.g. --token-ttl 30d; 1d to 90d, no default): every token this install creates gets it as --ttl"
 [ -n "$BK" ] || die "--backup-dir DIR is required (no default; a folder outside both prefixes)"
 OPT="${INFRA_OPT_ROOT:-/opt}"; VER="$(head -n 1 "$ROOT/share/VERSION" 2>/dev/null)"
 printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || die "share/VERSION must hold one release number such as 2.1 (got '$VER')"
@@ -164,7 +167,7 @@ mk_token() {   # mk_token CLI HOME NAME FILE SCOPES [SOURCE [INSTANCE]]: at the 
   [ -z "$inst" ] || a+=(--instance "$inst")
   [ -z "$scopes" ] || a+=(--scopes "$scopes"); [ -z "$source" ] || a+=(--source "$source")
   must "$cli"
-  run "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --file "$file"
+  run "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --ttl "$TTL" --file "$file"
 }
 venv() {   # venv DIR EXTRA: a plain venv for a checkout that ships no install.sh
   must "$1/pyproject.toml"
@@ -200,7 +203,6 @@ echo "-- Desk (S12, intake 8706; run job)"
 venv "$L/Desk" "[test]"
 if [ "$PROXY" = 1 ]; then
   echo "-- Proxy (S6)"; must "$L/Proxy/install.sh"; run "$L/Proxy/install.sh" --with-tests; run "$L/Proxy/setup.sh" --home "$HV/proxy"
-  run install -m 644 /dev/null "$SRV/etc/proxy.installed"   # empty marker: the Proxy is installed (the Predictor's doctor reads it)
 fi
 echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
 run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714

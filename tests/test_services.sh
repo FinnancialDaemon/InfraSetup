@@ -223,7 +223,7 @@ srv() {
   env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$T/sbin:$PATH" HOME="$T/home" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" \
     INFRA_FORCE_SYSTEMD=1 INFRA_UNIT_DIR="$T/root/etc/systemd/system" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" SCREENER_URL="$T/src/Screener" REGISTRAR_URL="$T/src/Registrar" DESK_URL="$T/src/Desk" PROXY_URL="$T/src/Proxy" \
-    bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
+    bash "$SETUP" --token-ttl 30d "$@" </dev/null > "$T/out" 2>&1
 }
 BASE="--profile server --yes --dry-run $SF --backup-dir /srv/b"
 srv $BASE; rc=$?

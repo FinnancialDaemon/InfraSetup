@@ -22,7 +22,7 @@ OPT="$T/opt"; P="$OPT/FinnDaemon-$VER"; LINK="$OPT/FinnDaemon"; HM="$T/home"; WS
 
 mk() {  # a stub repo whose scripts only log their arguments
   local d="$T/src/$1"; mkdir -p "$d/bin" "$d/.venv/bin" "$d/scripts"; git -C "$d" init -q
-  printf '#!/bin/sh\necho "install.sh $*" >> "$LOG"\n' > "$d/install.sh"
+  printf '#!/bin/sh\necho "install.sh $*" >> "$LOG"\ncase "$0" in */Proxy/*) if [ "${FAIL_PROXY:-0}" = 1 ]; then exit 1; fi ;; esac\n' > "$d/install.sh"
   printf '#!/bin/sh\necho "setup.sh $*" >> "$LOG"\n' > "$d/setup.sh"
   printf '#!/bin/sh\necho "trading $*" >> "$LOG"\n' > "$d/bin/trading"
   for c in eventhub datafeeder newsfeeder analysts registrar screener desk finnproxy predictor; do
@@ -89,7 +89,7 @@ sh_() {  # sh_ UNAME ARGS...: the host stub; Linux (systemd forced) or Darwin
   env -u TRADING_HOME -u FINNDAEMON_HOME -u FINDAEMON_HOME PATH="$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S="$u" INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 \
     INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" INFRA_ETC_SYSTEMD_USER="$T/units-user" \
     LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" STUB_EXEC="${STUB_EXEC:-0}" PREDICTOR_URL="${PREDICTOR_URL:-$T/src/Predictor}" \
-    bash "$SETUP" "$@" </dev/null > "$T/out" 2>&1
+    bash "$SETUP" --token-ttl 30d "$@" </dev/null > "$T/out" 2>&1
 }
 lin() { sh_ Linux "$@"; }
 mac() { sh_ Darwin "$@"; }
@@ -324,7 +324,7 @@ check "with no old home present no migration plan is printed" '[ $rc -eq 0 ] && 
 echo "# upgrade and rollback (a new prefix beside the old one, copy etc and var, flip the symlink)"
 fresh
 OLD="$OPT/FinnDaemon-1.9"; mkdir -p "$OLD/etc/secrets/datafeeder" "$OLD/var/datafeeder" "$OLD/share" "$P/etc" "$P/var" "$P/share"
-echo 1.9 > "$OLD/share/VERSION"; echo "setting=7" > "$OLD/etc/settings.conf"; ( umask 077; echo tk > "$OLD/etc/secrets/datafeeder/a.token" ); echo "rows" > "$OLD/var/datafeeder/store.db"; echo "$VER" > "$P/share/VERSION"
+echo 1.9 > "$OLD/share/VERSION"; echo "setting=7" > "$OLD/etc/settings.conf"; ( umask 077; echo tk > "$OLD/etc/secrets/datafeeder/a.token" ); echo "rows" > "$OLD/var/datafeeder/store.db"; : > "$OLD/etc/proxy.installed"; echo "$VER" > "$P/share/VERSION"
 ln -sfn "$OLD" "$LINK"
 STUB_EXEC=1 lin upgrade --mode A --yes --dry-run; rc=$?
 check "upgrade --dry-run prints the steps (stop, copy etc and var, schema, flip, start, verify) and changes nothing" \
@@ -335,6 +335,7 @@ check "upgrade --yes without --approve-sudo is refused and changes nothing" '[ $
 STUB_EXEC=1 lin upgrade --mode A --yes --approve-sudo; rc=$?
 check "upgrade copies etc and var into the new prefix and keeps the old prefix intact" \
   '[ $rc -eq 0 ] && [ "$(cat "$P/etc/settings.conf")" = "setting=7" ] && [ "$(cat "$P/var/datafeeder/store.db")" = rows ] && [ "$(cat "$OLD/var/datafeeder/store.db")" = rows ] && [ "$(mode_of "$P/etc/secrets/datafeeder/a.token")" = 600 ]'
+check "upgrade does not carry the old etc/proxy.installed into a new prefix that has no Proxy (the old one keeps its marker)" '[ ! -e "$P/etc/proxy.installed" ] && [ -e "$OLD/etc/proxy.installed" ]'
 check "upgrade flips /opt/FinnDaemon to the new prefix, records the previous one, stops then starts the target, runs verify" \
   '[ "$(readlink "$LINK")" = "$P" ] && [ "$(cat "$P/share/PREVIOUS")" = "$OLD" ] && grep -q "systemctl stop finndaemon.target" "$CALLS" && grep -q "systemctl start finndaemon.target" "$CALLS" && grep -q "verify.sh" "$T/out"'
 STUB_EXEC=1 lin rollback --mode A --yes --approve-sudo; rc=$?
@@ -614,6 +615,8 @@ lin --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
 check "mode A dry run without the Proxy plans no marker" '[ $rc -eq 0 ] && ! grep -q "proxy.installed" "$T/out"'
 fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include proxy --proxy-allow-networks '10.0.0.0/8'; rc=$?
 check "mode A with the Proxy: etc/proxy.installed exists and is empty" '[ $rc -eq 0 ] && [ -f "$P/etc/proxy.installed" ] && [ ! -s "$P/etc/proxy.installed" ]'
+fresh; FAIL_PROXY=1 STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include proxy --proxy-allow-networks '10.0.0.0/8'; rc=$?
+check "mode A: a failed Proxy install leaves no etc/proxy.installed (the marker is written after setup_proxy succeeded)" '[ $rc -ne 0 ] && [ ! -e "$P/etc/proxy.installed" ]'
 fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK"; rc=$?
 check "mode A without the Proxy: no etc/proxy.installed" '[ $rc -eq 0 ] && [ ! -e "$P/etc/proxy.installed" ]'
 lin --mode A --yes --dry-run --backup-dir "$BK" --include predictor --include proxy --proxy-allow-networks '10.0.0.0/8' --predictor-score-calendar '*-*-* 18:00:00'; rc=$?
@@ -666,9 +669,9 @@ for bad in 0 -1 2.5 abc ""; do
   check "--min-disk-gb '$bad' is refused naming the flag, before any plan" '[ $rc -ne 0 ] && grep -q -- "--min-disk-gb" "$T/out" && ! grep -q "== 1. This machine" "$T/out"'
 done
 : > "$LOG"; : > "$CALLS"
-env PATH="$T/dfbin:$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" bash "$SETUP" --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb 3 </dev/null > "$T/out" 2>&1; rc=$?
+env PATH="$T/dfbin:$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" bash "$SETUP" --token-ttl 30d --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb 3 </dev/null > "$T/out" 2>&1; rc=$?
 check "--min-disk-gb 3 with 2 GB free: WARN rows for the prefix and the PostgreSQL data disk in the plan, the dry run still succeeds (never FAIL)" '[ $rc -eq 0 ] && grep -q "WARN  min-disk-prefix .*2 GB free" "$T/out" && grep -q "WARN  min-disk-postgres" "$T/out" && ! grep -q "FAIL  min-disk" "$T/out"'
-env PATH="$T/dfbin:$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" bash "$SETUP" --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb 2 </dev/null > "$T/out" 2>&1; rc=$?
+env PATH="$T/dfbin:$T/bin:$PATH" HOME="$HM" TMPDIR="$T" INFRA_UNAME_S=Linux INFRA_OS_RELEASE="$T/os-release" INFRA_FORCE_SYSTEMD=1 INFRA_NO_OWNER=1 INFRA_OPT_ROOT="$OPT" INFRA_UNIT_DIR="$T/units" INFRA_LAUNCHD_DIR="$T/launchd" INFRA_SUDOERS_DIR="$T/sudoers" LOG="$LOG" CALLS="$CALLS" OWN="$OWN" STUB_T="$T" bash "$SETUP" --token-ttl 30d --mode A --yes --dry-run --backup-dir "$BK" --min-disk-gb 2 </dev/null > "$T/out" 2>&1; rc=$?
 check "--min-disk-gb 2 with exactly 2 GB free: PASS rows" '[ $rc -eq 0 ] && grep -q "PASS  min-disk-prefix" "$T/out" && grep -q "PASS  min-disk-postgres" "$T/out"'
 lin --mode A --yes --dry-run --backup-dir "$BK"
 check "without the flag: no minimum row at all (no number is invented)" '! grep -q "min-disk" "$T/out"'

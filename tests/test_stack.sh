@@ -255,7 +255,7 @@ srun() {  # srun ARGS... : fresh HOME unless HOME_KEEP=1; stubs first on PATH; t
   : > "$LOG"; : > "$CALLS"
   env -u TRADING_HOME -u FINNDAEMON_HOME -u ANALYSTS_HOME -u REGISTRAR_HOME PATH="$S:$PATH" HOME="$H" LOG="$LOG" CALLS="$CALLS" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash "$SETUP" "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/sout" 2>&1
+    bash "$SETUP" --token-ttl 30d "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/sout" 2>&1
   local rc=$?; [ -z "${STACK_DEBUG:-}" ] || { echo "--- srun $* (rc=$rc)"; cat "$T/sout"; }; return $rc
 }
 AH="$H/.analysts"; RH="$H/.registrar"; BIN="$AH/bin"; LENV="$AH/config/launchers.env"
@@ -348,7 +348,7 @@ ANALYSTS_URL_SAVE=1
 rm -rf "$H"; mkdir -p "$H"; : > "$LOG"
 env -u TRADING_HOME -u FINNDAEMON_HOME PATH="$S:$PATH" HOME="$H" LOG="$LOG" CALLS="$CALLS" \
   DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts2" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-  bash "$SETUP" --yes --skip registrar --feeder-instance default --no-check </dev/null > "$T/sout" 2>&1; rc=$?
+  bash "$SETUP" --token-ttl 30d --yes --skip registrar --feeder-instance default --no-check </dev/null > "$T/sout" 2>&1; rc=$?
 check "no deploy/ in Analysts: a note, the install goes on, nothing crashes" '[ $rc -eq 0 ] && grep -qi "no deploy/launchers\|has no deploy" "$T/sout"'
 
 echo "# setup.sh: cron"
@@ -527,7 +527,7 @@ wsrun() {  # wsrun ARGS...: a fake WSL Ubuntu 24.04 without systemd, dry-run unl
   env -u TRADING_HOME -u FINNDAEMON_HOME PATH="${WS_PATH:-$S:$PATH}" HOME="$H" LOG="$LOG" CALLS="$CALLS" INFRA_UNAME_S=Linux INFRA_PROC_VERSION="$WV" INFRA_OS_RELEASE="$T/os-release24" \
     INFRA_SYSTEMD_RUNTIME="${SDR:-$T/no-systemd}" \
     DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
-    bash ${STACK_X:+-x} "$SETUP" "$@" </dev/null > "$T/sout" 2>&1
+    bash ${STACK_X:+-x} "$SETUP" --token-ttl 30d "$@" </dev/null > "$T/sout" 2>&1
   local rc=$?; [ -z "${STACK_DEBUG:-}" ] || { echo "--- wsrun $* (rc=$rc)"; cat "$T/sout"; }; return $rc
 }
 rm -f "$CRON_UP_FILE"
