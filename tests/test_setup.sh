@@ -473,6 +473,16 @@ for bad in 91d 0d 30 d 30h -5d 1.5d; do
   rawrun --yes --dry-run --token-ttl "$bad"; rc=$?
   check "--token-ttl $bad is refused naming the flag" '[ $rc -eq 2 ] && grep -q -- "--token-ttl" "$T/out" && [ ! -s "$LOG" ]'
 done
+# tokens_needed is exact: required only when a mk_token call really runs
+rawrun --yes --dry-run --skip datafeeder --skip newsfeeder --skip eventhub --skip trading; rc=$?
+check "--token-ttl not needed: analysts and registrar selected but DataFeeder, NewsFeeder and EventHub skipped (no mk_token runs)" '[ $rc -eq 0 ]'
+rawrun --yes --dry-run --skip newsfeeder --skip eventhub --skip registrar --skip trading; rc=$?
+check "--token-ttl required: analysts with DataFeeder selected makes a DataFeeder token" '[ $rc -ne 0 ] && grep -q -- "--token-ttl" "$T/out"'
+# EOF at the wizard prompt: a one-line error naming --token-ttl, no endless loop
+: > "$LOG"; rm -rf "$T/home"; mkdir -p "$T/home"
+timeout 20 env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+  bash "$SETUP" --feeder-instance default --no-check </dev/null > "$T/out" 2>&1; rc=$?
+check "--token-ttl missing, stdin at EOF (no --yes): aborts at once naming --token-ttl, no endless loop" '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q -- "--token-ttl" "$T/out" && [ "$(grep -c "an answer is required" "$T/out")" -le 1 ]'
 rawrun --yes --dry-run --token-ttl 90d --register-mcp; rc=$?
 check "--token-ttl 90d is accepted and every tokens create in the dry run carries --ttl 90d" '[ $rc -eq 0 ] && grep -q "tokens create" "$T/out" && [ -z "$(grep "tokens create" "$T/out" | grep -v -- "--ttl 90d --file")" ]'
 

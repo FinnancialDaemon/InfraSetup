@@ -555,7 +555,7 @@ ask() {  # ask "prompt" "default"  -> REPLY (the default when empty, or when --y
   REPLY="$d"
   if [ "$YES" -eq 1 ]; then return 0; fi
   if [ -n "$d" ]; then printf '%s [%s] ' "$p" "$d" >&2; else printf '%s ' "$p" >&2; fi
-  local a=""; read -r a || true
+  local a=""; ASK_EOF=0; read -r a || ASK_EOF=1
   if [ -n "$a" ]; then REPLY="$a"; fi
 }
 ask_secret() {  # hidden input; REPLY is empty with --yes
@@ -723,11 +723,13 @@ wizard_groups() {   # offered, not imposed: skipping (the first choice, so Enter
     *) GROUPS_TXT="" ;;
   esac
 }
-tokens_needed() {   # 0 when a selected component runs `tokens create` (mk_token, the trading price token)
+tokens_needed() {   # 0 only when a selected component will really run mk_token / `tokens create` (mirrors each mk_token call site)
   local df_nf=1; [ "$SKIP_DF" -eq 0 ] || [ "$SKIP_NF" -eq 0 ] || df_nf=0
-  [ "$SKIP_AN" -eq 0 ] || [ "$SKIP_RG" -eq 0 ] && return 0
+  [ "$SKIP_AN" -eq 0 ] && { [ "$df_nf" = 1 ] || [ "$SKIP_EH" -eq 0 ]; } && return 0   # analysts: DataFeeder, NewsFeeder and EventHub tokens
+  [ "$SKIP_RG" -eq 0 ] && [ "$SKIP_DF" -eq 0 ] && return 0                           # registrar: DataFeeder token
   [ "$SKIP_TR" -eq 0 ] && [ "$SKIP_DF" -eq 0 ] && return 0
-  [ "$SERVER" = 1 ] && { [ "$SKIP_SC" -eq 0 ] || [ "$SKIP_HB" -eq 0 ]; } && return 0
+  [ "$SERVER" = 1 ] && [ "$SKIP_SC" -eq 0 ] && [ "$df_nf" = 1 ] && return 0          # screener: DataFeeder / NewsFeeder tokens
+  [ "$SERVER" = 1 ] && [ "$SKIP_HB" -eq 0 ] && [ "$SKIP_DF" -eq 0 ] && return 0      # registrar-hub: DataFeeder token
   [ "$SKIP_EH" -eq 0 ] && [ "$PROFILE" != workstation ] && { [ "$df_nf" = 1 ] || [ "$REGMCP" = 1 ] || [ "$REGOC" = 1 ]; } && return 0
   [ "$REGOC" = 1 ] && [ "$df_nf" = 1 ] && return 0
   return 1
@@ -738,6 +740,7 @@ tokens_ttl_resolve() {   # --token-ttl is required when tokens are created: aske
   if [ "$YES" -eq 1 ] || [ "$DRY" -eq 1 ]; then die "--token-ttl D is required (e.g. --token-ttl 30d; 1d to 90d, no default): every token this install creates gets it as --ttl"; fi
   while [ -z "$TOKEN_TTL" ]; do
     ask "Lifetime of the tokens this install creates, in days written Nd (1d to 90d, e.g. 30d; no default):" ""
+    if [ -z "$REPLY" ] && [ "${ASK_EOF:-0}" = 1 ]; then die "--token-ttl D is required (e.g. --token-ttl 30d; 1d to 90d, no default) and the input ended before it was given"; fi
     if [ -z "$REPLY" ]; then echo "an answer is required" >&2; continue; fi
     if "$DEPLOY_DIR/tokenttl.sh" validate "$REPLY"; then TOKEN_TTL="$REPLY"; fi
   done

@@ -202,7 +202,7 @@ check "dry run covers every component: DataFeeder NewsFeeder EventHub (8704 and 
   'for k in "-- EventHub (S4, 8704)" "-- DataFeeder (S2, 8703)" "-- NewsFeeder (S3, 8701)" "-- Screener (S5, 8705)" "-- Registrar-Hub (S13, 8707" "-- Predictor (S14, 8708)" "-- Desk (S12" "--instance local --port 8714" "-- Analysts, Operator tools (finn)" "-- personal Registrar"; do grep -qF -- "$k" "$T/out" || { echo "$k"; exit 1; }; done'
 check "the Proxy is off by default (no Proxy command in the plan)" '! grep -q "finnproxy\|-- Proxy" "$T/out" && ! grep -q "$SRV/lib/Proxy/install.sh" "$T/out"'
 inst --mode C --yes --dry-run --backup-dir "$BK" --include proxy
-check "--include proxy adds the Proxy (install.sh, setup.sh) to the plan" 'grep -q "^-- Proxy (S6)" "$T/out" && grep -q "Proxy/setup.sh --home $SRV/var/proxy" "$T/out"'
+check "--include proxy is refused: the Proxy is mode A (Server) only" 'grep -q "include proxy is mode A (Server) only" "$T/out" && ! grep -q "^-- Proxy" "$T/out"'
 inst --mode C --yes --dry-run
 check "--backup-dir is required (no default)" '! grep -q "Plan: macOS" "$T/out" && grep -q "backup-dir DIR is required" "$T/out"'
 mkdir -p "$SRV"; ln -sfn "$SRV" "$T/viaLink"

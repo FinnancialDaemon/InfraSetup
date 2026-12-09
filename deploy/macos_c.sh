@@ -11,7 +11,6 @@
 #   --approve-brew        approve `brew install postgresql@17` when no Homebrew PostgreSQL is installed (an installed one is always used)
 #   --manifest PATH       the stack manifest (default share/stack.manifest): component -> repository -> branch
 #   --pg-version N  --pg-port N     the Homebrew PostgreSQL major / port (default: the installed one, 5432)
-#   --include proxy       also install the Proxy (default off in Mode L; its proxy.toml and certificate stay yours)
 #   --calendar NAME=EXPR  a job's schedule, repeatable: screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track
 #                         desk-run backup, and the Workstation's personal-label personal-track submissions-poll. Only the calendars you pass are
 #                         scheduled (no defaults); EXPR: '*-*-* HH:MM' or 'Mon..Fri *-*-* HH:MM'.
@@ -21,7 +20,7 @@
 # Environment (tests): INFRA_OPT_ROOT (/opt), INFRA_LAUNCHAGENTS_DIR, INFRA_UNAME_S, PYTHON. Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
-DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; PROXY=0; CALS=(); MINGB=""; MD_ARGS=(); TTL=""
+DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; CALS=(); MINGB=""; MD_ARGS=(); TTL=""
 die() { echo "setup (macOS mode C): $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 note() { echo "   $*"; }
@@ -33,13 +32,13 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1 ;; --yes) YES=1 ;; --approve-sudo) SUDO_OK=1 ;; --approve-brew) BREW_OK=1 ;;
     --backup-dir) BK="${2:-}"; shift ;; --manifest) MF="${2:-}"; shift ;;
     --pg-version) PGV="${2:-}"; shift ;; --pg-port) PGP="${2:-}"; shift ;;
-    --include) [ "${2:-}" = proxy ] || die "--include takes proxy here (the other components are always part of mode C)"; PROXY=1; shift ;;
+    --include) [ "${2:-}" = proxy ] && die "--include proxy is mode A (Server) only"; die "--include is not an option of mode C (every component is always part of it)" ;;
     --calendar) CALS+=("${2:-}"); shift ;;
     --min-disk-gb) MINGB="${2:-}"; "$HERE/mindisk.sh" validate "$MINGB" || exit 1; MD_ARGS=(--min-disk-gb "$MINGB"); [ $# -lt 2 ] || shift ;;
     --token-ttl) TTL="${2:-}"; "$HERE/tokenttl.sh" validate "$TTL" || exit 1; [ $# -lt 2 ] || shift ;;
     --predictor-train-calendar|--predictor-score-calendar) die "$1 is the Linux systemd spelling (OnCalendar); on macOS use --calendar predictor-${1#--predictor-}=EXPR with the same job name (predictor-train or predictor-score)" ;;
-    -h|--help) sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --include proxy --calendar --min-disk-gb --token-ttl; see --help)" ;;
+    -h|--help) sed -n "2,20p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --calendar --min-disk-gb --token-ttl; see --help)" ;;
   esac
   shift
 done
@@ -69,7 +68,7 @@ if [ "${#CALS[@]}" -gt 0 ]; then
   rm -f "${TMPDIR:-/tmp}/finn-cal.$$"
 fi
 ME="$(id -un)"; GRP="$(id -gn)"
-SRVCOMPS="eventhub datafeeder newsfeeder screener registrar-hub predictor desk desk-intake"; [ "$PROXY" = 0 ] || SRVCOMPS="$SRVCOMPS proxy"
+SRVCOMPS="eventhub datafeeder newsfeeder screener registrar-hub predictor desk desk-intake"
 WSCOMPS="analysts registrar eventhub-local"
 
 step "Plan: macOS install, mode C, version $VER"
@@ -87,7 +86,6 @@ if [ "$pf" -ne 0 ] && [ "$DRY" -eq 0 ]; then die "the preflight has FAIL rows (a
 
 step "2. Stack manifest (component, repository, branch)"
 "$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} print || die "the manifest is invalid (above)"
-[ "$PROXY" = 1 ] || note "the Proxy line is not used: add --include proxy to install it"
 
 if [ "$DRY" -eq 0 ] && [ "$YES" -eq 0 ]; then printf 'Proceed with the install as described above (the next step may use sudo, only with --approve-sudo)? [y/N] '; read -r r </dev/tty; case "$r" in y|Y|yes) ;; *) die "stopped by you" ;; esac; fi
 step "3. Server prefix ($SRV): the one step that may need sudo"
@@ -137,7 +135,7 @@ run install -m 644 "$ROOT/share/stack.manifest" "$SRV/share/stack.manifest"
 for f in finndaemon findaemon finndaemon-server; do run install -m 755 "$ROOT/bin/$f" "$SRV/bin/$f"; done
 [ "$DEFER" = 1 ] || run install -m 755 "$ROOT/bin/finndaemon-workstation" "$WS/bin/finndaemon-workstation"
 note "the finndaemon command of this install: $LINK/bin/finndaemon  (add $LINK/bin and $WS/bin to your PATH yourself; nothing edits your shell files)"
-note "two clearly named scripts over it: $LINK/bin/finndaemon-server (prints SERVER first: PostgreSQL, EventHub, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk, Proxy if installed) and $WS/bin/finndaemon-workstation (prints WORKSTATION first: private EventHub, personal database, Waker, Operator Tools); each: start|stop|status [SERVICE...], check, logs [SERVICE] [-n N]"
+note "two clearly named scripts over it: $LINK/bin/finndaemon-server (prints SERVER first: PostgreSQL, EventHub, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk) and $WS/bin/finndaemon-workstation (prints WORKSTATION first: private EventHub, personal database, Waker, Operator Tools); each: start|stop|status [SERVICE...], check, logs [SERVICE] [-n N]"
 
 step "5. PostgreSQL (Homebrew; never installed without --approve-brew)"
 PGA=(); [ -z "$PGV" ] || PGA+=(--pg-version "$PGV"); [ -z "$PGP" ] || PGA+=(--port "$PGP"); [ "$DRY" -eq 0 ] || PGA+=(--dry-run)
@@ -150,7 +148,7 @@ fi
 
 if [ "$DRY" -eq 0 ] && { [ -n "$PGV" ] || [ -n "$PGP" ]; }; then ( umask 077; { [ -z "$PGP" ] || echo "PGPORT=$PGP"; [ -z "$PGV" ] || echo "PG_VERSION=$PGV"; } > "$SRV/etc/postgres.env" ); fi   # the supervisor reads it
 step "6. Checkouts (one code checkout under $SRV/lib, from the manifest)"
-SYNC=(DataFeeder NewsFeeder EventHub Screener Registrar Desk Predictor Analysts); [ "$PROXY" = 0 ] || SYNC+=(Proxy)
+SYNC=(DataFeeder NewsFeeder EventHub Screener Registrar Desk Predictor Analysts)
 "$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} $([ "$DRY" -eq 0 ] || echo --dry-run) sync "$SRV/lib" "${SYNC[@]}" || die "a checkout failed (above): nothing after it was run"
 
 step "7. Databases and roles (the projects' own scripts/create_pg_role.sql; passwords typed at psql's hidden prompt, never printed)"
@@ -201,9 +199,6 @@ if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/
 run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
 echo "-- Desk (S12, intake 8706; run job)"
 venv "$L/Desk" "[test]"
-if [ "$PROXY" = 1 ]; then
-  echo "-- Proxy (S6)"; must "$L/Proxy/install.sh"; run "$L/Proxy/install.sh" --with-tests; run "$L/Proxy/setup.sh" --home "$HV/proxy"
-fi
 echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
 run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714
 echo "-- Analysts, Operator tools (finn) and the Workstation"
@@ -235,7 +230,7 @@ else note "no --calendar given: no job is scheduled (Screener run/grade/drop, Pr
 
 step "10. What is yours to do next (nothing below was done or defaulted)"
 cat <<EOT
-   - start:           $LINK/bin/finndaemon start      (order: postgres, events, events-local, data, news, screener, registrar-hub, predictor, desk, proxy)
+   - start:           $LINK/bin/finndaemon start      (order: postgres, events, events-local, data, news, screener, registrar-hub, predictor, desk)
                       or by role: $LINK/bin/finndaemon-server start|stop|status   and   $WS/bin/finndaemon-workstation start|stop|status
    - verify:          $LINK/bin/finndaemon check   and   $ROOT/deploy/smoke_macos.sh --prefix $LINK
    - tokens (each with --ttl N, your N, a file you name):
