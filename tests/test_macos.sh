@@ -87,7 +87,7 @@ E2
   git -C "$d" add -A; git -C "$d" -c user.email=t@t -c user.name=t commit -qm init
 }
 MF="$T/stack.manifest"; : > "$MF"
-for row in DataFeeder:main NewsFeeder:main EventHub:main Screener:v2.1-rules Registrar:v2.1-hub-rules Desk:v2.1-hosts Predictor:build-predictor Proxy:v2.1-proxy Analysts:v2.1-operator-tools; do
+for row in DataFeeder:v2.1-token-flags NewsFeeder:v2.1-token-flags EventHub:v2.1-token-flags Screener:v2.1-token-flags Registrar:v2.1-hub-rules Desk:v2.1-hosts Predictor:build-predictor Proxy:v2.1-proxy Analysts:v2.1-operator-tools; do
   mkrepo "${row%%:*}" "${row#*:}"; printf '%s %s %s\n' "${row%%:*}" "$T/src/${row%%:*}" "${row#*:}" >> "$MF"
 done
 
@@ -105,9 +105,9 @@ echo "# the stack manifest (share/stack.manifest, --manifest PATH)"
 M="$ROOT/share/stack.manifest"
 check "share/stack.manifest exists and every default line is a github.com/FinnancialDaemon URL" '[ -f "$M" ] && bash "$ROOT/deploy/manifest.sh" check >/dev/null && ! grep -v "^#" "$M" | grep -v "^[[:space:]]*$" | grep -qv "https://github.com/FinnancialDaemon/"'
 mfb() { bash "$ROOT/deploy/manifest.sh" branch "$1"; }
-check "branches as the brief says: Registrar v2.1-hub-rules, Desk v2.1-hosts, Predictor build-predictor, Proxy v2.1-proxy, Analysts v2.1-operator-tools, Screener v2.1-rules" \
-  '[ "$(mfb Registrar)" = v2.1-hub-rules ] && [ "$(mfb Desk)" = v2.1-hosts ] && [ "$(mfb Predictor)" = build-predictor ] && [ "$(mfb Proxy)" = v2.1-proxy ] && [ "$(mfb Analysts)" = v2.1-operator-tools ] && [ "$(mfb Screener)" = v2.1-rules ]'
-check "DataFeeder, NewsFeeder and EventHub are on main" '[ "$(mfb DataFeeder)" = main ] && [ "$(mfb NewsFeeder)" = main ] && [ "$(mfb EventHub)" = main ]'
+check "branches as the brief says: Registrar v2.1-hub-rules, Desk v2.1-hosts, Predictor build-predictor, Proxy v2.1-proxy, Analysts v2.1-operator-tools, DataFeeder, NewsFeeder, EventHub and Screener v2.1-token-flags" \
+  '[ "$(mfb Registrar)" = v2.1-hub-rules ] && [ "$(mfb Desk)" = v2.1-hosts ] && [ "$(mfb Predictor)" = build-predictor ] && [ "$(mfb Proxy)" = v2.1-proxy ] && [ "$(mfb Analysts)" = v2.1-operator-tools ] && [ "$(mfb Screener)" = v2.1-token-flags ] && [ "$(mfb DataFeeder)" = v2.1-token-flags ] && [ "$(mfb NewsFeeder)" = v2.1-token-flags ] && [ "$(mfb EventHub)" = v2.1-token-flags ]'
+check "DataFeeder, NewsFeeder and EventHub are on v2.1-token-flags (until merge)" '[ "$(mfb DataFeeder)" = v2.1-token-flags ] && [ "$(mfb NewsFeeder)" = v2.1-token-flags ] && [ "$(mfb EventHub)" = v2.1-token-flags ]'
 check "the default manifest URLs are the repository names under github.com/FinnancialDaemon" '[ "$(bash "$ROOT/deploy/manifest.sh" url Desk)" = https://github.com/FinnancialDaemon/Desk.git ]'
 printf 'Desk %s main\nDesk %s main\n' x y > "$T/dup.m"; printf 'Nope https://x/y main\n' > "$T/unk.m"; printf 'Desk https://x/y\n' > "$T/short.m"; printf 'Desk https://x/y -bad\n' > "$T/dash.m"
 for f in dup unk short dash; do bash "$ROOT/deploy/manifest.sh" --manifest "$T/$f.m" check >/dev/null 2>&1; eval "rc_$f=$?"; done
@@ -230,7 +230,7 @@ check "layout: secrets 700, component secrets 700, var/run and var/log exist; va
   '[ "$(mode_of "$SRV/etc/secrets")" = 700 ] && [ "$(mode_of "$SRV/etc/secrets/desk")" = 700 ] && [ "$(mode_of "$SRV/etc/secrets/desk-intake")" = 700 ] && [ -d "$SRV/var/run" ] && [ -d "$SRV/var/log" ] && [ "$(readlink "$SRV/var/datafeeder/secrets")" = ../../etc/secrets/datafeeder ] && [ "$(mode_of "$WS/etc/secrets/analysts")" = 700 ]'
 check "libexec carries the Desk role script and the pg choice file is written" '[ -f "$SRV/share/libexec/desk_create_pg_roles.sql" ] && grep -q "^PG_VERSION=17" "$SRV/etc/postgres.env"'
 check "layout.sh check passes on both prefixes (the same checker verify.sh uses)" 'bash "$ROOT/deploy/layout.sh" check --prefix "$SRV" --kind user --no-owner >/dev/null && bash "$ROOT/deploy/layout.sh" check --prefix "$WS" --kind user --no-owner >/dev/null'
-check "every component was cloned on the branch the manifest names" 'for row in DataFeeder:main Screener:v2.1-rules Registrar:v2.1-hub-rules Desk:v2.1-hosts Predictor:build-predictor Analysts:v2.1-operator-tools; do [ "$(git -C "$SRV/lib/${row%%:*}" branch --show-current)" = "${row#*:}" ] || { echo $row; exit 1; }; done; [ ! -e "$SRV/lib/Proxy" ]'
+check "every component was cloned on the branch the manifest names" 'for row in DataFeeder:v2.1-token-flags Screener:v2.1-token-flags Registrar:v2.1-hub-rules Desk:v2.1-hosts Predictor:build-predictor Analysts:v2.1-operator-tools; do [ "$(git -C "$SRV/lib/${row%%:*}" branch --show-current)" = "${row#*:}" ] || { echo $row; exit 1; }; done; [ ! -e "$SRV/lib/Proxy" ]'
 check "each component ran its own install.sh / setup.sh with the home inside the prefix" \
   'grep -q "^EventHub setup.sh --non-interactive --home $SRV/var/eventhub$" "$LOG" && grep -q "^DataFeeder install.sh --with-postgres" "$LOG" && grep -q "^DataFeeder setup.sh --non-interactive --home $SRV/var/datafeeder .*--backend postgres --pg-dsn-file $SRV/var/datafeeder/secrets/pg.dsn" "$LOG" && grep -q "^NewsFeeder setup.sh .*--home $SRV/var/newsfeeder" "$LOG" && grep -q "^Screener setup.sh --home $SRV/var/screener" "$LOG" && grep -q "^Predictor install.sh --python" "$LOG" && grep -q "^Predictor setup.sh --home $SRV/var/predictor" "$LOG" && grep -q "^Analysts install.sh" "$LOG" && grep -q "^Analysts setup.sh --non-interactive --home $WS/var/analysts" "$LOG"'
 check "the private EventHub is a second instance: --home <ws>/var/eventhub-local --instance local --port 8714" 'grep -q "^EventHub setup.sh --non-interactive --home $WS/var/eventhub-local --instance local --port 8714" "$LOG"'
@@ -520,16 +520,14 @@ check "setup.sh --mode C validates the new job calendars up front like the other
 inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17 --calendar 'personal-track=*-*-* 19:30'; rc=$?
 check "setup.sh --mode C --calendar personal-track=... installs that one agent (its REGISTRAR_HOME is the Workstation personal home)" '[ $rc -eq 0 ] && [ -L "$LA/finndaemon.personal-track.plist" ] && [ "$(ls "$LA" | wc -l | tr -d " ")" = 1 ] && [ "$(pq "$LA/finndaemon.personal-track.plist" "d.EnvironmentVariables.REGISTRAR_HOME")" = "$WS/var/registrar" ]'
 
-echo "# v2.1 build: FINNDAEMON_PROXY_INSTALLED in the Predictor's agent (the plist generation already has an environment mechanism)"
-rm -rf "$SP/lib/Proxy" "$SP/var/proxy"
+echo "# v2.1 build: etc/proxy.installed marker (mode C with the Proxy); no FINNDAEMON_PROXY_INSTALLED in any plist"
 host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" agents > "$T/out" 2>&1
-check "without the Proxy the Predictor agent has no FINNDAEMON_PROXY_INSTALLED" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
+check "the Predictor agent carries no FINNDAEMON_PROXY_INSTALLED, with or without the Proxy" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
 mkdaemon Proxy finnproxy "$SP/var/proxy"
 host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" agents > "$T/out" 2>&1
-check "with the Proxy installed the Predictor agent gets FINNDAEMON_PROXY_INSTALLED=1 and the other agents do not" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.FINNDAEMON_PROXY_INSTALLED")" = 1 ] && [ "$(pq "$SP/share/launchd-user/finndaemon.desk.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
-host env FINNDAEMON_WS_PREFIX="$SW" bash "$SP/share/libexec/supervisor.sh" --prefix "$SP" jobs install 'predictor-score=*-*-* 05:00' > "$T/out" 2>&1; rc=$?
-check "the Predictor's score job gets the same signal when the Proxy is installed" '[ $rc -eq 0 ] && [ "$(pq "$LA/finndaemon.predictor-score.plist" "d.EnvironmentVariables.FINNDAEMON_PROXY_INSTALLED")" = 1 ]'
+check "with the Proxy installed the Predictor agent still has no FINNDAEMON_PROXY_INSTALLED" '[ "$(pq "$SP/share/launchd-user/finndaemon.predictor.plist" "d.EnvironmentVariables.has(\"FINNDAEMON_PROXY_INSTALLED\")")" = False ]'
 rm -rf "$SP/lib/Proxy" "$SP/var/proxy"
+check "mode C --include proxy: the dry run plans the empty marker etc/proxy.installed; without the Proxy it does not" 'inst --mode C --yes --dry-run --backup-dir "$BK" --include proxy; grep -q "$SRV/etc/proxy.installed" "$T/out" && { inst --mode C --yes --dry-run --backup-dir "$BK"; ! grep -q "proxy.installed" "$T/out"; }'
 
 echo "# v2.1 build: --min-disk-gb (WARN only, no default, a positive whole number)"
 mkdir -p "$T/dfbin"; printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 9000000 1 2097152 1%% /\\n"\n' > "$T/dfbin/df"; chmod +x "$T/dfbin/df"

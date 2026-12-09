@@ -53,9 +53,9 @@ ip_plan() {   # printed inside the plan of --dry-run and of a real run
     if [ "$PROFILE" = workstation ]; then
       note "  Components installed: Analysts (W4, W5 waker), Registrar (W7, W8), a PRIVATE EventHub (W6: instance $LH_INSTANCE, 127.0.0.1:$LH_PORT, home $LH_HOME), the Operator workspace (W1)"
       note "  The Server (DataFeeder, NewsFeeder, public EventHub 8704) is NOT installed here. Its token files for the Analysts are PRINTED for the Server's owner (printed, not run):"
-      note "    datafeeder --home <Server home>/datafeeder tokens create analysts --file <FILE>   then place it at $AN_HOME/secrets/datafeeder.token (mode 600)"
-      note "    newsfeeder --home <Server home>/newsfeeder tokens create analysts --file <FILE>   then place it at $AN_HOME/secrets/newsfeeder.token (mode 600)"
-      note "    datafeeder --home <Server home>/datafeeder tokens create registrar --file <FILE>  then place it at $RG_HOME/secrets/datafeeder.token (mode 600)"
+      note "    datafeeder --home <Server home>/datafeeder tokens create analysts --ttl N --file <FILE>   then place it at $AN_HOME/secrets/datafeeder.token (mode 600)"
+      note "    newsfeeder --home <Server home>/newsfeeder tokens create analysts --ttl N --file <FILE>   then place it at $AN_HOME/secrets/newsfeeder.token (mode 600)"
+      note "    datafeeder --home <Server home>/datafeeder tokens create registrar --ttl N --file <FILE>  then place it at $RG_HOME/secrets/datafeeder.token (mode 600)"
       note "  Proxy (S6) and Remote mode: NOT BUILT; a Server on ANOTHER machine cannot be reached; clients accept loopback URLs only (E3), so this profile works against a Server on this machine"
     else
       note "  Mode L (design.md 4.11): Server and Workstation on this one machine over loopback, no Proxy, no systemd, no sudo (user-level homes)"

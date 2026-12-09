@@ -119,7 +119,7 @@ Pattern for every row of the table: `<service CLI> --home <service home> tokens 
 
 Always rotate **in place** (same name): a renamed waker token is a new hub consumer with a new cursor. Check: `sudo -u finndaemon <cli> --home <home> tokens list` shows the new
 expiry (names, ids and dates only), then `./setup.sh --verify`. To drop a token: `tokens revoke NAME`, then remove its file. To create one that does not exist yet:
-`tokens create NAME --file PATH` (refuses to overwrite). Whether rotate restarts the 30-day clock and whether each reader re-reads its file without a restart were not verified here.
+`tokens create NAME --ttl N --file PATH` (refuses to overwrite). Whether rotate restarts the 30-day clock and whether each reader re-reads its file without a restart were not verified here.
 
 ## 6. systemd
 

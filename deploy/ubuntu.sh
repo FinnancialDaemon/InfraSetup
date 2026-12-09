@@ -371,10 +371,6 @@ render_unit() {   # render_unit TEMPLATE DEST
       -e "s#@DESK_USER@#$ds#g" -e "s#@HUB_INGEST_CALENDAR@#$hi#g" -e "s#@HUB_TRACK_CALENDAR@#$ht#g" -e "s#@DESK_RUN_CALENDAR@#$dr#g" -e "s#@PROXY_ALLOW_NETWORKS@#$px#g" \
       -e "s#@SCREENER_RUN_CALENDAR@#$sr#g" -e "s#@SCREENER_GRADE_CALENDAR@#$sg#g" -e "s#@SCREENER_DROP_CALENDAR@#$sdr#g" -e "s#@PREDICTOR_TRAIN_CALENDAR@#$ptc#g" -e "s#@PREDICTOR_SCORE_CALENDAR@#$psc#g" "$1" > "$2"
 }
-predictor_proxy_env() {   # predictor_proxy_env UNITFILE: the Proxy is installed here, so the Predictor's units say so (its doctor wants the signal); the units already carry Environment= lines
-  [ "${SKIP_PX:-1}" -eq 0 ] || return 0
-  awk '{ print } /^Environment=FINNDAEMON_HOME=/ { print "Environment=FINNDAEMON_PROXY_INSTALLED=1" }' "$1" > "$1.new" && mv "$1.new" "$1"
-}
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
     eventhub) [ $SKIP_EH -eq 0 ] ;; datafeeder) [ $SKIP_DF -eq 0 ] ;; newsfeeder) [ $SKIP_NF -eq 0 ] ;; screener) [ $SKIP_SC -eq 0 ] ;; predictor) [ $SKIP_PR -eq 0 ] ;;
@@ -399,7 +395,7 @@ server_systemd() {
   modes_under_home "$FEEDERS_DIR" && die "systemd units run with ProtectHome=yes: put the checkouts outside /home (the default /opt/FinnDaemon/lib), not $FEEDERS_DIR"
   modes_under_home "$FD_HOME" && die "the data home must be outside /home for the units (the default /opt/FinnDaemon/var)"
   mkdir -p "$WORK/units"
-  for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/units/finndaemon-$u.service"; [ "$u" != predictor ] || predictor_proxy_env "$WORK/units/finndaemon-$u.service"; files="$files finndaemon-$u.service"; }; done
+  for u in $UNITS_SVC; do unit_wanted "$u" && { render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/units/finndaemon-$u.service"; files="$files finndaemon-$u.service"; }; done
   render_unit "$DEPLOY_DIR/systemd/finndaemon.target" "$WORK/units/finndaemon.target"; files="$files finndaemon.target"
   if [ -n "$BACKUP_DIR" ]; then
     for f in finndaemon-backup.service finndaemon-backup.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
@@ -425,7 +421,6 @@ server_systemd() {
     cal=""; case "$j" in train) cal="$PR_TRAIN_CAL" ;; score) cal="$PR_SCORE_CAL" ;; esac
     if [ -n "$cal" ] && unit_wanted predictor; then
       for f in finndaemon-predictor-$j.service finndaemon-predictor-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
-      predictor_proxy_env "$WORK/units/finndaemon-predictor-$j.service"
     fi
   done
   # Hub ingest/track and Desk run: only for a calendar the owner gave (no default schedule); the job service comes with its timer

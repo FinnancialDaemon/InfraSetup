@@ -30,7 +30,7 @@ What an injected or malfunctioning agent can do **today** (all agents = `finndae
 | 2 | **Rewrite history in SQLite**: `sqlite3 analysts.db 'DROP TRIGGER theses_no_update; UPDATE ...'`, delete verdicts, change `instance_id`; same on the Registrar DB (void orders, edit fills, drop `audit`) | append-only is by trigger only; same uid can drop triggers | Dissent and the track record can be erased: the Registrar's whole value ("never alters") is void |
 | 3 | **Change politics and run code persistently**: `analysts settings set max_daily_cost_usd 99999`, `waker rules add`, `waker pause`, and above all **`waker launcher set -- <any argv>`** (stored in `analysts.db`, run by the waker on the next wake) | the launcher argv is data in the DB the agent can write | Cost runaway; and arbitrary command execution as the waker identity, surviving restarts. A write to `analysts.db` is code execution |
 | 4 | **Read and use every token**: `secrets/*.token`, the waker's `read,ack` token, any `publish` token (`cron`/`manual` ones can publish `message` events with `origin: user`), feeder sink tokens, `pg.dsn` / `pg-test.dsn` | mode 600 protects only against other uids | Forge user ideas and analysis requests (a wake loop costs money), ack events away (lose events), publish false facts to EventHub |
-| 5 | **Run every service CLI**: `eventhub tokens create/revoke`, `datafeeder tokens create`, `newsfeeder` settings/lists, `eventhub kinds set`, `registrar report-*`, `registrar filing ingest`, `registrar void` | same uid owns the token DBs and all stores | Mint own tokens, change what is collected, report false fills or orders, ingest a fabricated bundle |
+| 5 | **Run every service CLI**: `eventhub tokens create/revoke`, `datafeeder tokens create NAME --ttl N`, `newsfeeder` settings/lists, `eventhub kinds set`, `registrar report-*`, `registrar filing ingest`, `registrar void` | same uid owns the token DBs and all stores | Mint own tokens, change what is collected, report false fills or orders, ingest a fabricated bundle |
 | 6 | **Exfiltrate** secrets and the model API key | outbound network is open (the waker unit leaves it open on purpose); keys live in the agent's own home | Loss of keys and of the person's private data. Hard to see afterwards |
 | 7 | Tamper with code and units | only if code or units are writable by the service uid (the checkouts are owned by the installing admin, units by root, so this is **not** open today unless a mode slips) | Persistence. Listed to keep the checklist honest |
 | 8 | Fill disk, spawn processes, hammer loopback services | no quotas | Denial of service of the whole box (backups, feeders) |
@@ -196,7 +196,7 @@ Smallest change per repo (**ALL NEED USER APPROVAL**; none is done):
   keep every write command a CLI the owner runs; the agents' read path is the planned REST/MCP with `rg_` read tokens (that is its gateway), **not** file access; if a
   file read is ever wanted, use `journal_mode=DELETE`.
 - **EventHub, DataFeeder, NewsFeeder:** no change. Their MCP servers already read a token file (`--token-file`), and agents get their own tokens (section 5).
-  One request: confirm that `tokens create --file` can write a file that `install`/`chown` then hands to another uid (it writes mode 600 for the invoking uid; the hand-off is a copy).
+  One request: confirm that `tokens create NAME --ttl N --file PATH` can write a file that `install`/`chown` then hands to another uid (it writes mode 600 for the invoking uid; the hand-off is a copy).
 - **InfraSetup:** everything in section 7.
 
 ## 5. Launching, tokens, and OpenCode
@@ -409,7 +409,7 @@ Then `deploy/verify.sh` gets a new section `== separation` running 2 to 6, 8, 10
 - Polkit scoping for a system user without a session, and `systemctl start --wait` exit-code propagation.
 - `StandardInput=file:` and `User=finndaemon-%i` specifier expansion in a `Type=oneshot` template; socket activation with several named sockets for one service.
 - SQLite WAL behaviour for a read-only cross-uid reader on the target Ubuntu version (relevant only to option A, or to any Registrar file-read).
-- That `tokens create --file` and `tokens rotate` can write to a staging path and that the waker/MCP re-read a token after rotation; hub lockout granularity.
+- That `tokens create NAME --ttl N --file PATH` and `tokens rotate` can write to a staging path and that the waker/MCP re-read a token after rotation; hub lockout granularity.
 - Network allow-listing for a changing SaaS endpoint.
 - The size of the Analysts change (an estimate) and that `analysts mcp`'s thesis tools can switch to the socket without changing the MCP contract.
 - `tests` in InfraSetup and the other agents' in-progress changes to `setup.sh`, `deploy/` and `README.md` were not re-read after this was written; step 8 must be reconciled with them.

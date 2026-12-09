@@ -200,6 +200,7 @@ echo "-- Desk (S12, intake 8706; run job)"
 venv "$L/Desk" "[test]"
 if [ "$PROXY" = 1 ]; then
   echo "-- Proxy (S6)"; must "$L/Proxy/install.sh"; run "$L/Proxy/install.sh" --with-tests; run "$L/Proxy/setup.sh" --home "$HV/proxy"
+  run install -m 644 /dev/null "$SRV/etc/proxy.installed"   # empty marker: the Proxy is installed (the Predictor's doctor reads it)
 fi
 echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
 run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714

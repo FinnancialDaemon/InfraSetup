@@ -602,16 +602,20 @@ rend() {   # rend TEMPLATE [PROXY(0|1)]: render a unit like server_systemd does,
   ( set -u; UNIT_AN_HOME=/a; UNIT_HOME="$LINK/var"; UNIT_CODE="$LINK/lib"; UNIT_SECRETS="$LINK/etc/secrets"; BACKUP_DIR=/b; BACKUP_CAL=x; SCAN_CAL=x; DESK_USER=d; HB_ING_CAL=x; HB_TRK_CAL=x; DK_RUN_CAL=x; PX_NETS=x
     SC_RUN_CAL=x; SC_GRADE_CAL=x; SC_DROP_CAL=x; SVC_USER=finndaemon; TOKEN_DAYS=0; PR_TRAIN_CAL='Mon..Fri *-*-* 04:00:00'; PR_SCORE_CAL='*-*-* 18:30:00'; SKIP_PX="$((1 - ${2:-0}))"
     die() { echo "DIE $*"; exit 1; }; . "$ROOT/deploy/ubuntu.sh"
-    render_unit "$ROOT/deploy/systemd/$1" "$T/rend.out"; case "$1" in finndaemon-predictor*.service) predictor_proxy_env "$T/rend.out" ;; esac; cat "$T/rend.out" )
+    render_unit "$ROOT/deploy/systemd/$1" "$T/rend.out"; cat "$T/rend.out" )
 }
 rend finndaemon-predictor-train.timer > "$T/u1"; rend finndaemon-predictor-score.timer > "$T/u2"; rend finndaemon-predictor-train.service > "$T/u3"
 check "the train and score timers carry exactly the owner's calendar, the train service runs predictor train from the symlink, no placeholder is left" \
   'grep -qx "OnCalendar=Mon..Fri \*-\*-\* 04:00:00" "$T/u1" && grep -qx "OnCalendar=\*-\*-\* 18:30:00" "$T/u2" && grep -q "^ExecStart=$LINK/lib/Predictor/.venv/bin/predictor --home $LINK/var/predictor train" "$T/u3" && ! grep -q "@[A-Z_]*@" "$T/u1" "$T/u2" "$T/u3"'
-rend finndaemon-predictor.service 1 > "$T/u4"; rend finndaemon-predictor-score.service 1 > "$T/u5"; rend finndaemon-predictor.service 0 > "$T/u6"
-check "with the Proxy installed the Predictor's daemon and job units get Environment=FINNDAEMON_PROXY_INSTALLED=1 right after the FINNDAEMON_HOME line (they already carry Environment= lines)" \
-  'grep -qx "Environment=FINNDAEMON_PROXY_INSTALLED=1" "$T/u4" "$T/u5" && [ "$(grep -n "FINNDAEMON_PROXY_INSTALLED" "$T/u4" | cut -d: -f1)" = "$(( $(grep -n "^Environment=FINNDAEMON_HOME=" "$T/u4" | cut -d: -f1) + 1 ))" ]'
-check "without the Proxy the Predictor's unit does not carry it" '! grep -q "FINNDAEMON_PROXY_INSTALLED" "$T/u6"'
-check "server_systemd and the macOS mode A plist step call predictor_proxy_env for the Predictor" 'grep -q "predictor_proxy_env \"\$WORK/units/finndaemon-\$u.service\"" "$ROOT/deploy/ubuntu.sh" && grep -q "predictor_proxy_env \"\$WORK/plists/\$u.service\"" "$ROOT/deploy/modes.sh"'
+check "no unit or plist carries FINNDAEMON_PROXY_INSTALLED any more (the signal is the marker file etc/proxy.installed)" '! grep -rq "FINNDAEMON_PROXY_INSTALLED\|predictor_proxy_env" "$ROOT/deploy" "$ROOT/setup.sh"'
+lin --mode A --yes --dry-run --backup-dir "$BK" --include proxy --proxy-allow-networks '10.0.0.0/8'; rc=$?
+check "mode A dry run with the Proxy plans the empty marker etc/proxy.installed" '[ $rc -eq 0 ] && grep -q "etc/proxy.installed" "$T/out"'
+lin --mode A --yes --dry-run --backup-dir "$BK"; rc=$?
+check "mode A dry run without the Proxy plans no marker" '[ $rc -eq 0 ] && ! grep -q "proxy.installed" "$T/out"'
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK" --include proxy --proxy-allow-networks '10.0.0.0/8'; rc=$?
+check "mode A with the Proxy: etc/proxy.installed exists and is empty" '[ $rc -eq 0 ] && [ -f "$P/etc/proxy.installed" ] && [ ! -s "$P/etc/proxy.installed" ]'
+fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir "$BK"; rc=$?
+check "mode A without the Proxy: no etc/proxy.installed" '[ $rc -eq 0 ] && [ ! -e "$P/etc/proxy.installed" ]'
 lin --mode A --yes --dry-run --backup-dir "$BK" --include predictor --include proxy --proxy-allow-networks '10.0.0.0/8' --predictor-score-calendar '*-*-* 18:00:00'; rc=$?
 check "dry run with the Proxy: the Predictor score timer and its unit are in the plan, the other job timer is not" '[ $rc -eq 0 ] && grep -q "share/systemd/finndaemon-predictor-score.timer" "$T/out" && ! grep -q "share/systemd/finndaemon-predictor-train.timer" "$T/out"'
 check "uninstall knows the new units (ALL_UNITS lists both job timers and services)" 'grep -q "finndaemon-predictor-train.timer" "$ROOT/deploy/ubuntu.sh" && grep -q "finndaemon-predictor-score.service" "$ROOT/deploy/ubuntu.sh"'

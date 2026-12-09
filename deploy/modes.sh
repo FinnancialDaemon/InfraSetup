@@ -182,6 +182,7 @@ server_account() {   # mode A: the prefix, its folders and modes, the users, the
   for c in libexec systemd sudoers launchd; do plan_add install -d -m 755 -o root -g "$ROOT_GRP" "$PFX/share/$c"; done
   plan_add install -d -m 751 -o root -g "$SVC_USER" "$PFX/etc"   # 751 (owner decision 2026-12-07): the desk and sysop users reach their own 700 folders without joining the service group
   plan_add install -d -m 710 -o root -g "$SVC_USER" "$PFX/etc/secrets"
+  [ "$SKIP_PX" -ne 0 ] || plan_add install -m 644 -o root -g "$SVC_USER" /dev/null "$PFX/etc/proxy.installed"   # empty marker: the Proxy is installed here (the Predictor's doctor reads it)
   plan_add install -d -m 751 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME"   # 751: the desk and sysop users traverse var to their own folders (their folders stay 750/700)
   plan_add install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/run"
   plan_add install -d -m 751 -o "$SVC_USER" -g "$SVC_USER" "$FD_HOME/log"
@@ -303,6 +304,7 @@ modes_user_layout() {   # B and C: after the summary, before any component
   if [ "$IMODE" = C ]; then
     specs=(); for c in $(modes_srv_comps); do specs+=("$c:$FD_HOME/$c"); done
     modes_user_part "$SRV_PREFIX" ${specs[@]+"${specs[@]}"}
+    [ "$SKIP_PX" -ne 0 ] || run install -m 644 /dev/null "$SRV_PREFIX/etc/proxy.installed"   # empty marker: the Proxy is installed here
     run install -d -m 700 "$SRV_PREFIX/etc/secrets/backup"   # the owner's offbox.cmd (600) goes here; never created by this installer
   fi
 }
@@ -396,7 +398,6 @@ modes_launchd_plists() {   # macOS mode A: one plist per wanted daemon (KeepAliv
     [ "$u" = waker ] && continue
     lbl="com.finndaemon.$u"; user="$SVC_USER"; [ "$u" = desk ] && user="$SVC_USER"
     render_unit "$DEPLOY_DIR/systemd/finndaemon-$u.service" "$WORK/plists/$u.service"
-    [ "$u" != predictor ] || predictor_proxy_env "$WORK/plists/$u.service"
     python3 "$DEPLOY_DIR/launchd.py" render --unit "$WORK/plists/$u.service" --label "$lbl" --code-dir "$UNIT_CODE" --home "$UNIT_HOME" --secrets-dir "$UNIT_SECRETS" --log-dir "$UNIT_HOME/log" --user "$user" --out "$WORK/plists/$lbl.plist" || die "could not render the plist of $u"
     jobs="$jobs $lbl"
   done

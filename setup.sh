@@ -1316,7 +1316,7 @@ setup_hub() {
   note "Registrar-Hub: NOT done here (the owner's steps, nothing is defaulted):"
   note "  - numbers: REGISTRAR_HOME=$home $bin --plane hub settings set max_filing_lag_sessions N   (and calendar_symbol, min_sample_size, confidence_level, bootstrap_seed, bootstrap_resamples, gate_*; owner role only; unset means ingest refuses)"
   local hsec="$sec"; [ -z "$PFX" ] || hsec="$PFX/etc/secrets/registrar-hub"   # the real folder: secrets/ under var is a symlink and --file refuses one in any ancestor
-  note "  - EventHub kinds thesis_published and thesis_updated, then the publish token: $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $FD_HOME/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --file $hsec/eventhub-publish.token   (the relay unit is enabled only once that file exists)"
+  note "  - EventHub kinds thesis_published and thesis_updated, then the publish token: $FEEDERS_DIR/EventHub/.venv/bin/eventhub --home $FD_HOME/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --ttl N --file $hsec/eventhub-publish.token   (the relay unit is enabled only once that file exists)"
   note "  - read-API tokens: REGISTRAR_HOME=$home $bin --plane hub token create NAME --ttl N --file PATH   (--ttl is required, no default; also token list|revoke|rotate NAME|audit)"
   return 0
 }
@@ -1329,7 +1329,7 @@ setup_desk() {
   if [ -x "$dir/.venv/bin/python" ]; then note "Desk: $dir/.venv already exists (kept)"; else run "$PY" -m venv "$dir/.venv"; fi
   run "$dir/.venv/bin/pip" install --quiet -e "$dir[test]"
   note "Desk database and roles: NOT BUILT (the Desk repository has no DBA script and no migrate command; this installer invents no role or DDL)."
-  note "Desk: NOT done here (the owner's steps): the database, roles and the files pg_run.dsn in $PFX/etc/secrets/desk ($DESK_USER, the run job's folder; the DDL owner's pg_owner.dsn is yours and stays outside it) and $PFX/etc/secrets/desk-intake/pg_intake.dsn (service user; DESK_PG_DSN_INTAKE=..., read by the intake unit through EnvironmentFile), all mode 600 (a run with PostgreSQL writes them); the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create); the first dry run (the owner's, started at the shell before any scheduled run)"
+  note "Desk: NOT done here (the owner's steps): the database, roles and the files pg_run.dsn in $PFX/etc/secrets/desk ($DESK_USER, the run job's folder; the DDL owner's pg_owner.dsn is yours and stays outside it) and $PFX/etc/secrets/desk-intake/pg_intake.dsn (service user; DESK_PG_DSN_INTAKE=..., read by the intake unit through EnvironmentFile), all mode 600 (a run with PostgreSQL writes them); the model credential (mode 600 in $DESK_USER's own home, never written by a script); the read tokens of the run job; settings, profile, quotas and budget (desk settings set, desk profile use); submit tokens (desk tokens create NAME --ttl N); the first dry run (the owner's, started at the shell before any scheduled run)"
   return 0
 }
 
@@ -1351,7 +1351,7 @@ setup_predictor() {
   note "Predictor: NOT done here (the owner's steps; every token needs --ttl, no default; run as $SVC_USER, with FINNDAEMON_HOME set by the launcher):"
   note "  - tokens for readers (one per user): sudo -u $SVC_USER $PFX/bin/predictor token create NAME --ttl N --file PATH   (pd_ tokens; also: token list|revoke|rotate|audit)"
   note "  - $rsec/hub.token: REGISTRAR_HOME=$FD_HOME/registrar-hub $FEEDERS_DIR/Registrar/.venv/bin/registrar --plane hub token create predictor --ttl N --file $rsec/hub.token"
-  note "  - $rsec/screener.token: the Screener's own CLI (as the Predictor's setup.sh prints it): screener tokens create predictor --scopes read --file $rsec/screener.token"
+  note "  - $rsec/screener.token: the Screener's own CLI (as the Predictor's setup.sh prints it): screener tokens create predictor --scopes read --ttl N --file $rsec/screener.token"
   note "  - settings (min_sample_size, hub.url, hub.token_file, screener.url, screener.token_file, evaluation.*, holdout.*, http.timeout_s): predictor config set|unset|show (approved 2026-12-07; until it exists in the Predictor build, train and score refuse and name the key)"
   note "  - the train and score jobs: pass --predictor-train-calendar and --predictor-score-calendar to get their timers (installed only for a calendar you give; no default)"
   return 0

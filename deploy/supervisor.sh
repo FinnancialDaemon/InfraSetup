@@ -78,7 +78,6 @@ render_agent() {   # render_agent SERVICE: the plist of a daemon, by launchd.py
   argv_of "$s"
   env=(--env "FINNDAEMON_HOME=$HV" --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONUNBUFFERED=1)
   [ "$s" != registrar-hub ] || env+=(--env "REGISTRAR_HOME=$(home_of registrar-hub)")
-  [ "$s" != predictor ] || ! installed proxy || env+=(--env FINNDAEMON_PROXY_INSTALLED=1)   # the Predictor's doctor wants to know the Proxy is installed
   [ "$s" != desk ] || envf="$SRV/etc/secrets/desk-intake/pg_intake.dsn"
   if [ "$DRY" -eq 1 ]; then echo "+ launchd.py agent --label $(label "$s") --home $HV --pidfile $(pidfile "$s") --log $(logfile "$s") ... $(exe_of "$s") ${ARGV[*]}   (-> $out)"; return 0; fi
   mkdir -p "$PLD" "$RUN" "$LOGD"
@@ -216,7 +215,7 @@ job_cmd() {   # job_cmd NAME: sets JCMD and JENV; returns 1 for an unknown job
   JENV=(--env "FINNDAEMON_HOME=$HV" --env PYTHONDONTWRITEBYTECODE=1)
   case "$1" in
     screener-run|screener-grade|screener-drop) JCMD=("$CODE/Screener/.venv/bin/screener" --home "$HV/screener" "${1#screener-}") ;;
-    predictor-train|predictor-score) JCMD=("$CODE/Predictor/.venv/bin/predictor" --home "$HV/predictor" "${1#predictor-}"); ! installed proxy || JENV+=(--env FINNDAEMON_PROXY_INSTALLED=1) ;;
+    predictor-train|predictor-score) JCMD=("$CODE/Predictor/.venv/bin/predictor" --home "$HV/predictor" "${1#predictor-}") ;;
     desk-run) JCMD=("$CODE/Desk/.venv/bin/desk" --home "$HV/desk" run); JENV+=(--env DESK_STARTED_BY=scheduler) ;;
     hub-ingest) JCMD=("$CODE/Registrar/.venv/bin/registrar" --plane hub ingest --desk "$HV/desk"); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub") ;;
     hub-track) JCMD=("$CODE/Registrar/.venv/bin/registrar" --plane hub track); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub") ;;

@@ -25,7 +25,7 @@ What mode C gives you: the Server part in `/opt/FinnDaemon-<version>` (one `sudo
 ```
 It prints, in order: the plan, the preflight, the **stack manifest**, the sudo step, the layout, PostgreSQL, the checkouts (`git clone --branch ...`), the roles, every component's own `install.sh`/`setup.sh` call, the agents, and your next steps. Nothing is cloned, created or loaded. Check the manifest table: component, repository, branch.
 
-The manifest is `share/stack.manifest` (editable; one line `COMPONENT URL BRANCH`). Default branches: DataFeeder, NewsFeeder, EventHub `main`; Screener `v2.1-rules`; Registrar `v2.1-hub-rules`; Desk `v2.1-hosts`; Predictor `build-predictor`; Proxy `v2.1-proxy` (cloned only with `--include proxy`); Analysts (carries the `finn` Operator tools) `v2.1-operator-tools`. Another file: `--manifest PATH`.
+The manifest is `share/stack.manifest` (editable; one line `COMPONENT URL BRANCH`). Default branches: DataFeeder, NewsFeeder, EventHub and Screener `v2.1-token-flags` (until that branch is merged); Registrar `v2.1-hub-rules`; Desk `v2.1-hosts`; Predictor `build-predictor`; Proxy `v2.1-proxy` (cloned only with `--include proxy`); Analysts (carries the `finn` Operator tools) `v2.1-operator-tools`. Another file: `--manifest PATH`.
 
 ## 2. Install (the real run)
 
@@ -111,7 +111,7 @@ Settings that stay yours (unset means the component refuses and names the key; n
 
 ## 5. Jobs (only for calendars you give; no defaults)
 
-Names: `screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup`, and the Workstation's `personal-label` (runs `registrar label` on the personal Registrar), `personal-track` (`registrar track`) and `submissions-poll` (`finn submissions poll`, with `FINN_AGENT_ROLE=scheduler`; it reads `FINN_HOME` only if that variable is set when you run setup, else `~/.finn`). On Linux and WSL2 the same three names are accepted by `--calendar NAME=EXPR` in modes B and C and become `systemd --user` timers instead of launchd agents (the Server jobs there keep their own `--*-calendar` flags; `--predictor-train-calendar` and `--predictor-score-calendar` exist for Linux mode A and need `--include predictor`). Calendar shapes launchd can honour exactly: `*-*-* HH:MM` or `Mon..Fri *-*-* HH:MM` (or one weekday). Anything else is refused before anything is installed.
+Names: `screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup`, and the Workstation's `personal-label` (runs `registrar label` on the personal Registrar), `personal-track` (the v1.4 `registrar track` on the personal database; the Registrar-Hub's shadow tracking is a separate Server job, `hub-track`, not this one) and `submissions-poll` (`finn submissions poll`, with `FINN_AGENT_ROLE=scheduler`; it reads `FINN_HOME` only if that variable is set when you run setup, else `~/.finn`). On Linux and WSL2 the same three names are accepted by `--calendar NAME=EXPR` in modes B and C and become `systemd --user` timers instead of launchd agents (the Server jobs there keep their own `--*-calendar` flags; `--predictor-train-calendar` and `--predictor-score-calendar` exist for Linux mode A and need `--include predictor`). Calendar shapes launchd can honour exactly: `*-*-* HH:MM` or `Mon..Fri *-*-* HH:MM` (or one weekday). Anything else is refused before anything is installed.
 ```
 ./setup.sh --mode C --backup-dir ~/FinnBackups --calendar 'screener-run=Mon..Fri *-*-* HH:MM' --calendar 'backup=*-*-* HH:MM'
 ```

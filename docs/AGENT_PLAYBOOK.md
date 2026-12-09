@@ -105,16 +105,16 @@ Tokens (`df_...`, `nf_...`, `eh_...`) are created only by each service's own CLI
 
 | File (under `DATA`) | Used by | Scope | Create (as `finndaemon`, not verified on a real server) |
 |---|---|---|---|
-| `datafeeder/secrets/mcp.token` | OpenCode `datafeeder` MCP | read | `datafeeder --home DATA/datafeeder tokens create mcp --file DATA/datafeeder/secrets/mcp.token` |
-| `newsfeeder/secrets/mcp.token` | OpenCode `newsfeeder` MCP | read | `newsfeeder --home DATA/newsfeeder tokens create mcp --file DATA/newsfeeder/secrets/mcp.token` |
-| `eventhub/secrets/mcp.token` | OpenCode `eventhub` MCP | `read` | `eventhub --home DATA/eventhub tokens create mcp --scopes read --file DATA/eventhub/secrets/mcp.token` |
-| `analysts/secrets/datafeeder.token`, `newsfeeder.token` | `analysts mcp` | read | `datafeeder ... tokens create analysts --file DATA/analysts/secrets/datafeeder.token` (same for newsfeeder) |
-| `analysts/secrets/eventhub.token` | `analysts mcp` | `read` | `eventhub ... tokens create analysts --scopes read --file DATA/analysts/secrets/eventhub.token` |
-| `analysts/secrets/waker.token` | the **waker only** (never in an OpenCode config, never in a skill or agent) | `read,ack` | `eventhub ... tokens create waker --scopes read,ack --file DATA/analysts/secrets/waker.token` |
-| `analysts/secrets/eventhub-manual.token` | `analysts idea submit` and `idea request` | `publish`, source `manual` | `eventhub ... tokens create eventhub-manual --scopes publish --source manual --file DATA/analysts/secrets/eventhub-manual.token` |
-| a publish token for the smoke test | Stage 9, `manual` source | `publish` | `eventhub ... tokens create smoke --scopes publish --source manual --file DATA/eventhub/secrets/eventhub-manual.token` |
+| `datafeeder/secrets/mcp.token` | OpenCode `datafeeder` MCP | read | `datafeeder --home DATA/datafeeder tokens create mcp --ttl N --file DATA/datafeeder/secrets/mcp.token` |
+| `newsfeeder/secrets/mcp.token` | OpenCode `newsfeeder` MCP | read | `newsfeeder --home DATA/newsfeeder tokens create mcp --ttl N --file DATA/newsfeeder/secrets/mcp.token` |
+| `eventhub/secrets/mcp.token` | OpenCode `eventhub` MCP | `read` | `eventhub --home DATA/eventhub tokens create mcp --scopes read --ttl N --file DATA/eventhub/secrets/mcp.token` |
+| `analysts/secrets/datafeeder.token`, `newsfeeder.token` | `analysts mcp` | read | `datafeeder ... tokens create analysts --ttl N --file DATA/analysts/secrets/datafeeder.token` (same for newsfeeder) |
+| `analysts/secrets/eventhub.token` | `analysts mcp` | `read` | `eventhub ... tokens create analysts --scopes read --ttl N --file DATA/analysts/secrets/eventhub.token` |
+| `analysts/secrets/waker.token` | the **waker only** (never in an OpenCode config, never in a skill or agent) | `read,ack` | `eventhub ... tokens create waker --scopes read,ack --ttl N --file DATA/analysts/secrets/waker.token` |
+| `analysts/secrets/eventhub-manual.token` | `analysts idea submit` and `idea request` | `publish`, source `manual` | `eventhub ... tokens create eventhub-manual --scopes publish --source manual --ttl N --file DATA/analysts/secrets/eventhub-manual.token` |
+| a publish token for the smoke test | Stage 9, `manual` source | `publish` | `eventhub ... tokens create smoke --scopes publish --source manual --ttl N --file DATA/eventhub/secrets/eventhub-manual.token` |
 
-`setup.sh` also makes `registrar/secrets/datafeeder.token` (`datafeeder tokens create registrar --file DATA/registrar/secrets/datafeeder.token`, default read scope) and writes `registrar/secrets/db.env` (four DSNs), `release.env` (one) and `test.env` (five); passwords typed by the person; never print them.
+`setup.sh` also makes `registrar/secrets/datafeeder.token` (`datafeeder tokens create registrar --ttl N --file DATA/registrar/secrets/datafeeder.token`, default read scope) and writes `registrar/secrets/db.env` (four DSNs), `release.env` (one) and `test.env` (five); passwords typed by the person; never print them.
 
 Prefix each with `sudo -u finndaemon -H /opt/FinnDaemon/lib/<Project>/.venv/bin/` and add `--instance` where the person uses one. The files must be the service user's, mode 600; the CLIs refuse to overwrite an existing file (remove it first, only with the person's yes, to renew).
 
@@ -214,7 +214,7 @@ and in an Operator session: "call eventhub_list_events for the last 3 events" (i
 
 Tokens last 30 days by default and 90 at most. A stale one silently stops the waker, an MCP tool or a sink.
 
-**Do:** `setup.sh --token-check-days <N>` installs `finndaemon-tokencheck.timer` (daily, `deploy/tokencheck.sh --within-days N`; it exits 1 and the unit shows failed in journald when a token is within N days of expiring). Write down with the person: who renews, how (`tokens rotate` keeps the old one valid for a grace period; `tokens create --file` needs the old file removed first), and where the failure shows (`systemctl --failed`, `journalctl -u finndaemon-tokencheck`).
+**Do:** `setup.sh --token-check-days <N>` installs `finndaemon-tokencheck.timer` (daily, `deploy/tokencheck.sh --within-days N`; it exits 1 and the unit shows failed in journald when a token is within N days of expiring). Write down with the person: who renews, how (`tokens rotate` keeps the old one valid for a grace period; `tokens create NAME --ttl N --file PATH` needs the old file removed first), and where the failure shows (`systemctl --failed`, `journalctl -u finndaemon-tokencheck`).
 
 **Verify:** `systemctl list-timers 'finndaemon*' --no-pager`; `sudo systemctl start finndaemon-tokencheck.service; echo $?` (0 = nothing expiring).
 
@@ -235,7 +235,7 @@ Start with the logs, then health, then the table. State your hypothesis before e
 | HTTP 401 / "invalid token" | the service's `tokens list` (ids and expiry only) | Token expired or revoked, or the wrong service's token (`df_` vs `nf_` vs `eh_` are not interchangeable). The person decides the renewal; never print the token. |
 | HTTP 429 `too_many_failures` / lockout | audit: `eventhub tokens audit` (and the feeder's) | 10 failed attempts per address per minute lock every token route for that address, even a valid token. It clears in about a minute (the counter is in memory; a restart also resets it). Find the client sending a bad token (a stale MCP or waker token) and fix that; do not rotate tokens. |
 | HTTP 429 rate limit | the response and `Retry-After` | 120 requests a minute per token (600 for a publish token). Slow the client; batch (`get_many_bars`). |
-| Expired token (waker stops, MCP tool errors) | `deploy/tokencheck.sh --within-days 0`; `finndaemon-waker` journal | Report which file and the creation command; the person approves; renew with `tokens rotate` or remove the file and `tokens create --file`. Restart the waker afterwards. |
+| Expired token (waker stops, MCP tool errors) | `deploy/tokencheck.sh --within-days 0`; `finndaemon-waker` journal | Report which file and the creation command; the person approves; renew with `tokens rotate` or remove the file and `tokens create NAME --ttl N --file PATH`. Restart the waker afterwards. |
 | `FATAL: password authentication failed` / `role does not exist` / `permission denied for table` | the service journal (the message names the role, not the password); `sudo -u postgres psql -Atc '\du'` | The DSN file under `secrets/` and the role are out of step, or the grants are missing. Re-run the project's DBA script as the PostgreSQL superuser (person's approval); never `ALTER ROLE` by hand with a typed password in argv. |
 | `extension "timescaledb" is not available` | `sudo -u postgres psql -Atc "select * from pg_available_extensions where name='timescaledb'"` | The TimescaleDB package is not installed or `shared_preload_libraries` lacks it (needs a restart, the person's decision). |
 | Waker idle, nothing wakes | `analysts waker status`, `waker audit --limit 20` | Not an error: unset politics mean NOTHING WAKES (the status names which are unset). `skipped` rows give the reason (`paused`, `unset:...`, `max_wakes_per_hour`, `max_daily_cost_usd`, `lens_unreadable`). |
