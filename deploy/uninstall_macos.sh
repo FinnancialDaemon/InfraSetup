@@ -12,7 +12,7 @@
 #   --approve-sudo      run the two root steps (rmdir of the emptied /opt/FinnDaemon-<version>, rm of the /opt/FinnDaemon symlink) when /opt is not
 #                       writable by you; without it the exact `sudo ...` lines are only printed. sudo is never run otherwise.
 #   --drop-databases    also drop the PostgreSQL databases and roles the install RECORDED AS CREATED in <prefix>/etc/install.receipt; a pre-existing one
-#                       is never dropped; no receipt = refused; skipped (exit 1) while another Server version is live beside this one (it shares the cluster). --receipt FILE reads the copy kept in the backup (use it after the prefix is gone).
+#                       is never dropped; no receipt = refused; a receipt without the `# receipt-format 2:` marker line or without exactly one `pgport NUMBER` line, a symlinked one, or a PGPORT in the environment that differs from its port = refused (nothing is dropped; the reason and the by-hand route are printed); skipped (exit 1) while another Server version is live beside this one (it shares the cluster). --receipt FILE reads the copy kept in the backup (use it after the prefix is gone).
 #
 # Order: 1 preflight (what exists)  2 BACKUP (any failure aborts the whole run before anything is stopped)  3 stop only what is ours (finndaemon stop for
 # every pid file of ours that is alive, bootout of the finndaemon.* job labels this install linked; never by port or name; a port 8701 8703 8704 8705
@@ -81,6 +81,8 @@ fi
 WS="${WS_ARG:-$HOME/FinnDaemon}"
 SRV="$(strip_slash "$SRV")"; WS="$(strip_slash "$WS")"   # a trailing slash must not hide a symlink from `[ -L ]`
 nl_free "$SRV" && nl_free "$WS" && nl_free "$BK" || die "a path with a newline is refused"
+dot_free() { case "/$1/" in */./*|*/../*) return 1 ;; esac; return 0; }   # a trailing /. or /.. would hide a symlink from `[ -L ]`
+dot_free "$SRV" && dot_free "$WS" || die "a --prefix or --workstation-home with a '.' or '..' component is refused: give the plain absolute path (got: ${SRV:-none} / $WS)"
 case "$BK" in /*) ;; "~") BK="$HOME" ;; "~/"*) BK="$HOME/${BK#\~/}" ;; "~"*) die "--backup-dir $BK: '~user' is not expanded here: give an absolute path" ;; esac
 BK="$(pyreal "$BK")"
 [ -n "$BK" ] || die "--backup-dir resolved to nothing"
@@ -140,6 +142,11 @@ for d in "$OPT"/FinnDaemon-[0-9]*; do
   if [ -f "$d/share/VERSION" ]; then OTHER_SRVS+=("$d"); fi
 done
 for d in ${NOTE_CANDS[@]+"${NOTE_CANDS[@]}"}; do OTHER_SRVS+=("$d"); done
+# the /opt link may point at a live Server OUTSIDE $OPT/FinnDaemon-<version> (it is not scanned above): it counts too, unless it is the prefix being removed
+if [ -n "$LINKTGT" ] && [ -d "$LINKTGT" ] && ! empty_dir "$LINKTGT" && ! { [ -n "$SRV" ] && [ -e "$SRV" ] && [ "$(phys "$LINKTGT")" = "$(phys "$SRV")" ]; }; then
+  dup=0; for d in ${OTHER_SRVS[@]+"${OTHER_SRVS[@]}"}; do [ "$(phys "$d")" = "$(phys "$LINKTGT")" ] && dup=1; done
+  [ "$dup" -eq 1 ] || OTHER_SRVS+=("$LINKTGT")
+fi
 if [ -e "$WS" ] || [ -L "$WS" ]; then
   r="$(guard_prefix "$WS" ws)" || die "refusing the Workstation prefix: $r"
   WS="$(pyreal "$WS")"; WS_PRESENT=1
@@ -164,8 +171,28 @@ if [ "$SRV_PRESENT" -eq 1 ] || [ "$SRV_EMPTY" -eq 1 ]; then SRVP="$(phys "$SRV")
 
 # receipt (what the install created in PostgreSQL)
 RCPT="${RCPT_ARG:-}"; [ -n "$RCPT" ] || { [ "$SRV_PRESENT" -eq 1 ] && RCPT="$SRV/etc/install.receipt"; }
+rc_port_of() {   # rc_port_of TEXT: the receipt's port; fails unless exactly ONE line starts with the word pgport and that line is exactly `pgport DIGITS` (macos_pg.sh has the same function)
+  local n g
+  n="$(printf '%s\n' "$1" | awk '$1 == "pgport"' | wc -l | tr -d ' ')"
+  g="$(printf '%s\n' "$1" | grep -cxE 'pgport [0-9]+')"
+  [ "$n" = 1 ] && [ "$g" = 1 ] || return 1
+  printf '%s\n' "$1" | sed -n 's/^pgport \([0-9][0-9]*\)$/\1/p'
+}
+# RC_TRUST=1 only for a regular (not symlinked) receipt with the exact format-2 marker (`created` proven absent-before, present-after) and exactly one strict
+# `pgport N` line. Anything else (a first-build receipt, a missing or malformed port, a symlink) is UNPROVEN: nothing from it is dumped or dropped.
+RCPT_TEXT=""; RC_TRUST=0; RC_PORT=""; RC_WHY=""   # read once: the receipt lives inside the prefix that step 4 removes
+if [ -n "$RCPT" ] && [ -L "$RCPT" ]; then RC_WHY="$RCPT is a symbolic link"
+elif [ -n "$RCPT" ] && [ -f "$RCPT" ]; then
+  RCPT_TEXT="$(cat "$RCPT")"
+  if [ "$SRV_PRESENT" -eq 1 ] && [ -L "$SRV/etc" ]; then RC_WHY="$SRV/etc is a symbolic link"
+  elif ! printf '%s\n' "$RCPT_TEXT" | grep -q '^# receipt-format 2:'; then RC_WHY="it has no '# receipt-format 2:' marker line (a receipt of the first build: its 'created' lines were written before the script ran and are unproven)"
+  elif ! RC_PORT="$(rc_port_of "$RCPT_TEXT")"; then RC_PORT=""; RC_WHY="it has no single strict 'pgport NUMBER' line (none, several or a malformed one), so the cluster it was made for is unknown"
+  elif [ -n "${PGPORT:-}" ] && [ "$PGPORT" != "$RC_PORT" ]; then RC_WHY="PGPORT=$PGPORT is set in the environment but the receipt was made for the cluster on port $RC_PORT"
+  else RC_TRUST=1; fi
+fi
 if [ "$DROPDB" -eq 1 ]; then
-  [ -n "$RCPT" ] && [ -f "$RCPT" ] || die "--drop-databases needs the receipt <prefix>/etc/install.receipt (or --receipt FILE from a backup): without a record of what THIS install created, nothing can be dropped safely by name (the owner's live databases datafeeder, newsfeeder... may carry the same names). Not found: ${RCPT:-no prefix}"
+  [ -n "$RCPT" ] && { [ -f "$RCPT" ] || [ -L "$RCPT" ]; } || die "--drop-databases needs the receipt <prefix>/etc/install.receipt (or --receipt FILE from a backup): without a record of what THIS install created, nothing can be dropped safely by name (the owner's live databases datafeeder, newsfeeder... may carry the same names). Not found: ${RCPT:-no prefix}"
+  [ "$RC_TRUST" -eq 1 ] || die "--drop-databases refused, nothing was dropped or touched: the receipt $RCPT cannot be trusted: $RC_WHY. Drop by hand only what you KNOW this install created, as your PostgreSQL superuser (dropdb NAME; DROP ROLE NAME), after checking the names against your own databases."
 fi
 
 # ---- 1. preflight -----------------------------------------------------------------------------------------------------------------------------------
@@ -195,11 +222,15 @@ for f in ${OTHERLA[@]+"${OTHERLA[@]}"}; do note "LaunchAgents:       $f (NOT our
 # a stale pid file whose number was reused by another program must never be treated as ours
 loaded() { launchctl print "$DOM/$1" >/dev/null 2>&1; }
 pid_is_ours() {   # pid_is_ours PID SERVICE
-  local a
+  local a lo
   a="$(ps -p "$1" -o args= 2>/dev/null)"
   case "$a" in *"$SRV/"*) return 0 ;; esac
   if [ "$LINKOURS" -eq 1 ]; then case "$a" in *"$LINK/"*) return 0 ;; esac; fi
-  if have launchctl && launchctl print "$DOM/finndaemon.$2" 2>/dev/null | grep -qF -e "$SRV/"; then return 0; fi
+  # the launchd fallback: the loaded job names our prefix AND the pid it reports is THIS pid (a stale pid file whose number was reused is not ours)
+  if have launchctl; then
+    lo="$(launchctl print "$DOM/finndaemon.$2" 2>/dev/null)" || return 1
+    printf '%s\n' "$lo" | grep -qF -e "$SRV/" && printf '%s\n' "$lo" | grep -Eq "^[[:space:]]*pid = $1\$" && return 0
+  fi
   return 1
 }
 OURPIDS=""; ALIVE_SVC=""
@@ -227,7 +258,10 @@ report_ports() {   # NOT OURS = a listener whose pid is not in our pid files; re
   return $bad
 }
 report_ports
-[ -n "$RCPT" ] && [ -f "$RCPT" ] && note "receipt:           $RCPT ($(grep -c ' created$' "$RCPT") created, $(grep -c ' pre-existing$' "$RCPT") pre-existing)" || note "receipt:           none ($([ "$DROPDB" -eq 1 ] || echo 'PostgreSQL is not touched by default anyway'))"
+rc_count() { printf '%s\n' "$RCPT_TEXT" | grep -cE "^(role|database) [a-z][a-z0-9_]* $1\$"; }   # only the role and database lines, exact
+if [ "$RC_TRUST" -eq 1 ]; then note "receipt:           $RCPT ($(rc_count created) created, $(rc_count pre-existing) pre-existing; format 2, pgport $RC_PORT)"
+elif [ -n "$RCPT" ] && { [ -f "$RCPT" ] || [ -L "$RCPT" ]; }; then note "receipt:           $RCPT NOT TRUSTED ($RC_WHY): its entries are unproven, nothing from it is dumped or dropped"
+else note "receipt:           none ($([ "$DROPDB" -eq 1 ] || echo 'PostgreSQL is not touched by default anyway'))"; fi
 note "backup dir:        $BK"
 if [ "$SRV_PRESENT" -eq 0 ] && [ "$SRV_EMPTY" -eq 0 ] && [ "$WS_PRESENT" -eq 0 ] && [ "$LINKOURS" -eq 0 ] && [ "${#OURLA[@]}" -eq 0 ] && [ "$DROPDB" -eq 0 ]; then
   echo; echo "nothing of this install is left: already gone. Nothing to do."; exit 0
@@ -237,15 +271,13 @@ if [ "$EXEC" -eq 1 ] && [ "$YES" -eq 0 ]; then printf 'Proceed? Everything above
 # ---- 2. backup (any failure aborts the run: nothing is stopped or removed) ------------------------------------------------------------------------------
 backup_fail() { echo; echo "BACKUP FAILED: $*" >&2; echo "nothing was stopped or removed; a partial backup, if any, is kept at ${PART:-(none)}" >&2; exit 1; }
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"; BKS="$BK/uninstall-$STAMP"; PART="$BKS.partial"
-ADMIN="$(id -un)"; PGPORTN="${PGPORT:-5432}"
-[ -z "$RCPT" ] || [ ! -f "$RCPT" ] || { v="$(sed -n 's/^pgport //p' "$RCPT" | tail -n 1)"; [ -z "$v" ] || PGPORTN="$v"; }
+ADMIN="$(id -un)"; PGPORTN="${RC_PORT:-${PGPORT:-5432}}"   # the receipt's strict port when it is trusted (a PGPORT that differs was refused above); never a guess for a receipt-driven action
 pgtool() {   # the Homebrew keg-only postgresql@N tool when there is one, else PATH
   local bp t
   if have brew; then bp="$(brew --prefix 2>/dev/null)"; t="$(ls -d "$bp"/opt/postgresql@*/bin/"$1" 2>/dev/null | sort -V | tail -n 1)"; [ -z "$t" ] || { echo "$t"; return; }; fi
   command -v "$1" 2>/dev/null || echo "$1"
 }
-RCPT_TEXT=""; [ -z "$RCPT" ] || [ ! -f "$RCPT" ] || RCPT_TEXT="$(cat "$RCPT")"   # read once: the receipt lives inside the prefix that step 4 removes
-created_names() { printf '%s\n' "$RCPT_TEXT" | sed -n "s/^$1 \\([a-z][a-z0-9_]*\\) created\$/\\1/p"; }
+created_names() { [ "$RC_TRUST" -eq 1 ] || return 0; printf '%s\n' "$RCPT_TEXT" | sed -n "s/^$1 \\([a-z][a-z0-9_]*\\) created\$/\\1/p"; }
 preex_names() { printf '%s\n' "$RCPT_TEXT" | sed -n "s/^$1 \\([a-z][a-z0-9_]*\\) pre-existing\$/\\1/p"; }
 PGPATHDIR=""; _pgd="$(pgtool pg_dump)"; case "$_pgd" in /*) PGPATHDIR="$(dirname "$_pgd")" ;; esac   # Homebrew's keg-only postgresql@N/bin is not on PATH: backup.sh needs it
 psqla() { "$(pgtool psql)" -X -At -h localhost -p "$PGPORTN" -U "$ADMIN" -d postgres -v ON_ERROR_STOP=1 "$@"; }
@@ -295,17 +327,24 @@ sqlite_pg() {   # sqlite files (online API) and the DSN-wired PostgreSQL databas
 [ "$SRV_PRESENT" -eq 0 ] || { tar_one "$SRV" server; sqlite_pg "$SRV" server; }
 [ "$WS_PRESENT" -eq 0 ] || { tar_one "$WS" workstation; sqlite_pg "$WS" workstation; }
 # PostgreSQL: a custom-format dump of each database the receipt says this install CREATED (as the superuser, like the installer; a pre-existing one is not ours to dump)
-if [ -n "$RCPT_TEXT" ] && { [ "$SRV_PRESENT" -eq 1 ] || [ "$DROPDB" -eq 1 ]; }; then   # also when only the receipt copy is left: what is about to be dropped is dumped first
+if [ "$RC_TRUST" -eq 1 ] && { [ "$SRV_PRESENT" -eq 1 ] || [ "$DROPDB" -eq 1 ]; }; then   # also when only the receipt copy is left: what is about to be dropped is dumped first
   for n in $(created_names database); do
     echo "+ pg_dump -h localhost -p $PGPORTN -U $ADMIN --no-password --format=custom --file $PART/postgres/$n.dump $n   (only when the database exists)"
     [ "$EXEC" -eq 1 ] || continue
-    ex="$(psqla -c "select 1 from pg_database where datname = '$n'")" || backup_fail "could not ask PostgreSQL (is it running? bin/finndaemon start postgres): no dump was made"
-    [ "$ex" = 1 ] || { echo "   database $n: not in the cluster (nothing to dump)"; continue; }
+    ex="$(psqla -c "select 1 from pg_catalog.pg_database where datname = '$n'")" || backup_fail "could not ask PostgreSQL (is it running? bin/finndaemon start postgres): no dump was made"
+    case "$ex" in
+      1) ;;
+      '') echo "   database $n: not in the cluster (nothing to dump)"; continue ;;
+      *) backup_fail "unexpected answer from PostgreSQL while asking whether database $n exists: no dump was made (nothing is guessed)" ;;
+    esac
     ( umask 077; mkdir -p -m 700 "$PART/postgres" ) || backup_fail "could not create $PART/postgres"
     "$(pgtool pg_dump)" -h localhost -p "$PGPORTN" -U "$ADMIN" --no-password --format=custom --file "$PART/postgres/$n.dump" "$n" || backup_fail "pg_dump of $n failed"
     chmod 600 "$PART/postgres/$n.dump" || backup_fail "could not set mode 600 on the dump of $n"; echo "   postgres ok  $n"
   done
-elif [ "$SRV_PRESENT" -eq 1 ]; then note "no receipt in $RCPT (an install before receipts): databases are backed up only as far as backup.sh covers them"; fi
+elif [ "$SRV_PRESENT" -eq 1 ]; then
+  if [ -n "$RC_WHY" ]; then note "receipt $RCPT is not trusted ($RC_WHY): no database is dumped from it; databases are backed up only as far as backup.sh covers them"
+  else note "no receipt in $RCPT (an install before receipts): databases are backed up only as far as backup.sh covers them"; fi
+fi
 if [ -n "$RCPT" ] && [ -f "$RCPT" ]; then echo "+ cp $RCPT $PART/install.receipt"; [ "$EXEC" -eq 0 ] || { ( umask 077; cp "$RCPT" "$PART/install.receipt" ) || backup_fail "could not copy the receipt"; }; fi
 echo "+ write the list of what will be removed to $PART/removal-list.txt"
 [ "$EXEC" -eq 0 ] || { ( umask 077; removal_list > "$PART/removal-list.txt" ) || backup_fail "could not write the removal list"; }
@@ -329,15 +368,19 @@ if [ -n "$ALIVE_SVC" ]; then
 else note "no process of ours is running (no live pid file)"; fi
 note "PostgreSQL is left running as it is (this tool never stops the Homebrew server)"
 # job labels linked by us: bootout, then verify
+# the patterns are only OUR prefix (an empty one would be "/" and match every job) and the /opt link only when that link is ours
+LABPAT=(); [ -z "$SRVP" ] || LABPAT+=(-e "$SRV/"); [ "$LINKOURS" -eq 0 ] || LABPAT+=(-e "$LINK/")
+
 for f in ${OURLA[@]+"${OURLA[@]}"}; do
   lab="$(basename "$f" .plist)"
   if [ "$EXEC" -eq 1 ] && ! loaded "$lab"; then note "$lab: not loaded"; continue; fi
+  # the link is ours, but a loaded job of that label is booted out only when its definition names our prefix (or our link), like the daemon labels below
+  if loaded "$lab" && { [ "${#LABPAT[@]}" -eq 0 ] || ! launchctl print "$DOM/$lab" 2>/dev/null | grep -qF "${LABPAT[@]}"; }; then note "$lab: loaded, but its definition does not name our prefix: NOT OURS, left loaded (only the link is removed)"; continue; fi
   echo "+ launchctl bootout $DOM/$lab"
   if [ "$EXEC" -eq 1 ]; then launchctl bootout "$DOM/$lab" >/dev/null 2>&1; loaded "$lab" && fail "job $lab is still loaded after bootout"; fi
 done
 # a daemon label that is loaded but has no live pid of ours: ours only when its definition names our prefix; otherwise it is another install's and stays
 # the patterns are only OUR prefix (an empty one would be "/" and match every job) and the /opt link only when that link is ours
-LABPAT=(); [ -z "$SRVP" ] || LABPAT+=(-e "$SRV/"); [ "$LINKOURS" -eq 0 ] || LABPAT+=(-e "$LINK/")
 for s in $SERVICES; do
   [ "$s" = postgres ] && continue; lab="finndaemon.$s"
   case " $ALIVE_SVC " in *" $s "*) continue ;; esac
@@ -428,8 +471,8 @@ elif [ "$DROPDB" -eq 1 ]; then
     echo "+ psql -X -h localhost -p $PGPORTN -U $ADMIN -d postgres -c '$sql'"
     [ "$EXEC" -eq 1 ] || return 0
     psqla -c "$sql" >/dev/null || { fail "$sql failed (does another database or role still depend on it? is PostgreSQL running?)"; return; }
-    if [ "$k" = database ]; then ex="$(psqla -c "select 1 from pg_database where datname = '$n'")" || { fail "$k $n: could not verify the drop (PostgreSQL did not answer)"; return; }
-    else ex="$(psqla -c "select 1 from pg_roles where rolname = '$n'")" || { fail "$k $n: could not verify the drop (PostgreSQL did not answer)"; return; }; fi
+    if [ "$k" = database ]; then ex="$(psqla -c "select 1 from pg_catalog.pg_database where datname = '$n'")" || { fail "$k $n: could not verify the drop (PostgreSQL did not answer)"; return; }
+    else ex="$(psqla -c "select 1 from pg_catalog.pg_roles where rolname = '$n'")" || { fail "$k $n: could not verify the drop (PostgreSQL did not answer)"; return; }; fi
     case "$ex" in 1) fail "$k $n is still there after the drop" ;; "") echo "   $k $n: dropped (verified)" ;; *) fail "$k $n: unexpected answer while verifying the drop" ;; esac
   }
   for n in $dbs; do drop_one database "$n"; done

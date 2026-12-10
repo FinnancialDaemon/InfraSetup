@@ -18,6 +18,7 @@ bad() { fail=$((fail + 1)); echo "FAIL - $1"; }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; if [ -n "${UNDEBUG:-}" ]; then echo "---- out:"; tail -n 25 "$T/out" 2>/dev/null; echo "---- calls:"; tail -n 8 "$CALLS" 2>/dev/null; echo "----"; fi; fi; }
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 VER="$(head -n 1 "$ROOT/share/VERSION")"
+RCM='# receipt-format 2: created = proven absent before the DBA script and present after it; anything else is pre-existing'   # the marker text of the earlier build: receipts it wrote must still be accepted (the marker is recognised by its `# receipt-format 2:` prefix)
 OPT="$T/opt"; HM="$T/home"; SRV="$OPT/FinnDaemon-$VER"; LINK="$OPT/FinnDaemon"; WS="$HM/FinnDaemon"; BK="$T/backups"; LA="$HM/Library/LaunchAgents"; BREWP="$T/brewp"
 export EVENTS_PORT=38704 DATA_PORT=38703 NEWS_PORT=38701 SCREENER_PORT=38705 HUB_PORT=38707 DESK_PORT=38706 PREDICTOR_PORT=38708 LOCAL_HUB_PORT=38714
 export FINNDAEMON_WAIT_S=5 PGPORT=45432
@@ -42,17 +43,19 @@ echo "psql $*" >> "$CALLS"
 a="$*"
 nm() { echo "$a" | sed "s/.*$1 *['\"]\([a-z0-9_]*\)['\"].*/\1/"; }
 case "$a" in
-  *"from pg_database where datname = '"*) n="$(nm "datname =")"; grep -qx "$n" "$PGDB" 2>/dev/null && echo 1 ;;
-  *"from pg_roles where rolname = '"*) n="$(nm "rolname =")"; grep -qx "$n" "$PGROLE" 2>/dev/null && echo 1 ;;
+  *"pg_database where datname = '"*) n="$(nm "datname =")"; grep -qx "$n" "$PGDB" 2>/dev/null && echo 1 ;;
+  *"pg_roles where rolname = '"*) n="$(nm "rolname =")"; grep -qx "$n" "$PGROLE" 2>/dev/null && echo 1 ;;
   *'DROP DATABASE IF EXISTS "'*) n="$(nm "EXISTS")"; grep -vx "$n" "$PGDB" > "$PGDB.n"; mv "$PGDB.n" "$PGDB" ;;
   *'DROP ROLE IF EXISTS "'*) n="$(nm "EXISTS")"; grep -vx "$n" "$PGROLE" > "$PGROLE.n"; mv "$PGROLE.n" "$PGROLE" ;;
 esac
 [ -z "${PSQL_SELECT_OUT:-}" ] || case "$a" in *"select 1 from"*) echo "$PSQL_SELECT_OUT"; exit 0 ;; esac
 case "$a" in *"DROP "*) : > "$STUB_T/dropped" ;; esac
 [ -z "${PSQL_FAIL_AFTER_DROP:-}" ] || [ ! -e "$STUB_T/dropped" ] || case "$a" in *"select 1 from"*) exit 1 ;; esac
+[ -z "${PSQL_SELECT_FAIL_AFTER_SCRIPT:-}" ] || [ ! -e "$STUB_T/scriptran" ] || case "$a" in *"pg_catalog.pg_"*) exit 1 ;; esac
 # a DBA script run (-f FILE -v dbname=.. [-v role=..|role_prefix=..|owner_role=..]): the stub makes what the real script would make (PSQL_SCRIPT=nothing: it makes nothing;
 # PSQL_SCRIPT=fail: it makes the database and then fails, like a script that dies half way)
 case "$a" in *" -f "*)
+  : > "$STUB_T/scriptran"
   v() { echo "$a" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -n 1; }
   [ "${PSQL_SCRIPT:-}" != nothing ] || exit 0
   db="$(v dbname)"; rp="$(v role_prefix)"; r1="$(v role)"; ow="$(v owner_role)"
@@ -148,7 +151,7 @@ fresh() {   # the whole fake install, with decoys the uninstaller must leave alo
   echo live > "$HM/.findaemon/data/market.db"; echo "<plist/>" > "$LA/com.finn.old.plist"; echo "<plist/>" > "$LA/finndaemon.hand-made.plist"
   echo "<plist/>" > "$T/foreign.plist"; ln -s "$T/foreign.plist" "$LA/finndaemon.foreign.plist"
   : > "$PGDB"; : > "$PGROLE"
-  ( umask 077; printf '# receipt\npgport 45432\ndatabase fd_created created\ndatabase fd_created_test created\ndatabase datafeeder pre-existing\nrole fd_created created\nrole datafeeder pre-existing\nrole findaemon pre-existing\n' > "$SRV/etc/install.receipt" )
+  ( umask 077; printf '# receipt\n%s\npgport 45432\ndatabase fd_created created\ndatabase fd_created_test created\ndatabase datafeeder pre-existing\nrole fd_created created\nrole datafeeder pre-existing\nrole findaemon pre-existing\n' "$RCM" > "$SRV/etc/install.receipt" )
   printf '%s\n' fd_created fd_created_test datafeeder > "$PGDB"; printf '%s\n' fd_created datafeeder findaemon > "$PGROLE"
 }
 tree() { ( cd "$T" && find opt home -not -path '*/var/run/*' 2>/dev/null | sort; ls -l "$LINK" ) | shasum -a 256 | cut -d' ' -f1; }
@@ -161,6 +164,7 @@ unin() {   # every run gets its own snapshot name (the folder is named by the se
   UNSEQ=$((UNSEQ + 1))
   STUB_DATE="${STUB_DATE:-$(printf '20300101T%02d%02d%02dZ' $((UNSEQ / 3600)) $((UNSEQ / 60 % 60)) $((UNSEQ % 60)))}" host bash "$UD/uninstall_macos.sh" "$@" </dev/null > "$T/out" 2>&1
 }
+printlabel() { mkdir -p "$LD_PRINT"; printf '%s\n' "$2" > "$LD_PRINT/$1"; touch "$T/ld/$1"; }
 mutating_calls() { grep -v "^launchctl print\|^brew --prefix\|^psql .*select 1" "$CALLS" | grep -q .; }
 
 echo "# arguments and refusals (nothing may happen)"
@@ -278,10 +282,10 @@ check "our process still running after the stop: exit 1, STOP FAILED, nothing re
 fresh; : > "$CALLS"; touch "$T/ld/finndaemon.data"
 unin --backup-dir "$BK" --yes; rc=$?
 check "a daemon label loaded with no pid of ours and no mention of our prefix is NOT OURS: no bootout of it" '[ $rc -eq 0 ] && grep -q "finndaemon.data: loaded, but not by a pid of ours" "$T/out" && [ -f "$T/ld/finndaemon.data" ] && ! grep -q "^launchctl bootout gui/501/finndaemon.data" "$CALLS"'
-fresh; touch "$T/ld/finndaemon.screener-run"; : > "$CALLS"
+fresh; printlabel finndaemon.screener-run "program = $SRV/bin/finndaemon-screener-run"; : > "$CALLS"
 unin --backup-dir "$BK" --yes; rc=$?
 check "job label: launchctl bootout gui/<uid>/finndaemon.screener-run, verified gone, then the link removed" '[ $rc -eq 0 ] && grep -q "^launchctl bootout gui/501/finndaemon.screener-run" "$CALLS" && [ ! -e "$T/ld/finndaemon.screener-run" ] && [ ! -L "$LA/finndaemon.screener-run.plist" ]'
-fresh; touch "$T/ld/finndaemon.screener-run"; : > "$CALLS"
+fresh; printlabel finndaemon.screener-run "program = $SRV/bin/finndaemon-screener-run"; : > "$CALLS"
 STUB_NOKILL=1 unin --backup-dir "$BK" --yes; rc=$?
 check "never kills by name or port: no kill/pkill/killall command exists in the script" '! grep -v "^ *#" "$UD/uninstall_macos.sh" | grep -E "(^|[ ;(|&])(pkill|killall|kill( -[0-9A-Za-z]+)? )" | grep -vq "kill -0"'
 
@@ -319,10 +323,10 @@ check "databases are dropped before roles, and the output says pre-existing ones
 rm -rf "$OPT/FinnDaemon-2.0"   # the decoy of another version: while it exists the drop is refused (tested below)
 unin --backup-dir "$BK" --yes --drop-databases --receipt "$snap/install.receipt"; rc=$?
 check "second run, prefixes gone, receipt from the backup: idempotent (nothing left to drop), exit 0, still no pre-existing name touched" '[ $rc -eq 0 ] && ! grep -q "DROP.*\"datafeeder\"" "$CALLS" && grep -qx datafeeder "$PGDB"'
-fresh; printf 'database datafeeder created\ndatabase datafeeder pre-existing\nrole datafeeder created\nrole datafeeder pre-existing\n' > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"; : > "$CALLS"
+fresh; printf '%s\npgport 45432\ndatabase datafeeder created\ndatabase datafeeder pre-existing\nrole datafeeder created\nrole datafeeder pre-existing\n' "$RCM" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"; : > "$CALLS"
 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
 check "a name that is BOTH created and pre-existing in the receipt is never dropped (pre-existing wins)" '[ $rc -eq 0 ] && ! grep -q "DROP" "$CALLS" && grep -qx datafeeder "$PGDB"'
-fresh; printf 'database postgres created\nrole %s created\nrole bad-name created\ndatabase Evil;x created\n' "$(id -un)" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"; : > "$CALLS"
+fresh; printf '%s\npgport 45432\ndatabase postgres created\nrole %s created\nrole bad-name created\ndatabase Evil;x created\n' "$RCM" "$(id -un)" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"; : > "$CALLS"
 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
 check "a tampered receipt cannot drop postgres, the administrator, or a name with odd characters" '! grep -q "DROP" "$CALLS"'
 fresh; : > "$CALLS"
@@ -332,7 +336,6 @@ fresh; PSQL_FAIL=1 unin --backup-dir "$BK" --yes --drop-databases >/dev/null 2>&
 check "a drop that cannot run (PostgreSQL down) is a failure, never a silent success" '[ $rc -eq 1 ]'
 
 echo "# review round 2: each finding is a test that fails on the build before it (UNINSTALL_DEPLOY=<old deploy> proves it)"
-printlabel() { mkdir -p "$LD_PRINT"; printf '%s\n' "$2" > "$LD_PRINT/$1"; touch "$T/ld/$1"; }
 # U1 bootout candidates
 fresh; rm -rf "$OPT/FinnDaemon-2.0" "$LINK"; rm -rf "$SRV"; printlabel finndaemon.data "program = /opt/FinnDaemon-2.0/bin/finndaemon-data"; : > "$CALLS"
 unin --backup-dir "$BK" --yes; rc=$?
@@ -464,7 +467,7 @@ pgrun() {   # pgrun COMPONENTS [ENV=VALUE ...]: macos_pg.sh roles against the st
   "${PGENV[@]}" "$@" bash "$UD/macos_pg.sh" --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components "$c" roles > "$T/out" 2>&1
 }
 pgfresh() {   # an empty cluster and a fresh Server prefix with stub DBA scripts
-  fresh; rm -rf "$SRV" "$LINK"; mkprefix "$SRV"; : > "$PGDB"; : > "$PGROLE"; rm -f "$T/pgup"
+  fresh; rm -rf "$SRV" "$LINK"; mkprefix "$SRV"; : > "$PGDB"; : > "$PGROLE"; rm -f "$T/pgup" "$T/scriptran"
   for c in DataFeeder NewsFeeder Screener Predictor Registrar; do mkdir -p "$SRV/lib/$c/scripts"; echo "-- stub" > "$SRV/lib/$c/scripts/create_pg_role.sql"; done
   mkdir -p "$SRV/etc/secrets/"{datafeeder,newsfeeder,registrar-hub,desk,desk-intake} "$WS/etc/secrets/registrar"; : > "$CALLS"; R="$SRV/etc/install.receipt"
 }
@@ -505,6 +508,122 @@ if [ -f "$RGSQL" ]; then
   check "P5: the Hub role list in macos_pg.sh equals the seven roles of Registrar/scripts/create_pg_role.sql (plain mode)" '[ -n "$plain" ] && [ "$plain" = "$mine" ]'
   check "P5: the personal list is its five prefixed roles (owner app ro release predictor), as the script's prefixed mode makes them" 'grep -q "r_pred :role_prefix _predictor" "$RGSQL" && grep -q "role:\${pre}_owner\" \"role:\${pre}_app\" \"role:\${pre}_ro\" \"role:\${pre}_release\" \"role:\${pre}_predictor\"" "$ROOT/deploy/macos_pg.sh"'
 else echo "skip - P5 needs ../Registrar/scripts/create_pg_role.sql next to InfraSetup"; fi
+
+echo "# review round 3 (agy re-review of d69bcf9): N1-N7 uninstaller, R1-R10 receipt; each fails on the build before it"
+RCM2="$RCM"
+mkrc() {   # mkrc BODY...: a receipt in the fake Server prefix from printf-style lines (mode 600), cluster stub holds fd_created
+  : > "$CALLS"; ( umask 077; printf '%s\n' "$@" > "$SRV/etc/install.receipt" )
+}
+dropped() { grep -q "DROP" "$CALLS"; }
+dumped() { grep -q "^pg_dump " "$CALLS"; }
+# N1 a receipt without the format-2 marker
+fresh; mkrc "# receipt" "pgport 45432" "database fd_created created" "role fd_created created" "database datafeeder pre-existing"; before="$(tree)"
+unin --backup-dir "$BK" --yes --drop-databases; rc=$?
+check "N1: --drop-databases with a receipt WITHOUT the format-2 marker is refused up front (exit 2), nothing dropped, dumped, stopped or removed, with the reason and the by-hand route" '[ $rc -eq 2 ] && grep -q "receipt-format 2" "$T/out" && grep -q "Drop by hand" "$T/out" && ! dropped && ! dumped && [ "$(tree)" = "$before" ] && grep -qx fd_created "$PGDB"'
+fresh; mkrc "# receipt" "pgport 45432" "database fd_created created" "role fd_created created" "database datafeeder pre-existing"
+unin --backup-dir "$BK" --yes; rc=$?
+check "N1: without --drop-databases a format-1 receipt is reported NOT TRUSTED, nothing is dumped from it, nothing is claimed created" '[ $rc -eq 0 ] && ! dumped && ! dropped && grep -q "NOT TRUSTED" "$T/out" && grep -q "databases \[\] roles \[\]" "$T/out"'
+# N2 port
+for bad in "" "pgport" "pgport abc" "pgport 45432 extra" "pgport  45432" " pgport 45432" "pgport 45432
+pgport 45432" "pgport 45432
+pgport 5432"; do
+  fresh; mkrc "$RCM2" "$bad" "database fd_created created" "role fd_created created"; before="$(tree)"
+  unin --backup-dir "$BK" --yes --drop-databases; rc=$?
+  check "N2: a receipt whose pgport is missing or malformed or repeated is refused (no fallback to 5432): '$(echo "$bad" | tr '\n' '|')'" '[ $rc -eq 2 ] && grep -q "pgport" "$T/out" && ! dropped && ! dumped && [ "$(tree)" = "$before" ]'
+done
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created" "role fd_created created"
+PGPORT=45433 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
+check "N2: PGPORT set in the environment to another port than the receipt's is refused, nothing dropped" '[ $rc -eq 2 ] && grep -q "PGPORT=45433" "$T/out" && ! dropped && ! dumped'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created" "role fd_created created"
+( unset PGPORT; unin --backup-dir "$BK" --yes --drop-databases ); rc=$?
+check "N2: with no PGPORT the receipt's port is used for the dump and the drop (-p 45432), and the drop happens" '[ $rc -eq 0 ] && grep -q "^pg_dump -h localhost -p 45432 " "$CALLS" && grep -q "^psql .*-p 45432 .*DROP DATABASE" "$CALLS"'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; mv "$SRV/etc/install.receipt" "$T/real.receipt"; ln -s "$T/real.receipt" "$SRV/etc/install.receipt"; before="$(tree)"
+unin --backup-dir "$BK" --yes --drop-databases; rc=$?
+check "N2: a symlinked receipt is refused for --drop-databases" '[ $rc -eq 2 ] && grep -q "symbolic link" "$T/out" && ! dropped && ! dumped && [ "$(tree)" = "$before" ]'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; cp "$SRV/etc/install.receipt" "$T/real.receipt"; ln -sf "$T/real.receipt" "$T/link.receipt"
+unin --backup-dir "$BK" --yes --drop-databases --receipt "$T/link.receipt"; rc=$?
+check "N2: a --receipt that is a symlink is refused too" '[ $rc -eq 2 ] && grep -q "symbolic link" "$T/out" && ! dropped && ! dumped'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; mv "$SRV/etc/install.receipt" "$T/real.receipt"; ln -s "$T/real.receipt" "$SRV/etc/install.receipt"
+unin --backup-dir "$BK" --yes; rc=$?
+check "N2: a symlinked receipt without --drop-databases: nothing is dumped from it" '! dumped && ! dropped && grep -q "NOT TRUSTED" "$T/out"'
+# N3 an unexpected answer to the existence question
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; mine="$(sleeper data)"; before="$(tree)"
+PSQL_SELECT_OUT=2 unin --backup-dir "$BK" --yes; rc=$?
+check "N3: an answer other than 1 or empty to 'does the database exist' aborts the backup (BACKUP FAILED), nothing is stopped or removed, no pg_dump is skipped silently" '[ $rc -eq 1 ] && grep -q "BACKUP FAILED" "$T/out" && grep -q "unexpected answer" "$T/out" && alive "$mine" && [ -d "$SRV/etc" ] && ! grep -q "not in the cluster (nothing to dump)" "$T/out"'
+# N4 pid in the launchd fallback
+fresh; foreign="$(sh -c 'sleep 300 >/dev/null 2>&1 & echo $!')"; echo "$foreign" >> "$SLEEPERS"; echo "$foreign" > "$SRV/var/run/data.pid"
+printlabel finndaemon.data "$(printf 'program = %s/bin/finndaemon-data\n\tpid = 99999999' "$SRV")"; : > "$CALLS"
+unin --backup-dir "$BK" --yes; rc=$?
+check "N4: a stale pid file whose launchd job names our prefix but reports ANOTHER pid is not ours: the reused pid is left alone, no stop" '[ $rc -eq 0 ] && alive "$foreign" && grep -q "does not belong to this install" "$T/out" && ! grep -q "^finndaemon .* stop" "$CALLS"'
+fresh; foreign="$(sh -c 'sleep 300 >/dev/null 2>&1 & echo $!')"; echo "$foreign" >> "$SLEEPERS"; echo "$foreign" > "$SRV/var/run/data.pid"
+printlabel finndaemon.data "$(printf 'program = %s/bin/finndaemon-data\n\tpid = %s' "$SRV" "$foreign")"; : > "$CALLS"
+unin --backup-dir "$BK" --yes; rc=$?
+check "N4: the job names our prefix AND reports exactly this pid: ours, stopped" '[ $rc -eq 0 ] && grep -q "^finndaemon .* stop data" "$CALLS" && ! alive "$foreign"'
+# N5 dot components
+for suf in "/." "/.." "/./" "/x/.."; do
+  fresh; before="$(tree)"
+  unin --backup-dir "$BK" --yes --prefix "$SRV$suf"; rc=$?
+  check "N5: --prefix '<prefix>$suf' (a . or .. component) is refused, nothing changes" '[ $rc -eq 2 ] && grep -q "component is refused" "$T/out" && [ "$(tree)" = "$before" ]'
+done
+fresh; before="$(tree)"
+unin --backup-dir "$BK" --yes --workstation-home "$WS/."; rc=$?
+check "N5: --workstation-home '<ws>/.' is refused" '[ $rc -eq 2 ] && grep -q "component is refused" "$T/out" && [ "$(tree)" = "$before" ]'
+fresh; mkdir -p "$T/precious-empty"; ln -s "$T/precious-empty" "$OPT/FinnDaemon-7.7"; rm "$LINK"
+unin --backup-dir "$BK" --yes --prefix "$OPT/FinnDaemon-7.7/."; rc=$?
+check "N5: a symlinked prefix spelled with a trailing /. is refused; its target survives" '[ $rc -eq 2 ] && [ -d "$T/precious-empty" ] && [ -L "$OPT/FinnDaemon-7.7" ]'
+# N6 the link points at a live Server outside /opt
+fresh; rm -rf "$WS" "$OPT/FinnDaemon-2.0"; mkdir -p "$T/outside"; mkprefix "$T/outside/FinnDaemon-3.0"; rm "$LINK"; ln -s "$T/outside/FinnDaemon-3.0" "$LINK"; : > "$CALLS"
+unin --backup-dir "$BK" --yes --prefix "$SRV" --drop-databases; rc=$?
+check "N6: the /opt link points at a live Server outside /opt (no Workstation prefix): it counts as another Server, --drop-databases is skipped (exit 1)" '[ $rc -eq 1 ] && ! dropped && grep -q "drop-databases skipped" "$T/out" && grep -qx fd_created "$PGDB"'
+rm -rf "$T/outside"
+# N7 our job link, but the loaded job is not ours
+fresh; printlabel finndaemon.screener-run "program = /opt/FinnDaemon-2.0/bin/x"; : > "$CALLS"
+unin --backup-dir "$BK" --yes; rc=$?
+check "N7: a loaded job behind OUR link whose definition names another prefix is left loaded (NOT OURS), no bootout; the link itself is removed" '[ $rc -eq 0 ] && [ -e "$T/ld/finndaemon.screener-run" ] && ! grep -q "^launchctl bootout" "$CALLS" && grep -q "NOT OURS" "$T/out" && [ ! -L "$LA/finndaemon.screener-run.plist" ]'
+
+# ---- receipt
+RCMARK="$(grep '^RC_MARK=' "$UD/macos_pg.sh" | head -n 1)"
+# R1 a stale created line, once the object is proven absent, must not stay droppable
+pgfresh; pgrun datafeeder; : > "$PGDB"; : > "$PGROLE"; pgrun datafeeder PSQL_SCRIPT=nothing; rc=$?
+check "R1: a recorded created name that a later run proves ABSENT is rewritten pre-existing (never droppable), and a note says so" '[ $rc -eq 0 ] && grep -qx "database datafeeder pre-existing" "$R" && ! grep -q " created$" "$R" && grep -q "not in the cluster now" "$T/out"'
+pgfresh; printf '%s\n' datafeeder > "$PGDB"; echo datafeeder > "$PGROLE"; pgrun datafeeder PSQL_SCRIPT=nothing
+: > "$PGDB"; : > "$PGROLE"; pgrun datafeeder; rc=$?
+check "R1: pre-existing is never overwritten with created (a later run that makes the database does not turn the record)" '[ $rc -eq 0 ] && grep -qx "database datafeeder pre-existing" "$R" && ! grep -qx "database datafeeder created" "$R" && grep -qx "database datafeeder_test created" "$R"'
+# R2 the lookup is the last thing before the psql that creates
+n_calls="$(grep -c '^  *receipt_before [^(]' "$UD/macos_pg.sh")"; n_ok="$(grep -A1 '^  *receipt_before [^(]' "$UD/macos_pg.sh" | grep -c '^  run "\${PSQLA\[@\]}"')"
+check "R2: every receipt_before call is immediately followed by the psql run that may create (nothing, not even the password announcement, between the lookup and the script)" '[ "$n_calls" -ge 7 ] && [ "$n_calls" = "$n_ok" ]'
+# R3 strict pgport, same function in both scripts
+fn() { sed -n '/^rc_port_of() {/,/^}/p' "$1" | sed 's/ #.*//'; }
+check "R3: macos_pg.sh and uninstall_macos.sh carry the identical strict rc_port_of function" '[ -n "$(fn "$UD/macos_pg.sh")" ] && [ "$(fn "$UD/macos_pg.sh")" = "$(fn "$UD/uninstall_macos.sh")" ]'
+for bad in "pgport 45432 junk" "pgport  45432" " pgport 45432" "pgport 45432
+pgport 45432" "pgport 4543x" "# only a comment"; do
+  pgfresh; mkrc "$RCM2" "$bad"; cp "$R" "$T/receipt.keep"; : > "$CALLS"
+  pgrun datafeeder; rc=$?
+  check "R3: macos_pg.sh refuses a receipt whose pgport line is not exactly one 'pgport DIGITS': '$(echo "$bad" | tr '\n' '|')'" '[ $rc -ne 0 ] && grep -q "pgport" "$T/out" && cmp -s "$R" "$T/receipt.keep" && ! grep -q "^psql" "$CALLS"'
+done
+# R4 temp file and links
+pgfresh; pgrun datafeeder; mv "$SRV/etc" "$T/etc.real"; ln -s "$T/etc.real" "$SRV/etc"; cp "$T/etc.real/install.receipt" "$T/receipt.keep"; : > "$CALLS"
+pgrun datafeeder; rc=$?
+check "R4: a symlinked etc/ is refused before any read or write of the receipt (no lookup, target unchanged)" '[ $rc -ne 0 ] && grep -q "symbolic link" "$T/out" && cmp -s "$T/etc.real/install.receipt" "$T/receipt.keep" && ! grep -q "^psql" "$CALLS"'
+check "R4: the temp file is made by mktemp, never a predictable name" '! grep -q "RECEIPT.new" "$UD/macos_pg.sh" && grep -q "mktemp \"\$RECEIPT" "$UD/macos_pg.sh"'
+# R10 a TERM during the write: the temp file is removed
+mkdir -p "$T/mvbin"; printf '#!/bin/sh\nkill -TERM $PPID\nsleep 1\nexit 1\n' > "$T/mvbin/mv"; chmod +x "$T/mvbin/mv"
+pgfresh; pgrun datafeeder PATH="$T/mvbin:$T/bin:$PATH"; rc=$?
+check "R4/R10: a TERM while the receipt is being written ends the run and leaves no temp file behind" '[ $rc -ne 0 ] && [ -z "$(ls "$SRV/etc" | grep "^install.receipt")" ]'
+# R5 the DBA failure is not swallowed
+pgfresh; pgrun datafeeder PSQL_SCRIPT=fail PSQL_SELECT_FAIL_AFTER_SCRIPT=1; rc=$?
+check "R5: when recording after a failed DBA script cannot ask the cluster, the original failure is still printed and the receipt state is called UNKNOWN (no false 'nothing was recorded')" '[ $rc -ne 0 ] && grep -q "the DBA script failed for datafeeder" "$T/out" && grep -q "UNKNOWN" "$T/out" && ! grep -q "nothing was recorded" "$T/out"'
+# R6 exact matching
+pgfresh; mkrc "$RCM2" "pgport 45432" "  database datafeeder_test created" "database datafeeder junk"; mv "$CALLS" "$T/c" 2>/dev/null; : > "$CALLS"
+pgrun datafeeder; rc=$?
+check "R6: a line with leading spaces or a third word other than created|pre-existing is not a record: the exact line is written and the loose ones are gone" '[ $rc -eq 0 ] && grep -qx "database datafeeder_test created" "$R" && ! grep -q "^ \|junk" "$R"'
+# R7 the marker does not inflate the count
+pgfresh; pgrun datafeeder; rc=$?
+check "R7: the marker line does not end in ' pre-existing' or ' created' (the uninstaller counts only role and database lines)" '[ "$(grep -c " pre-existing\$" "$R")" = 0 ] && [ "$(grep -c " created\$" "$R")" = "$(grep -cE "^(role|database) [a-z0-9_]+ created\$" "$R")" ]'
+# R9 qualified catalogs
+check "R9: the lookups use pg_catalog.pg_roles and pg_catalog.pg_database" 'grep -q "pg_catalog.pg_roles where rolname" "$CALLS" && grep -q "pg_catalog.pg_database where datname" "$CALLS" && ! grep -q "from pg_roles\|from pg_database" "$CALLS"'
+# R8 every write of the header is chained
+check "R8: the receipt header is written with && between its echo commands (a write error is not masked)" '! grep -q "echo \"\$RC_MARK\"; " "$UD/macos_pg.sh" && ! grep -q "echo; echo" "$UD/macos_pg.sh"'
 
 echo
 echo "$pass passed, $fail failed"

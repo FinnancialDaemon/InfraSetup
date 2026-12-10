@@ -13,14 +13,20 @@
 #            never overwritten. No second cluster, no _test database; `registrar migrate` is not run here.
 #            RECEIPT: every role and database a DBA script may create is looked up in the cluster right before it runs and again after it, and recorded in
 #            PREFIX/etc/install.receipt (mode 600, written atomically) as `role NAME created|pre-existing` / `database NAME created|pre-existing` (plus
-#            `pgport N`, which must match --port on a re-run). `created` ONLY when the name was absent before and present after; present before =
+#            `pgport N`: exactly one line, strictly digits, which must match --port on a re-run). `created` ONLY when the name was absent before and present after; present before =
 #            `pre-existing`; a script that failed or made nothing records nothing for it. deploy/uninstall_macos.sh drops only what the receipt says
 #            `created`. The scripts below ALTER an existing role and re-grant on an existing database either way.
 # Bash 3.2 compatible. Test hooks: INFRA_PG_PASSWORD (a password for the prompts), INFRA_UNAME_S.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DRY=0; APPROVE=0; PGV=""; PORT="${PGPORT:-5432}"; SRV=""; WS="${FINNDAEMON_WS_PREFIX:-$HOME/FinnDaemon}"; LIB=""; COMPS="datafeeder newsfeeder screener predictor registrar-hub desk registrar-personal"; CMD=""
-die() { echo "macos_pg: $*" >&2; exit 1; }
+AFTER_ORIG=""   # set by after_die: the failure of the DBA script, kept when a later error (the receipt lookup) happens while recording what that script made
+IN_AFTER=0      # 1 while receipt_after looks the names up again (a lookup failure then means the receipt state is UNKNOWN, not "nothing recorded")
+die() {
+  echo "macos_pg: $*" >&2
+  [ -z "$AFTER_ORIG" ] || [ "$*" = "$AFTER_ORIG" ] || echo "macos_pg: (the DBA script had failed first: $AFTER_ORIG; the receipt state for that component is UNKNOWN: check the cluster by hand before any uninstall --drop-databases)" >&2
+  exit 1
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;; --approve-brew) APPROVE=1 ;;
@@ -78,47 +84,83 @@ pg_has() {   # pg_has role|database NAME: 0 = it exists in the cluster, 1 = it d
   local sql out LC_ALL=C
   case "$1" in role|database) ;; *) die "pg_has: unknown kind '$1' (role or database)" ;; esac
   case "$2" in ''|*[!a-z0-9_]*) die "will not look up a name with unexpected characters: $2" ;; esac
-  if [ "$1" = role ]; then sql="select 1 from pg_roles where rolname = '$2'"; else sql="select 1 from pg_database where datname = '$2'"; fi
-  out="$("${PSQLA[@]}" -At -c "$sql")" || die "could not ask PostgreSQL whether $1 $2 exists: stopped before the DBA script (nothing was recorded or changed for it)"
-  case "$out" in 1) return 0 ;; '') return 1 ;; *) die "PostgreSQL gave an unexpected answer while asking whether $1 $2 exists: stopped (nothing is guessed)" ;; esac
+  if [ "$1" = role ]; then sql="select 1 from pg_catalog.pg_roles where rolname = '$2'"; else sql="select 1 from pg_catalog.pg_database where datname = '$2'"; fi
+  out="$("${PSQLA[@]}" -At -c "$sql")" || {
+    if [ "$IN_AFTER" = 1 ]; then die "could not ask PostgreSQL whether $1 $2 exists after the DBA script: the receipt state of $1 $2 is UNKNOWN (it may exist and not be recorded; check the cluster by hand before any uninstall --drop-databases)"
+    else die "could not ask PostgreSQL whether $1 $2 exists: stopped before the DBA script (nothing was recorded or changed for it)"; fi
+  }
+  case "$out" in 1) return 0 ;; '') return 1 ;; *) die "PostgreSQL gave an unexpected answer while asking whether $1 $2 exists: stopped (nothing is guessed; the receipt state of $1 $2 is not changed)" ;; esac
 }
 # THE RECEIPT. A name is recorded `created` only when it was proven ABSENT before the DBA script ran and PRESENT after it; present before = `pre-existing`;
-# absent after = nothing recorded. receipt_before looks the names up (right before the script that may create them), receipt_after looks again and records.
-# The file is rewritten atomically (temp file, mode 600, mv). Its pgport must equal this run's port. A receipt from the first build (no format marker) had
-# `created` written BEFORE the script ran, unproven: its `created` lines become `pre-existing` (never dropped) when the file is upgraded.
-RC_MARK="# receipt-format 2: created = proven absent before the DBA script and present after it; anything else is pre-existing"
-RC_PEND=()
-rc_commit() {   # rc_commit TMP: mode 600 and move over the receipt
-  chmod 600 "$1" || { rm -f "$1"; die "could not set mode 600 on $RECEIPT"; }
-  mv -f "$1" "$RECEIPT" || { rm -f "$1"; die "could not write $RECEIPT"; }
+# absent after = nothing recorded (and a stale record of that name becomes `pre-existing`: a later live database of that name must never be droppable).
+# receipt_before looks the names up (right before the script that may create them), receipt_after looks again and records. Once a name is `pre-existing` it is
+# never rewritten to `created`. The file is rewritten atomically (private temp file from mktemp in the same folder, mode 600, mv); a symlinked receipt or
+# etc/ is refused before every read-modify-write; the temp file is removed on exit, INT and TERM. Its pgport must equal this run's port.
+# A receipt from the first build (no format marker) had `created` written BEFORE the script ran, unproven: its `created` lines become `pre-existing`.
+# Residual risk (R2): the lookup is the last thing done before the psql that creates the name, and the scripts create the role and the database BEFORE they
+# prompt for passwords, so the window is the time psql needs to start; an object made by someone else in exactly that window would still look created.
+RC_MARK="# receipt-format 2: created = proven absent before the DBA script and present after it; any other name is kept out of every drop"
+RC_MARK_RE='^# receipt-format 2:'
+RC_PEND=(); RC_TMP=""
+rc_cleanup() { [ -z "$RC_TMP" ] || rm -f "$RC_TMP"; RC_TMP=""; }
+rc_trap() {   # rc_trap SIGNAL EXITCODE|-: run rc_cleanup on SIGNAL after whatever trap is already there (never replaces it)
+  local sig="$1" code="$2" f old="" act="" cmd
+  f="$(mktemp "${TMPDIR:-/tmp}/rctrap.XXXXXX")" || return 0
+  trap -p "$sig" > "$f"; old="$(cat "$f")"; rm -f "$f"
+  if [ -n "$old" ]; then eval "set -- $old"; act="${3:-}"; fi
+  cmd="rc_cleanup"; [ -z "$act" ] || cmd="$cmd; $act"
+  if [ "$code" = - ]; then trap "$cmd" "$sig"; else trap "$cmd; exit $code" "$sig"; fi
 }
-rc_status() { awk -v k="$1" -v n="$2" 'NF == 3 && $1 == k && $2 == n { s = $3 } END { print s }' "$RECEIPT"; }
-rc_set() {   # rc_set KIND NAME created|pre-existing: replaces any earlier line of that name
-  local tmp="$RECEIPT.new.$$"
-  ( umask 077; awk -v k="$1" -v n="$2" '!(NF == 3 && $1 == k && $2 == n)' "$RECEIPT" > "$tmp" && echo "$1 $2 $3" >> "$tmp" ) || { rm -f "$tmp"; die "could not write $RECEIPT"; }
-  rc_commit "$tmp"
+RC_TRAPPED=0
+rc_port_of() {   # rc_port_of TEXT: the receipt's port; fails unless exactly ONE line starts with the word pgport and that line is exactly `pgport DIGITS` (the uninstaller has the same function)
+  local n g
+  n="$(printf '%s\n' "$1" | awk '$1 == "pgport"' | wc -l | tr -d ' ')"
+  g="$(printf '%s\n' "$1" | grep -cxE 'pgport [0-9]+')"
+  [ "$n" = 1 ] && [ "$g" = 1 ] || return 1
+  printf '%s\n' "$1" | sed -n 's/^pgport \([0-9][0-9]*\)$/\1/p'
 }
-rc_check_file() {   # refuse a symlink or a non-regular file; an existing receipt must be for this cluster port
+rc_newtmp() {   # a private temp file next to the receipt (mktemp: unpredictable name, never follows a link), sets RC_TMP
+  [ ! -L "$SRV/etc" ] || die "$SRV/etc is a symbolic link: refusing to write the receipt"
+  [ ! -L "$RECEIPT" ] || die "$RECEIPT is a symbolic link: refusing to read or write it"
+  if [ "$RC_TRAPPED" = 0 ]; then RC_TRAPPED=1; rc_trap EXIT -; rc_trap INT 130; rc_trap TERM 143; fi   # first write only: the temp file never outlives the run
+  RC_TMP="$(umask 077; mktemp "$RECEIPT.XXXXXX")" || { RC_TMP=""; die "could not make a temporary file next to $RECEIPT"; }
+}
+rc_commit() {   # rc_commit: mode 600 and move RC_TMP over the receipt
+  chmod 600 "$RC_TMP" || die "could not set mode 600 on $RECEIPT"
+  mv -f "$RC_TMP" "$RECEIPT" || die "could not write $RECEIPT"
+  RC_TMP=""
+}
+rc_status() {   # rc_status KIND NAME: prints created or pre-existing from an EXACT line `KIND NAME created|pre-existing`, nothing when there is none; both = pre-existing
+  awk -v a="$1 $2 created" -v b="$1 $2 pre-existing" '$0 == a { c = 1 } $0 == b { p = 1 } END { if (p) print "pre-existing"; else if (c) print "created" }' "$RECEIPT"
+}
+rc_check_file() {   # refuse a symlink or a non-regular file; an existing receipt must be for this cluster port (strict pgport line)
   local v
+  [ ! -L "$SRV/etc" ] || die "$SRV/etc is a symbolic link: refusing to read or write the receipt"
   [ ! -L "$RECEIPT" ] || die "$RECEIPT is a symbolic link: refusing to read or write it"
   [ ! -e "$RECEIPT" ] || [ -f "$RECEIPT" ] || die "$RECEIPT is not a regular file"
   [ -e "$RECEIPT" ] || return 0
-  v="$(awk '$1 == "pgport" { p = $2 } END { print p }' "$RECEIPT")"
-  [ -n "$v" ] || die "$RECEIPT records no pgport: refusing (move it aside if it is not yours)"
+  v="$(rc_port_of "$(cat "$RECEIPT")")" || die "$RECEIPT must hold exactly one line 'pgport NUMBER' (none, several or a malformed one found): refusing (move it aside if it is not yours)"
   [ "$v" = "$PORT" ] || die "$RECEIPT was made for the cluster on port $v, this run uses port $PORT: refusing (the uninstaller would drop on the wrong cluster)"
 }
+rc_set() {   # rc_set KIND NAME created|pre-existing: replaces any earlier line of that name
+  rc_check_file; rc_newtmp
+  awk -v k="$1" -v n="$2" '!(NF == 3 && $1 == k && $2 == n)' "$RECEIPT" > "$RC_TMP" && echo "$1 $2 $3" >> "$RC_TMP" || die "could not write $RECEIPT"
+  rc_commit
+}
 rc_ensure() {   # after the first successful lookup: create the receipt (with its port) or upgrade a first-build one
-  local tmp="$RECEIPT.new.$$"
+  rc_check_file
   if [ ! -e "$RECEIPT" ]; then
-    ( umask 077; { echo "# finndaemon install receipt: what this install created in PostgreSQL versus found already there (deploy/uninstall_macos.sh drops only 'created')"; echo "$RC_MARK"; echo "pgport $PORT"; } > "$tmp" ) || { rm -f "$tmp"; die "could not write $RECEIPT"; }
-    rc_commit "$tmp"
-  elif ! grep -qxF "$RC_MARK" "$RECEIPT"; then
+    rc_newtmp
+    { echo "# finndaemon install receipt: what this install created in PostgreSQL versus found already there (deploy/uninstall_macos.sh drops only 'created')" && echo "$RC_MARK" && echo "pgport $PORT"; } > "$RC_TMP" || die "could not write $RECEIPT"
+    rc_commit
+  elif ! grep -q "$RC_MARK_RE" "$RECEIPT"; then
     echo "macos_pg: $RECEIPT is from an earlier build: its unproven 'created' lines are kept as 'pre-existing' (never dropped)" >&2
-    ( umask 077; { echo "$RC_MARK"; awk 'NF == 3 && ($1 == "role" || $1 == "database") && $3 == "created" { $3 = "pre-existing" } { print }' "$RECEIPT"; } > "$tmp" ) || { rm -f "$tmp"; die "could not write $RECEIPT"; }
-    rc_commit "$tmp"
+    rc_newtmp
+    { echo "$RC_MARK" && awk '($1 == "role" || $1 == "database") && $NF == "created" { $NF = "pre-existing" } { print }' "$RECEIPT"; } > "$RC_TMP" || die "could not write $RECEIPT"
+    rc_commit
   fi
 }
-receipt_before() {   # receipt_before role:NAME|database:NAME ...: look each up NOW (call it right before the script that may create it)
+receipt_before() {   # receipt_before role:NAME|database:NAME ...: look each up NOW (call it right before the script that may create it, after everything else is prepared)
   local t k n
   RC_PEND=()
   if [ "$DRY" -eq 1 ]; then for t in "$@"; do echo "(dry run) would look up ${t%%:*} ${t#*:} before the DBA script and record created or pre-existing after it in $RECEIPT"; done; return 0; fi
@@ -128,20 +170,27 @@ receipt_before() {   # receipt_before role:NAME|database:NAME ...: look each up 
     k="${t%%:*}"; n="${t#*:}"
     if pg_has "$k" "$n"; then RC_PEND+=("$k:$n:present"); else RC_PEND+=("$k:$n:absent"); fi
   done
-  rc_ensure
+  rc_ensure   # only after a lookup worked: a cluster that cannot be asked leaves no receipt behind
 }
-receipt_after() {   # look the same names up again and record: absent before and present now = created; present before = pre-existing; still absent = nothing
+receipt_after() {   # look the same names up again and record: absent before and present now = created (never over a pre-existing record); present before = pre-existing; absent now = nothing (a stale record becomes pre-existing)
   local e k n pre cur
   [ "$DRY" -eq 0 ] || return 0
+  IN_AFTER=1
   for e in ${RC_PEND[@]+"${RC_PEND[@]}"}; do
-    pre="${e##*:}"; e="${e%:*}"; k="${e%%:*}"; n="${e#*:}"; cur="$(rc_status "$k" "$n")"
-    if [ "$pre" = present ]; then [ -n "$cur" ] || rc_set "$k" "$n" pre-existing
-    elif pg_has "$k" "$n"; then [ "$cur" = created ] || rc_set "$k" "$n" created
+    pre="${e##*:}"; e="${e%:*}"; k="${e%%:*}"; n="${e#*:}"
+    cur="$(rc_status "$k" "$n")" || die "could not read $RECEIPT: the receipt state of $k $n is UNKNOWN"
+    case "$cur" in ''|created|pre-existing) ;; *) die "unexpected receipt state '$cur' for $k $n" ;; esac
+    if pg_has "$k" "$n"; then
+      if [ "$pre" = present ]; then [ -n "$cur" ] || rc_set "$k" "$n" pre-existing
+      else [ -n "$cur" ] || rc_set "$k" "$n" created; fi
+    elif [ -n "$cur" ]; then
+      echo "macos_pg: $k $n is recorded '$cur' but is not in the cluster now: recorded pre-existing (a later live one of that name is never dropped)" >&2
+      [ "$cur" = pre-existing ] || rc_set "$k" "$n" pre-existing
     fi
   done
-  RC_PEND=()
+  IN_AFTER=0; RC_PEND=()
 }
-after_die() { receipt_after; die "$@"; }   # the script failed: still record what it did make (proven), then stop
+after_die() { AFTER_ORIG="$*"; receipt_after; die "$@"; }   # the script failed: still record what it did make (proven), then stop; a failure while recording keeps this message
 ask_pw() {   # ask_pw ROLE DB: the password once more (hidden), proven by connecting; sets PW
   local tries=0 pw=""
   while [ "$tries" -lt 3 ]; do
@@ -157,8 +206,8 @@ one_role() {   # one_role COMPONENT PROJECT NAME: role and database NAME (the pr
   local c="$1" proj="$2" n="$3" sec="$SRV/etc/secrets/$1" script="$LIB/$2/scripts/create_pg_role.sql" have=0 pw=()
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the $proj checkout must exist first"
   [ -f "$sec/pg.dsn" ] && have=1
-  receipt_before "role:$n" "database:$n"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "$proj: psql will ask for a password for the new role '$n' (hidden, typed twice)"
+  receipt_before "role:$n" "database:$n"   # the lookup is the last thing before the psql that may create (R2)
   run "${PSQLA[@]}" -v "role=$n" -v "dbname=$n" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the DBA script failed for $n"
   receipt_after
   receipt_before "database:${n}_test"   # looked up now, right before the script that makes it (not before the password prompts above)
@@ -175,8 +224,8 @@ hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, 
   [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && [ -f "$sec/test.env" ] && have=1
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the Registrar checkout must exist first"
   # the seven roles scripts/create_pg_role.sql makes in plain mode (its `rolelist`; tests/test_uninstall_macos.sh compares them with the script)
-  receipt_before role:registrar_owner role:registrar_app role:registrar_ro role:predictor_app role:registrar_release role:registrar_filer role:registrar_tracker "database:$db"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Registrar-Hub: psql will ask for the passwords of FIVE roles (hidden, each typed twice)"
+  receipt_before role:registrar_owner role:registrar_app role:registrar_ro role:predictor_app role:registrar_release role:registrar_filer role:registrar_tracker "database:$db"
   run "${PSQLA[@]}" -v "dbname=$db" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the DBA script failed for $db"
   receipt_after
   receipt_before "database:${db}_test"
@@ -201,8 +250,8 @@ personal_roles() {   # the personal Registrar: database registrar_personal and f
   local db=registrar_personal pre=registrar_personal sec="$WS/etc/secrets/registrar" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var file tmp
   [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && have=1
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the Registrar checkout must exist first"
-  receipt_before "role:${pre}_owner" "role:${pre}_app" "role:${pre}_ro" "role:${pre}_release" "role:${pre}_predictor" "database:$db"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "personal Registrar: psql will ask for the passwords of FIVE roles ${pre}_* (hidden, each typed twice), in database $db of the existing cluster on port $PORT"
+  receipt_before "role:${pre}_owner" "role:${pre}_app" "role:${pre}_ro" "role:${pre}_release" "role:${pre}_predictor" "database:$db"
   run "${PSQLA[@]}" -v "dbname=$db" -v "role_prefix=$pre" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the DBA script failed for $db"
   receipt_after
   if [ "$have" = 1 ]; then echo "personal Registrar: $sec/db.env and release.env already exist (kept, never overwritten); grants re-asserted. registrar --role-prefix registrar_personal_ migrate follows in the Registrar step"; return 0; fi
@@ -225,8 +274,8 @@ desk_roles() {
   [ -f "$sec/pg_run.dsn" ] && [ -f "$isec/pg_intake.dsn" ] && have=1
   if [ "$have" = 0 ] && { [ -f "$sec/pg_run.dsn" ] || [ -f "$isec/pg_intake.dsn" ]; }; then die "only one of $sec/pg_run.dsn and $isec/pg_intake.dsn exists (an earlier try stopped half way): remove it, then re-run (the passwords are asked again)"; fi
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found"
-  receipt_before role:desk_owner role:desk_intake role:desk_run "database:$db"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"
+  receipt_before role:desk_owner role:desk_intake role:desk_run "database:$db"
   run "${PSQLA[@]}" -v "dbname=$db" "${args[@]}" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the Desk DBA script failed"
   receipt_after
   receipt_before "database:${db}_test"
