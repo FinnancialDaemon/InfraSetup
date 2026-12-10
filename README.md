@@ -211,6 +211,7 @@ bash tests/test_opencode.sh     # the OpenCode generator
 bash tests/test_install_profiles.sh   # install profiles server/workstation/full
 bash tests/test_install_profiles.sh   # install profiles: server / workstation / full (dry runs, stubbed runs, verification stage)
 bash tests/test_macos.sh        # macOS mode C: manifest, preflight, PostgreSQL step, supervisor with a fake launchctl, jobs, smoke test
+bash tests/test_uninstall_macos.sh   # macOS mode C uninstaller (bin/finndaemon-uninstall): dry run, backup first, stop only ours, install receipt
 bash tests/test_stack.sh        # PostgreSQL on demand, the WSL profile and checks, launchers/links/Operator/cron steps, the new check rows
 bash tests/docker_ubuntu24.sh   # optional: the offline suites in ubuntu:24.04, only if a Docker daemon is already running (it starts nothing)
 ```

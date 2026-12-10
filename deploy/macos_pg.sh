@@ -11,6 +11,10 @@
 #            -v role_prefix=registrar_personal): roles are cluster-wide and the Hub already owns the plain names. DSN files in WSPREFIX/etc/secrets/registrar/:
 #            db.env (REGISTRAR_OWNER_DSN REGISTRAR_DSN REGISTRAR_RO_DSN REGISTRAR_PREDICTOR_DSN) and release.env (REGISTRAR_RELEASE_DSN only), mode 600,
 #            never overwritten. No second cluster, no _test database; `registrar migrate` is not run here.
+#            RECEIPT: before each component's script runs, every role and database it will create is looked up in the cluster and recorded in
+#            PREFIX/etc/install.receipt (mode 600) as `role NAME created|pre-existing` / `database NAME created|pre-existing` (plus `pgport N`). A name
+#            already recorded is never rewritten (a re-run does not turn `created` into `pre-existing`, nor the reverse). deploy/uninstall_macos.sh
+#            drops only what the receipt says `created`. The scripts below ALTER an existing role and re-grant on an existing database either way.
 # Bash 3.2 compatible. Test hooks: INFRA_PG_PASSWORD (a password for the prompts), INFRA_UNAME_S.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -68,6 +72,27 @@ WAS_UP=0; "$HERE/pgdemand.sh" --backend brew --port "$PORT" status >/dev/null 2>
 run "${PGD[@]}" start || die "PostgreSQL did not start"
 # a server started here is recorded as ours, so `finndaemon stop` stops it and does not leave it running
 if [ "$WAS_UP" = 0 ] && [ "$DRY" -eq 0 ] && [ -d "$SRV/var/run" ]; then : > "$SRV/var/run/postgres.started"; fi
+RECEIPT="$SRV/etc/install.receipt"
+pg_has() {   # pg_has role|database NAME: 0 = it exists in the cluster, 1 = it does not; a cluster that cannot be asked stops the install (nothing is guessed)
+  local sql out
+  case "$2" in ''|*[!a-z0-9_]*) die "will not look up a name with unexpected characters: $2" ;; esac
+  if [ "$1" = role ]; then sql="select 1 from pg_roles where rolname = '$2'"; else sql="select 1 from pg_database where datname = '$2'"; fi
+  out="$("${PSQLA[@]}" -At -c "$sql")" || die "could not ask PostgreSQL whether $1 $2 exists: stopped before the DBA script (nothing was recorded or changed for it)"
+  [ "$out" = 1 ]
+}
+receipt_note() {   # receipt_note role:NAME|database:NAME ...: record created / pre-existing BEFORE the script that may create it (a name already recorded keeps its first record)
+  local t k n st
+  if [ "$DRY" -eq 1 ]; then for t in "$@"; do echo "(dry run) would look up ${t%%:*} ${t#*:} and record created or pre-existing in $RECEIPT"; done; return 0; fi
+  [ -d "$SRV/etc" ] || die "$SRV/etc is missing: cannot write $RECEIPT"
+  [ -f "$RECEIPT" ] || ( umask 077; { echo "# finndaemon install receipt: what this install created in PostgreSQL versus found already there (deploy/uninstall_macos.sh drops only 'created')"; echo "pgport $PORT"; } > "$RECEIPT" ) || die "could not write $RECEIPT"
+  for t in "$@"; do
+    k="${t%%:*}"; n="${t#*:}"
+    grep -q "^$k $n " "$RECEIPT" && continue
+    if pg_has "$k" "$n"; then st=pre-existing; else st=created; fi
+    echo "$k $n $st" >> "$RECEIPT" || die "could not write $RECEIPT"
+  done
+  chmod 600 "$RECEIPT"
+}
 ask_pw() {   # ask_pw ROLE DB: the password once more (hidden), proven by connecting; sets PW
   local tries=0 pw=""
   while [ "$tries" -lt 3 ]; do
@@ -83,6 +108,7 @@ one_role() {   # one_role COMPONENT PROJECT NAME: role and database NAME (the pr
   local c="$1" proj="$2" n="$3" sec="$SRV/etc/secrets/$1" script="$LIB/$2/scripts/create_pg_role.sql" have=0 pw=()
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the $proj checkout must exist first"
   [ -f "$sec/pg.dsn" ] && have=1
+  receipt_note "role:$n" "database:$n" "database:${n}_test"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "$proj: psql will ask for a password for the new role '$n' (hidden, typed twice)"
   run "${PSQLA[@]}" -v "role=$n" -v "dbname=$n" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $n"
   run "${PSQLA[@]}" -v "role=$n" -v "dbname=${n}_test" -f "$script" || die "the DBA script failed for ${n}_test"
@@ -95,6 +121,7 @@ one_role() {   # one_role COMPONENT PROJECT NAME: role and database NAME (the pr
 hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, release.env, test.env (written together, only when all five passwords were confirmed)
   local db=registrar_hub sec="$SRV/etc/secrets/registrar-hub" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var tvar file tmp
   [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && [ -f "$sec/test.env" ] && have=1
+  receipt_note role:registrar_owner role:registrar_app role:registrar_ro role:predictor_app role:registrar_release role:registrar_filer role:registrar_tracker "database:$db" "database:${db}_test"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Registrar-Hub: psql will ask for the passwords of FIVE roles (hidden, each typed twice)"
   run "${PSQLA[@]}" -v "dbname=$db" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $db"
   run "${PSQLA[@]}" -v "dbname=${db}_test" -f "$script" || die "the DBA script failed for ${db}_test"
@@ -117,6 +144,7 @@ personal_roles() {   # the personal Registrar: database registrar_personal and f
   local db=registrar_personal pre=registrar_personal sec="$WS/etc/secrets/registrar" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var file tmp
   [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && have=1
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the Registrar checkout must exist first"
+  receipt_note "role:${pre}_owner" "role:${pre}_app" "role:${pre}_ro" "role:${pre}_release" "role:${pre}_predictor" "database:$db"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "personal Registrar: psql will ask for the passwords of FIVE roles ${pre}_* (hidden, each typed twice), in database $db of the existing cluster on port $PORT"
   run "${PSQLA[@]}" -v "dbname=$db" -v "role_prefix=$pre" ${pw[@]+"${pw[@]}"} -f "$script" || die "the DBA script failed for $db"
   if [ "$have" = 1 ]; then echo "personal Registrar: $sec/db.env and release.env already exist (kept, never overwritten); grants re-asserted. registrar --role-prefix registrar_personal_ migrate follows in the Registrar step"; return 0; fi
@@ -138,6 +166,7 @@ desk_roles() {
   args=(-v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run)
   [ -f "$sec/pg_run.dsn" ] && [ -f "$isec/pg_intake.dsn" ] && have=1
   if [ "$have" = 0 ] && { [ -f "$sec/pg_run.dsn" ] || [ -f "$isec/pg_intake.dsn" ]; }; then die "only one of $sec/pg_run.dsn and $isec/pg_intake.dsn exists (an earlier try stopped half way): remove it, then re-run (the passwords are asked again)"; fi
+  receipt_note role:desk_owner role:desk_intake role:desk_run "database:$db" "database:${db}_test"
   [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"
   run "${PSQLA[@]}" -v "dbname=$db" "${args[@]}" ${pw[@]+"${pw[@]}"} -f "$script" || die "the Desk DBA script failed"
   run "${PSQLA[@]}" -v "dbname=${db}_test" "${args[@]}" -f "$script" || die "the Desk DBA script failed for ${db}_test"
