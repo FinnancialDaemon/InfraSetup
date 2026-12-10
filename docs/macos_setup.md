@@ -26,7 +26,7 @@ What mode C gives you: the Server part in `/opt/FinnDaemon-<version>` (one `sudo
 ```
 It prints, in order: the plan, the preflight, the **stack manifest**, the sudo step, the layout, PostgreSQL, the checkouts (`git clone --branch ...`), the roles, every component's own `install.sh`/`setup.sh` call, the agents, and your next steps. Nothing is cloned, created or loaded. Check the manifest table: component, repository, branch.
 
-The manifest is `share/stack.manifest` (editable; one line `COMPONENT URL BRANCH`). Default branches: DataFeeder, NewsFeeder, EventHub and Screener `v2.1-token-flags` (until that branch is merged); Registrar `v2.1-hub-rules`; Desk `v2.1-hosts`; Predictor `build-predictor`; Proxy `v2.1-proxy` (mode A only, never cloned here); Analysts (carries the `finn` Operator tools) `v2.1-operator-tools`. Another file: `--manifest PATH`.
+The manifest is `share/stack.manifest` (editable; one line `COMPONENT URL BRANCH`). Default branch: `main` for every component (Proxy is mode A only, never cloned here; Analysts carries the `finn` Operator tools). Another file: `--manifest PATH`.
 
 ## 2. Install (the real run)
 
@@ -144,7 +144,7 @@ Old homes (`~/.finn ~/.analysts ~/.registrar ~/.eventhub-local ~/.findaemon`) ar
 - **The Desk has no host configured**: its `analyst_host` / `counsel_host` are unset, so a run refuses and names the key. Its database role script exists; the Desk's own migration/DDL step is the Desk's, run by you as the owner role (`pg_owner.dsn` is never written here).
 - **Personal Registrar database is migrated, not verified live.** `registrar --role-prefix registrar_personal_ migrate` and `doctor` run after the roles and DSNs exist; tested with stubs only, never against a real PostgreSQL.
 - **Workstation Scheduler (W11) is not built** (design.md 5.2); until it is, the three Workstation job names of section 5 give you OS timers. **Workstation containers (5.1) are not built**; mode C runs natively, which the blueprint calls a development convenience.
-- **Predictor settings are yours and unset**: `predictor config set|unset|show` exists on the `build-predictor` branch, but the installer sets no key, so `train` and `score` refuse and name the first missing key until you set them. The Predictor's `train` and `score` jobs have no schedule (yours, section 5).
+- **Predictor settings are yours and unset**: `predictor config set|unset|show` exists on the Predictor `main` branch, but the installer sets no key, so `train` and `score` refuse and name the first missing key until you set them. The Predictor's `train` and `score` jobs have no schedule (yours, section 5).
 - **EventHub kinds and tokens first**: the Hub relay and the Screener cannot publish until the kinds are registered and the publish tokens exist (section 4).
 - **TimescaleDB is not installed** on this Mac; DataFeeder uses plain PostgreSQL tables.
 - **Nothing here has run on a real Mac**: sudo, `brew`, `launchctl bootstrap gui/<uid>`, Homebrew's `pg_ctl`, the launchd calendar behaviour, and each component's real `install.sh`/`setup.sh` on the v2.1 branches are exercised only by stubs. Run the dry run, then the install, one stage at a time, and report what differs.

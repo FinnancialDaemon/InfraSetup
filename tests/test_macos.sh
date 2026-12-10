@@ -105,9 +105,9 @@ echo "# the stack manifest (share/stack.manifest, --manifest PATH)"
 M="$ROOT/share/stack.manifest"
 check "share/stack.manifest exists and every default line is a github.com/FinnancialDaemon URL" '[ -f "$M" ] && bash "$ROOT/deploy/manifest.sh" check >/dev/null && ! grep -v "^#" "$M" | grep -v "^[[:space:]]*$" | grep -qv "https://github.com/FinnancialDaemon/"'
 mfb() { bash "$ROOT/deploy/manifest.sh" branch "$1"; }
-check "branches as the brief says: Registrar v2.1-hub-rules, Desk v2.1-hosts, Predictor build-predictor, Proxy v2.1-proxy, Analysts v2.1-operator-tools, DataFeeder, NewsFeeder, EventHub and Screener v2.1-token-flags" \
-  '[ "$(mfb Registrar)" = v2.1-hub-rules ] && [ "$(mfb Desk)" = v2.1-hosts ] && [ "$(mfb Predictor)" = build-predictor ] && [ "$(mfb Proxy)" = v2.1-proxy ] && [ "$(mfb Analysts)" = v2.1-operator-tools ] && [ "$(mfb Screener)" = v2.1-token-flags ] && [ "$(mfb DataFeeder)" = v2.1-token-flags ] && [ "$(mfb NewsFeeder)" = v2.1-token-flags ] && [ "$(mfb EventHub)" = v2.1-token-flags ]'
-check "DataFeeder, NewsFeeder and EventHub are on v2.1-token-flags (until merge)" '[ "$(mfb DataFeeder)" = v2.1-token-flags ] && [ "$(mfb NewsFeeder)" = v2.1-token-flags ] && [ "$(mfb EventHub)" = v2.1-token-flags ]'
+check "every component is on main in the shipped manifest" \
+  'for c in Registrar Desk Predictor Proxy Analysts Screener DataFeeder NewsFeeder EventHub; do [ "$(mfb $c)" = main ] || exit 1; done'
+check "DataFeeder, NewsFeeder and EventHub are on main" '[ "$(mfb DataFeeder)" = main ] && [ "$(mfb NewsFeeder)" = main ] && [ "$(mfb EventHub)" = main ]'
 check "the default manifest URLs are the repository names under github.com/FinnancialDaemon" '[ "$(bash "$ROOT/deploy/manifest.sh" url Desk)" = https://github.com/FinnancialDaemon/Desk.git ]'
 printf 'Desk %s main\nDesk %s main\n' x y > "$T/dup.m"; printf 'Nope https://x/y main\n' > "$T/unk.m"; printf 'Desk https://x/y\n' > "$T/short.m"; printf 'Desk https://x/y -bad\n' > "$T/dash.m"
 for f in dup unk short dash; do bash "$ROOT/deploy/manifest.sh" --manifest "$T/$f.m" check >/dev/null 2>&1; eval "rc_$f=$?"; done
@@ -196,7 +196,7 @@ check "--mode C on Darwin hands over to the macOS path (title) and a dry run suc
 inst --mode C --yes --dry-run --backup-dir "$BK"; rc=$?
 check "dry run: exit 0; nothing is created (no prefix, no link, no home, no LaunchAgent), no clone, no sudo, no brew, no launchctl, no component script" \
   '[ $rc -eq 0 ] && [ ! -e "$SRV" ] && [ ! -e "$LINK" ] && [ ! -e "$WS" ] && [ -z "$(ls "$LA")" ] && ! mutating_calls && [ ! -s "$LOG" ]'
-check "dry run prints the stack manifest with the v2.1 branches, and the clone commands it would run" 'grep -q "Registrar .*v2.1-hub-rules" "$T/out" && grep -q "^+ git clone --branch v2.1-hosts https://github.com/FinnancialDaemon/Desk.git $SRV/lib/Desk" "$T/out"'
+check "dry run prints the stack manifest with the main branch, and the clone commands it would run" 'grep -q "Registrar .*main" "$T/out" && grep -q "^+ git clone --branch main https://github.com/FinnancialDaemon/Desk.git $SRV/lib/Desk" "$T/out"'
 check "dry run names both prefixes, the symlink, the one sudo step, and the outside-the-prefix list" 'grep -q "$SRV" "$T/out" && grep -q "$WS" "$T/out" && grep -q "ln -sfn $SRV $LINK" "$T/out" && grep -q "outside the prefixes, complete list" "$T/out"'
 check "dry run covers every component: DataFeeder NewsFeeder EventHub (8704 and private 8714) Screener Registrar-Hub Predictor Desk Analysts Operator tools (finn) personal Registrar" \
   'for k in "-- EventHub (S4, 8704)" "-- DataFeeder (S2, 8703)" "-- NewsFeeder (S3, 8701)" "-- Screener (S5, 8705)" "-- Registrar-Hub (S13, 8707" "-- Predictor (S14, 8708)" "-- Desk (S12" "--instance local --port 8714" "-- Analysts, Operator tools (finn)" "-- personal Registrar"; do grep -qF -- "$k" "$T/out" || { echo "$k"; exit 1; }; done'
