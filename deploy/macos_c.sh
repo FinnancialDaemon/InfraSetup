@@ -80,7 +80,7 @@ note "outside the prefixes, complete list: PostgreSQL (Homebrew, the one existin
 note "this installer never writes a model credential, a token VALUE the owner decides, a setting number, a calendar you did not give, or a profile"
 
 step "1. Preflight (read-only)"
-"$HERE/macos_preflight.sh" --mode C --backup-dir "$BK" ${MD_ARGS[@]+"${MD_ARGS[@]}"}; pf=$?
+PGPORT="${PGP:-${PGPORT:-5432}}" "$HERE/macos_preflight.sh" --mode C --backup-dir "$BK" ${MD_ARGS[@]+"${MD_ARGS[@]}"}; pf=$?
 if [ "$pf" -ne 0 ] && [ "$DRY" -eq 0 ]; then die "the preflight has FAIL rows (above): fix them, nothing was installed"; fi
 [ "$pf" -eq 0 ] || note "(dry run) the preflight has FAIL rows: a real run stops here until they are fixed"
 

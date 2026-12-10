@@ -171,6 +171,31 @@ rm -rf "$T/home/.pgdata"; pgd "$T/p11" --backend user --sock-dir "$T/short" init
 check "a short --sock-dir is accepted and created (mode 700)" '[ $rc -eq 0 ] && [ -d "$T/short" ]'
 rm -rf "$T/short" "$T/home/.pgdata" "$T/home/.pgsock"; rm -f "$PGUP" "$SOCKUP" "$TCPUP"
 
+# the keg-only bin: pg_isready exists ONLY in <prefix>/opt/postgresql@N/bin (not on the PATH), as with a real Homebrew install
+echo "# pgdemand.sh: brew backend, keg-only bin resolved before a port is judged"
+BK1="$T/brewk"; rm -rf "$BK1"; mkdir -p "$BK1/var/postgresql@16" "$BK1/opt/postgresql@16/bin"
+printf '#!/bin/sh\necho "pg_isready $*" >> "$CALLS"\np=5432; q=""; for a in "$@"; do [ "$q" = -p ] && p="$a"; q="$a"; done\n[ -f "$TCPUP" ] && grep -qx "$p" "$TCPUP"\n' > "$BK1/opt/postgresql@16/bin/pg_isready"
+printf '#!/bin/sh\necho "pg_ctl $*" >> "$CALLS"\n' > "$BK1/opt/postgresql@16/bin/pg_ctl"; chmod +x "$BK1/opt/postgresql@16/bin/"*
+mkpath "$T/pk" brew
+rm -f "$TCPUP"; echo 55433 > "$TCPUP"
+BREWP="$BK1" UN=Darwin pgd "$T/pk" --backend brew --port 55433 status; rc=$?
+check "keg-only pg_isready: a cluster answering on --port 55433 is recognised (status running)" '[ $rc -eq 0 ] && grep -q "running" "$T/out" && grep -q "^pg_isready .*-p 55433" "$CALLS"'
+BREWP="$BK1" UN=Darwin pgd "$T/pk" --backend brew --port 55433 start; rc=$?
+check "keg-only pg_isready: start on a running cluster says 'already running' and never calls pg_ctl" '[ $rc -eq 0 ] && grep -qi "already running" "$T/out" && ! grep -q "^pg_ctl" "$CALLS"'
+rm -f "$TCPUP"; printf "#port = 5432\n" > "$BK1/var/postgresql@16/postgresql.conf"   # what initdb writes: the cluster is on its default port
+BREWP="$BK1" UN=Darwin pgd "$T/pk" --backend brew --port 55433 start; rc=$?
+check "brew, nothing answers on non-default 55433: start fails with 'nothing started', pg_ctl never runs on the Homebrew data dir" \
+  '[ $rc -ne 0 ] && grep -q "nothing started: no cluster answers on port 55433" "$T/out" && ! grep -q "^pg_ctl" "$CALLS"'
+BREWP="$BK1" UN=Darwin pgd "$T/pk" --backend brew start; rc=$?
+check "brew, normal case (port 5432 = the cluster's own port, down): start runs pg_ctl on var/postgresql@16 as before" \
+  'grep -q "^pg_ctl -D $BK1/var/postgresql@16 -l $BK1/var/log/postgresql@16.log start" "$CALLS"'
+echo "port = 5433" > "$BK1/var/postgresql@16/postgresql.conf"
+BREWP="$BK1" UN=Darwin pgd "$T/pk" --backend brew --port 5433 start
+check "brew, the cluster's own port from its postgresql.conf (5433): start runs pg_ctl" 'grep -q "^pg_ctl -D $BK1/var/postgresql@16 " "$CALLS"'
+BREWP="$BK1" UN=Darwin pgd "$T/pk" --backend brew start; rc=$?
+check "brew, postgresql.conf says 5433 but port 5432 asked: refused, pg_ctl not run" '[ $rc -ne 0 ] && grep -q "nothing started" "$T/out" && ! grep -q "^pg_ctl" "$CALLS"'
+rm -f "$TCPUP" "$PGUP"
+
 # ---------------------------------------------------------------------------------------------------------------
 echo "# WSL: deploy/wslcheck.sh"
 WV="$T/proc_version"; echo "Linux version 5.15.153.1-microsoft-standard-WSL2 (root@x) (gcc)" > "$WV"

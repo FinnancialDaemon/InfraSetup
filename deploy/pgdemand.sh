@@ -164,7 +164,16 @@ do_init() {   # a cluster owned by you, no sudo
   echo "pg init: socket folder $USOCK; it listens on localhost only; start it with: bin/finndaemon pg start$([ "$USOCK" = "$HOME/.pgsock" ] || echo " (give the same --sock-dir)")"
 }
 
+brew_own_port() {   # the port the Homebrew cluster in BDATA listens on: the last uncommented "port" line of its postgresql.conf, else 5432
+  local v   # (initdb writes that file, so every real cluster has it; no file at all = not a real cluster here: nothing to compare with, print nothing)
+  [ -f "$BDATA/postgresql.conf" ] || return 0
+  v="$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$BDATA/postgresql.conf" | tail -n 1)"
+  printf '%s' "${v:-5432}"
+}
 BE="$(detect_backend)" || BE=""
+# Homebrew's PostgreSQL is keg-only: its bin (pg_isready, pg_ctl) is not on the PATH until brew_paths adds it. Do that BEFORE any command
+# judges a port, or a cluster that answers would look down (pg_isready missing) and a start would follow.
+if [ "$BE" = brew ] && have brew; then brew_paths; fi
 if [ "$CMD" = detect ]; then
   if [ -n "$BE" ]; then echo "backend: $BE (PostgreSQL $PGV, port $PORT)"; exit 0; fi
   echo "backend: none (no pg_ctlcluster, service or systemd, no ~/.pgdata)"; exit 1
@@ -202,6 +211,8 @@ case "$CMD" in
       brew)
         brew_paths
         [ -d "$BDATA" ] || die "$BDATA not found: brew install postgresql@$PGV first (or --pg-version, or --backend user)"
+        OWN="$(brew_own_port)"
+        [ -z "$OWN" ] || [ "$PORT" = "$OWN" ] || die "nothing started: no cluster answers on port $PORT; this script only starts the Homebrew cluster on its own port ($OWN, $BDATA)"
         run pg_ctl -D "$BDATA" -l "$BLOG" start || die "pg_ctl start failed (see $BLOG)" ;;
       *) die "unknown backend '$BE' (user, brew, cluster, service, systemctl)" ;;
     esac

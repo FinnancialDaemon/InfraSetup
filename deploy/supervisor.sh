@@ -86,8 +86,8 @@ render_agent() {   # render_agent SERVICE: the plist of a daemon, by launchd.py
 }
 
 # ---- PostgreSQL -----------------------------------------------------------------------------------------------------------------------------
-PGO=(); if [ -f "$SRV/etc/postgres.env" ]; then   # --pg-port / --pg-version of the install (KEY=VALUE, written by setup.sh --mode C)
-  v="$(sed -n 's/^PGPORT=//p' "$SRV/etc/postgres.env" | tail -n 1)"; [ -z "$v" ] || PGO+=(--port "$v")
+PGSHOW=""; PGO=(); if [ -f "$SRV/etc/postgres.env" ]; then   # --pg-port / --pg-version of the install (KEY=VALUE, written by setup.sh --mode C)
+  v="$(sed -n 's/^PGPORT=//p' "$SRV/etc/postgres.env" | tail -n 1)"; [ -z "$v" ] || { PGO+=(--port "$v"); PGSHOW="$v"; }
   v="$(sed -n 's/^PG_VERSION=//p' "$SRV/etc/postgres.env" | tail -n 1)"; [ -z "$v" ] || PGO+=(--pg-version "$v")
 fi
 PGD=("$HERE/pgdemand.sh" --backend brew ${PGO[@]+"${PGO[@]}"}); [ "$DRY" -eq 0 ] || PGD+=(--dry-run)
@@ -163,7 +163,7 @@ do_status() {
   for s in $LIST; do
     if [ "$s" = postgres ]; then
       if "${PGD[@]}" status >/dev/null 2>&1; then state=running; else state=down; FAILED=1; fi
-      printf '%-14s %-14s %-8s %-6s %s\n' postgres "$state" - "${PGPORT:-5432}" -; continue
+      printf '%-14s %-14s %-8s %-6s %s\n' postgres "$state" - "${PGSHOW:-${PGPORT:-5432}}" -; continue
     fi
     if ! installed "$s"; then printf '%-14s %-14s %-8s %-6s %s\n' "$s" "not installed" - - -; continue; fi
     h="$(health "$s")"
