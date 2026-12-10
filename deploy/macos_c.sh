@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# macOS install, mode C (design.md 4.14): this Mac is the Server AND the Workstation. Reached as `./setup.sh --mode C` on macOS (setup.sh hands over here).
+#   Server part       /opt/FinnDaemon-<version> (symlink /opt/FinnDaemon): one sudo step to create it and give it to you, then user-owned
+#   Workstation part  $HOME/FinnDaemon
+#   Services          the `finndaemon` supervisor (deploy/supervisor.sh): user-level launchd agents, started on demand, never at login
+# Options
+#   --backup-dir DIR      required, no default; refused inside either prefix (symlinks and case resolved)
+#   --dry-run             print the whole plan and run nothing (no clone, no sudo, no brew, no launchctl)
+#   --yes                 do not ask "proceed?"; NEVER approves sudo or brew
+#   --approve-sudo        approve the one sudo step (creating /opt/FinnDaemon-<version> and the /opt/FinnDaemon symlink)
+#   --approve-brew        approve `brew install postgresql@17` when no Homebrew PostgreSQL is installed (an installed one is always used)
+#   --manifest PATH       the stack manifest (default share/stack.manifest): component -> repository -> branch
+#   --pg-version N  --pg-port N     the Homebrew PostgreSQL major / port (default: the installed one, 5432)
+#   --calendar NAME=EXPR  a job's schedule, repeatable: screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track
+#                         desk-run backup, and the Workstation's personal-label personal-track submissions-poll. Only the calendars you pass are
+#                         scheduled (no defaults); EXPR: '*-*-* HH:MM' or 'Mon..Fri *-*-* HH:MM'.
+#   --min-disk-gb N       WARN (never FAIL) when fewer than N GB are free on the prefix disk or the PostgreSQL data disk; no default, unset = report only
+#   --token-ttl D         REQUIRED: the lifetime of every token created here, passed as --ttl D to each `tokens create` (Nd, 1d to 90d, e.g. 30d; no default)
+#   (--predictor-train-calendar / --predictor-score-calendar are the Linux systemd spelling: on macOS use --calendar predictor-train=EXPR)
+# Environment (tests): INFRA_OPT_ROOT (/opt), INFRA_LAUNCHAGENTS_DIR, INFRA_UNAME_S, PYTHON. Bash 3.2 compatible.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
+DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; CALS=(); MINGB=""; MD_ARGS=(); TTL=""
+die() { echo "setup (macOS mode C): $*" >&2; exit 1; }
+step() { echo; echo "== $*"; }
+note() { echo "   $*"; }
+run() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@" || die "failed (exit $?): $*"; }   # a failed step stops the install: nothing after it runs on a broken base
+runok() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@"; }   # a step whose failure is only reported
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --mode) [ "${2:-}" = C ] || die "this path is --mode C"; shift ;;
+    --dry-run) DRY=1 ;; --yes) YES=1 ;; --approve-sudo) SUDO_OK=1 ;; --approve-brew) BREW_OK=1 ;;
+    --backup-dir) BK="${2:-}"; shift ;; --manifest) MF="${2:-}"; shift ;;
+    --pg-version) PGV="${2:-}"; shift ;; --pg-port) PGP="${2:-}"; shift ;;
+    --include) [ "${2:-}" = proxy ] && die "--include proxy is mode A (Server) only"; die "--include is not an option of mode C (every component is always part of it)" ;;
+    --calendar) CALS+=("${2:-}"); shift ;;
+    --min-disk-gb) MINGB="${2:-}"; "$HERE/mindisk.sh" validate "$MINGB" || exit 1; MD_ARGS=(--min-disk-gb "$MINGB"); [ $# -lt 2 ] || shift ;;
+    --token-ttl) TTL="${2:-}"; "$HERE/tokenttl.sh" validate "$TTL" || exit 1; [ $# -lt 2 ] || shift ;;
+    --predictor-train-calendar|--predictor-score-calendar) die "$1 is the Linux systemd spelling (OnCalendar); on macOS use --calendar predictor-${1#--predictor-}=EXPR with the same job name (predictor-train or predictor-score)" ;;
+    -h|--help) sed -n "2,20p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --calendar --min-disk-gb --token-ttl; see --help)" ;;
+  esac
+  shift
+done
+[ -n "$TTL" ] || die "--token-ttl D is required (e.g. --token-ttl 30d; 1d to 90d, no default): every token this install creates gets it as --ttl"
+[ -n "$BK" ] || die "--backup-dir DIR is required (no default; a folder outside both prefixes)"
+OPT="${INFRA_OPT_ROOT:-/opt}"; VER="$(head -n 1 "$ROOT/share/VERSION" 2>/dev/null)"
+printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || die "share/VERSION must hold one release number such as 2.1 (got '$VER')"
+SRV="$OPT/FinnDaemon-$VER"; LINK="$OPT/FinnDaemon"; WS="$HOME/FinnDaemon"; HV="$SRV/var"; WV="$WS/var"
+UN="${INFRA_UNAME_S:-$(uname -s)}"; [ "$UN" = Darwin ] || die "mode C on macOS only (this is $UN)"
+PY="${PYTHON:-python3.12}"
+LA="${INFRA_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}"
+MF_ARGS=(); [ -z "$MF" ] || MF_ARGS=(--manifest "$MF")
+[ -z "$MF" ] || [ -f "$MF" ] || die "--manifest $MF: file not found"
+phys() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]).casefold())' "$1"; }
+BK="$(python3 -c 'import os,sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$BK")"   # absolute: a job runs with another working directory
+bkp="$(phys "$BK")"
+for pfx in "$SRV" "$WS" "$LINK"; do
+  pp="$(phys "$pfx")"
+  case "$bkp/" in "$pp"/*) die "--backup-dir $BK lies inside the prefix $pfx: a backup next to the data it protects is no backup" ;; esac
+done
+# jobs: validate the calendars now (converted exactly or refused; nothing is guessed)
+for c in ${CALS[@]+"${CALS[@]}"}; do
+  case "$c" in *=*) ;; *) die "--calendar takes NAME=EXPR (got '$c')" ;; esac
+done
+if [ "${#CALS[@]}" -gt 0 ]; then
+  "$HERE/supervisor.sh" --prefix "$ROOT" --dry-run --backup-dir "$BK" jobs install "${CALS[@]}" >/dev/null 2>"${TMPDIR:-/tmp}/finn-cal.$$" || { cat "${TMPDIR:-/tmp}/finn-cal.$$" >&2; rm -f "${TMPDIR:-/tmp}/finn-cal.$$"; die "a --calendar was refused (above): nothing was installed"; }
+  rm -f "${TMPDIR:-/tmp}/finn-cal.$$"
+fi
+ME="$(id -un)"; GRP="$(id -gn)"
+SRVCOMPS="eventhub datafeeder newsfeeder screener registrar-hub predictor desk desk-intake"
+WSCOMPS="analysts registrar eventhub-local"
+
+step "Plan: macOS install, mode C, version $VER"
+note "Server part:        $SRV   (symlink $LINK; you own it after one sudo step)"
+note "Workstation part:   $WS"
+note "services:           the finndaemon supervisor (user-level launchd agents, on demand); jobs only for the calendars you pass${CALS:+ (${#CALS[@]})}"
+note "backup dir:         $BK"
+note "outside the prefixes, complete list: PostgreSQL (Homebrew, the one existing cluster: the Hub, the Desk and the personal Registrar get their own databases and roles in it), the $LINK symlink, ~/Library/LaunchAgents links of scheduled jobs, --backup-dir"
+note "this installer never writes a model credential, a token VALUE the owner decides, a setting number, a calendar you did not give, or a profile"
+
+step "1. Preflight (read-only)"
+PGPORT="${PGP:-${PGPORT:-5432}}" "$HERE/macos_preflight.sh" --mode C --backup-dir "$BK" ${MD_ARGS[@]+"${MD_ARGS[@]}"}; pf=$?
+if [ "$pf" -ne 0 ] && [ "$DRY" -eq 0 ]; then die "the preflight has FAIL rows (above): fix them, nothing was installed"; fi
+[ "$pf" -eq 0 ] || note "(dry run) the preflight has FAIL rows: a real run stops here until they are fixed"
+
+step "2. Stack manifest (component, repository, branch)"
+"$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} print || die "the manifest is invalid (above)"
+
+if [ "$DRY" -eq 0 ] && [ "$YES" -eq 0 ]; then printf 'Proceed with the install as described above (the next step may use sudo, only with --approve-sudo)? [y/N] '; read -r r </dev/tty; case "$r" in y|Y|yes) ;; *) die "stopped by you" ;; esac; fi
+step "3. Server prefix ($SRV): the one step that may need sudo"
+cur=""; [ -L "$LINK" ] && cur="$(readlink "$LINK")"
+DEFER=0; { [ -n "$cur" ] && [ "$cur" != "$SRV" ]; } && DEFER=1
+opt_w=0; [ -d "$OPT" ] && [ -w "$OPT" ] && opt_w=1
+dir_sudo=1; { [ -d "$SRV" ] && [ -O "$SRV" ]; } || [ "$opt_w" = 1 ] && dir_sudo=0
+link_needed=0; [ "$DEFER" = 0 ] && [ "$cur" != "$SRV" ] && link_needed=1
+link_sudo=0; [ "$link_needed" = 1 ] && [ "$opt_w" = 0 ] && link_sudo=1
+if [ "$dir_sudo" = 1 ] || [ "$link_sudo" = 1 ]; then
+  note "owner step approved with --approve-sudo (after you read this): only the commands marked sudo below need it"
+else note "no sudo needed ($OPT is writable by you, or the prefix and its symlink are already in place)"; fi
+if { [ "$dir_sudo" = 1 ] || [ "$link_sudo" = 1 ]; } && [ "$SUDO_OK" = 0 ]; then
+  [ "$dir_sudo" = 0 ] || echo "+ sudo install -d -o $ME -g $GRP $SRV"
+  [ "$link_sudo" = 0 ] || echo "+ sudo ln -sfn $SRV $LINK"
+  [ "$DRY" -eq 1 ] || die "the sudo step needs your approval: read the commands above, then re-run with --approve-sudo (--yes never approves sudo)"
+else
+  if [ "$dir_sudo" = 1 ]; then run sudo install -d -o "$ME" -g "$GRP" "$SRV"; else run install -d -o "$ME" -g "$GRP" "$SRV"; fi
+  if [ "$link_needed" = 1 ]; then if [ "$link_sudo" = 1 ]; then run sudo ln -sfn "$SRV" "$LINK"; else run ln -sfn "$SRV" "$LINK"; fi
+  elif [ "$DEFER" = 1 ]; then note "$LINK points at $cur (another version): not flipped, and nothing of that live install is touched: its Workstation links and job agents are left as they are; ./setup.sh upgrade --mode C switches"; fi
+fi
+RT="$SRV"; [ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$SRV" ] && RT="$LINK"   # runtime paths in plists name the symlink when it is ours
+
+step "4. Layout (user-owned, no sudo): bin lib share etc var in both prefixes; secrets 700, files 600"
+mkpart() {
+  local pfx="$1"; shift
+  run install -d -m 750 "$pfx" "$pfx/bin" "$pfx/lib" "$pfx/share" "$pfx/share/libexec" "$pfx/etc" "$pfx/var" "$pfx/var/run" "$pfx/var/log"
+  run install -d -m 700 "$pfx/etc/secrets"
+  local c
+  for c in "$@"; do
+    run install -d -m 700 "$pfx/etc/secrets/$c"
+    case "$c" in desk-intake) continue ;; esac
+    run install -d -m 750 "$pfx/var/$c"
+    if [ "$DRY" -eq 1 ]; then echo "+ ln -sfn ../../etc/secrets/$c $pfx/var/$c/secrets"
+    elif [ -d "$pfx/var/$c/secrets" ] && [ ! -L "$pfx/var/$c/secrets" ]; then note "$pfx/var/$c/secrets is a real folder (kept, not linked into etc/secrets/$c)"
+    else ln -sfn "../../etc/secrets/$c" "$pfx/var/$c/secrets"; fi
+  done
+}
+mkpart "$SRV" $SRVCOMPS
+mkpart "$WS" $WSCOMPS
+run install -m 644 "$ROOT/share/VERSION" "$SRV/share/VERSION"
+[ "$DEFER" = 1 ] || run install -m 644 "$ROOT/share/VERSION" "$WS/share/VERSION"
+for f in desk_create_pg_roles.sql mindisk.sh macos_preflight.sh macos_pg.sh manifest.sh supervisor.sh pgdemand.sh launchd.py layout.sh mkdsn.py pgrun.py backup.sh restore.sh verify.sh tokencheck.sh sqlite_backup.py profile.py wslcheck.sh; do
+  [ -f "$HERE/$f" ] || continue; run install -m 755 "$HERE/$f" "$SRV/share/libexec/$f"
+done
+run install -m 644 "$ROOT/share/stack.manifest" "$SRV/share/stack.manifest"
+for f in finndaemon findaemon finndaemon-server; do run install -m 755 "$ROOT/bin/$f" "$SRV/bin/$f"; done
+[ "$DEFER" = 1 ] || run install -m 755 "$ROOT/bin/finndaemon-workstation" "$WS/bin/finndaemon-workstation"
+note "the finndaemon command of this install: $LINK/bin/finndaemon  (add $LINK/bin and $WS/bin to your PATH yourself; nothing edits your shell files)"
+note "two clearly named scripts over it: $LINK/bin/finndaemon-server (prints SERVER first: PostgreSQL, EventHub, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk) and $WS/bin/finndaemon-workstation (prints WORKSTATION first: private EventHub, personal database, Waker, Operator Tools); each: start|stop|status [SERVICE...], check, logs [SERVICE] [-n N]"
+
+step "5. PostgreSQL (Homebrew; never installed without --approve-brew)"
+PGA=(); [ -z "$PGV" ] || PGA+=(--pg-version "$PGV"); [ -z "$PGP" ] || PGA+=(--port "$PGP"); [ "$DRY" -eq 0 ] || PGA+=(--dry-run)
+"$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} detect; pgrc=$?
+if [ "$pgrc" -ne 0 ]; then
+  if [ "$BREW_OK" = 1 ]; then "$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} --approve-brew install || die "PostgreSQL could not be installed"
+  elif [ "$DRY" -eq 1 ]; then note "(dry run) with --approve-brew the install step would run: brew install postgresql@${PGV:-17}"
+  else die "no Homebrew PostgreSQL: do the steps above yourself, or re-run with --approve-brew"; fi
+fi
+
+if [ "$DRY" -eq 0 ] && { [ -n "$PGV" ] || [ -n "$PGP" ]; }; then ( umask 077; { [ -z "$PGP" ] || echo "PGPORT=$PGP"; [ -z "$PGV" ] || echo "PG_VERSION=$PGV"; } > "$SRV/etc/postgres.env" ); fi   # the supervisor reads it
+step "6. Checkouts (one code checkout under $SRV/lib, from the manifest)"
+SYNC=(DataFeeder NewsFeeder EventHub Screener Registrar Desk Predictor Analysts)
+"$HERE/manifest.sh" ${MF_ARGS[@]+"${MF_ARGS[@]}"} $([ "$DRY" -eq 0 ] || echo --dry-run) sync "$SRV/lib" "${SYNC[@]}" || die "a checkout failed (above): nothing after it was run"
+
+step "7. Databases and roles (the projects' own scripts/create_pg_role.sql; passwords typed at psql's hidden prompt, never printed)"
+"$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles || die "the PostgreSQL step failed (above)"
+
+step "8. Components"
+L="$SRV/lib"
+must() { [ "$DRY" -eq 1 ] || [ -e "$1" ] || die "$1 is missing"; }
+phys_file() { local r; r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null)" && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }; r="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" && printf '%s/%s\n' "$r" "$(basename "$1")" || printf '%s\n' "$1"; }   # the services refuse a --file with a symlink in any ancestor (var/<c>/secrets is one; /var and /tmp are on macOS)
+mk_token() {   # mk_token CLI HOME NAME FILE SCOPES [SOURCE [INSTANCE]]: at the owning service's CLI; an existing file is never replaced; the value goes to the file only
+  local cli="$1" home="$2" name="$3" file="$4" scopes="$5" source="${6:-}" inst="${7:-}" a=()
+  if [ -e "$file" ]; then note "token file $file already exists (kept)"; return 0; fi
+  file="$(phys_file "$file")"
+  [ -z "$inst" ] || a+=(--instance "$inst")
+  [ -z "$scopes" ] || a+=(--scopes "$scopes"); [ -z "$source" ] || a+=(--source "$source")
+  must "$cli"
+  run "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --ttl "$TTL" --file "$file"
+}
+venv() {   # venv DIR EXTRA: a plain venv for a checkout that ships no install.sh
+  must "$1/pyproject.toml"
+  if [ "$DRY" -eq 0 ] && [ -x "$1/.venv/bin/python" ]; then note "$1/.venv already exists (kept)"; else run "$PY" -m venv "$1/.venv"; fi
+  run "$1/.venv/bin/pip" install --quiet -e "$1$2"
+}
+echo "-- EventHub (S4, 8704)"
+must "$L/EventHub/install.sh"; run "$L/EventHub/install.sh"
+run "$L/EventHub/setup.sh" --non-interactive --home "$HV/eventhub"
+echo "-- DataFeeder (S2, 8703)"
+must "$L/DataFeeder/install.sh"; run "$L/DataFeeder/install.sh" --with-postgres
+run "$L/DataFeeder/setup.sh" --non-interactive --home "$HV/datafeeder" --token-name agents --token-file "$HV/datafeeder/secrets/agents.token" --backend postgres --pg-dsn-file "$HV/datafeeder/secrets/pg.dsn"
+mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" datafeeder-publish "$HV/datafeeder/secrets/eventhub-publish.token" publish datafeeder
+echo "-- NewsFeeder (S3, 8701)"
+must "$L/NewsFeeder/install.sh"; run "$L/NewsFeeder/install.sh" --with-postgres
+run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$HV/newsfeeder/secrets/agents.token" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
+mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
+echo "-- Screener (S5, 8705)"
+must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
+run "$L/Screener/setup.sh" --home "$HV/screener"
+mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" screener "$HV/screener/secrets/datafeeder.token" ""
+mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" screener "$HV/screener/secrets/newsfeeder.token" ""
+echo "-- Registrar-Hub (S13, 8707; the Registrar checkout, plane hub)"
+venv "$L/Registrar" "[test]"
+run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
+runok env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
+mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
+echo "-- Predictor (S14, 8708)"
+must "$L/Predictor/pyproject.toml"
+if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/install.sh" --python "$(command -v "$PY" || echo "$PY")"; else venv "$L/Predictor" ""; fi
+run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
+echo "-- Desk (S12, intake 8706; run job)"
+venv "$L/Desk" "[test]"
+echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
+run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714
+echo "-- Analysts, Operator tools (finn) and the Workstation"
+must "$L/Analysts/install.sh"; run "$L/Analysts/install.sh"
+run "$L/Analysts/setup.sh" --non-interactive --home "$WV/analysts"
+mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" analysts "$WV/analysts/secrets/datafeeder.token" ""
+mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" analysts "$WV/analysts/secrets/newsfeeder.token" ""
+mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" analysts "$WV/analysts/secrets/eventhub.token" read "" local
+mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" waker "$WV/analysts/secrets/waker.token" read,ack "" local
+mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" eventhub-manual "$WV/analysts/secrets/eventhub-manual.token" publish manual local
+run install -d -m 750 "$WS/bin"
+if [ "$DEFER" = 1 ]; then note "another version is live on $LINK: the links in $WS/bin are NOT repointed (./setup.sh upgrade --mode C does)"; else
+for t in analysts finn; do
+  if [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Analysts/.venv/bin/$t $WS/bin/$t"; else ln -sfn "$L/Analysts/.venv/bin/$t" "$WS/bin/$t" || die "could not link $t"; fi
+done; fi
+echo "-- personal Registrar (W7): code and home; its database registrar_personal and roles came with step 7 (same cluster)"
+run install -d -m 750 "$WV/registrar"
+if [ "$DEFER" = 1 ]; then :; elif [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Registrar/.venv/bin/registrar $WS/bin/registrar"; else ln -sfn "$L/Registrar/.venv/bin/registrar" "$WS/bin/registrar" || die "could not link registrar"; fi
+RGP="$L/Registrar/.venv/bin/registrar"
+run env REGISTRAR_HOME="$WV/registrar" "$RGP" --role-prefix registrar_personal_ migrate
+runok env REGISTRAR_HOME="$WV/registrar" "$RGP" --role-prefix registrar_personal_ doctor || note "personal Registrar doctor reported problems: read them above"
+note "personal Registrar database: registrar_personal, roles registrar_personal_owner|app|ro|release|predictor, DSNs in $WS/etc/secrets/registrar/db.env and release.env (read through $WV/registrar/secrets); migrated with registrar --role-prefix registrar_personal_ migrate (owner DSN from db.env), then doctor (not verified against a real PostgreSQL)"
+note "Workstation Scheduler (W11): not built yet (design.md 5.2: to build); nothing to install"
+
+step "9. Service management (user-level launchd agents; started on demand by the supervisor)"
+SUP=("$HERE/supervisor.sh" --prefix "$RT" --ws-prefix "$WS"); [ "$DRY" -eq 0 ] || SUP+=(--dry-run)
+if [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh agents   (writes finndaemon.<component>.plist for each installed daemon into $SRV/share/launchd-user)"; else "${SUP[@]}" agents || die "the agent plists could not be written (above)"; fi
+if [ "${#CALS[@]}" -gt 0 ] && [ "$DEFER" = 1 ]; then note "another version is live: its job agents in ~/Library/LaunchAgents are NOT replaced; install your calendars with ./setup.sh upgrade --mode C"
+elif [ "${#CALS[@]}" -gt 0 ] && [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh jobs install ${CALS[*]}   (validated above; each becomes a StartCalendarInterval agent linked into $LA)"
+elif [ "${#CALS[@]}" -gt 0 ]; then "${SUP[@]}" --backup-dir "$BK" jobs install "${CALS[@]}" || die "the jobs were not installed (above)"
+else note "no --calendar given: no job is scheduled (Screener run/grade/drop, Predictor train/score, Hub ingest/track, Desk run and the backups stay manual until you give a calendar)"; fi
+
+step "10. What is yours to do next (nothing below was done or defaulted)"
+cat <<EOT
+   - start:           $LINK/bin/finndaemon start      (order: postgres, events, events-local, data, news, screener, registrar-hub, predictor, desk)
+                      or by role: $LINK/bin/finndaemon-server start|stop|status   and   $WS/bin/finndaemon-workstation start|stop|status
+   - verify:          $LINK/bin/finndaemon check   and   $ROOT/deploy/smoke_macos.sh --prefix $LINK
+   - tokens (each with --ttl N, your N, a file you name):
+        registrar --plane hub token create NAME --ttl N --file PATH     predictor token create NAME --ttl N --file PATH     finn user add NAME --ttl N
+   - settings that stay your numbers: see docs/macos_setup.md section "Your numbers" (Screener profile and calendar, Hub numbers, Predictor config keys,
+     Desk host settings and price/cost caps, EventHub kinds, watch lists, the Desk credential file)
+   - back up:         $LINK/share/libexec/backup.sh --backup-dir $BK --home $LINK/var
+   - old homes:       see the migration plan printed by the preflight above (never run for you)
+EOT
+echo; echo "done$([ "$DRY" -eq 1 ] && echo ' (dry run: nothing was changed)')."

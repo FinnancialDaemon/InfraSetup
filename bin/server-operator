@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""server-operator: launcher of the Server Operator (S11) session. Blueprints/docs/server/server-operator.md (sections 1, 3, 4, 7, 8, 10, 12).
+
+  server-operator doctor [--config F]                     read-only check of every prerequisite (never reads the credential)
+  server-operator start --mode operate|setup [--config F]  refuses, naming each missing prerequisite, unless all exist; else renders the mode's host
+                                                           config, runs the agent host once and appends session_start / session_end to the action log
+  server-operator log verify [--log-dir D]                 checks the hash chain of the action log
+
+The Operator is INACTIVE until the owner supplies: operator.toml (mode 600), a credential file (mode 600, never under secrets/), a budget, a host,
+an adopted prompt, a writable action log (and, on Linux, the generated sudoers whitelist and its own OS user). Nothing here has a default for
+the owner's numbers. The Server never depends on this program (R7); it imports no Server component and opens no network connection.
+NOT built (a PROPOSAL in the design): sysop-exec, approve/deny/pending. The mode's tier table is enforced by the agent host's own allow-list
+(deploy/operator/policy.py opencode), which is weaker than an exec tool: the owner accepts that by choosing the minimum.
+Budget: the launcher can only enforce max_minutes. With no usage meter for the host (none is built) it refuses to start unless operator.toml says
+`unmetered_ok = true`, which is recorded in every session header; max_tokens, max_cost_usd and max_turns are then NOT enforced by this program.
+Exit codes: 0 ok, 1 a check failed, 2 usage. Needs Python 3.11 (tomllib)."""
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FD_HOME = os.environ.get("FINNDAEMON_HOME") or os.environ.get("FINDAEMON_HOME") or "/opt/FinnDaemon/var"   # FINDAEMON_HOME: compat for one release
+SVC_USER = os.environ.get("FINNDAEMON_USER", "finndaemon")
+REQUIRED = [("provider", "kind"), ("provider", "endpoint"), ("provider", "model"), ("provider", "credential_file"),
+            ("host", "kind"), ("host", "command"), ("prompt", "file"), ("prompt", "version")]
+
+
+def find(rel_repo, rel_lib):
+    for p in (os.path.join(HERE, "..", rel_repo), os.path.join("/opt/FinnDaemon/share/libexec", rel_lib)):
+        if os.path.exists(p):
+            return os.path.normpath(p)
+    return os.path.normpath(os.path.join(HERE, "..", rel_repo))
+
+
+POLICY_PY = find("deploy/operator/policy.py", "operator/policy.py")
+POLICY_DEFAULT = find("deploy/operator/policy.toml", "operator/policy.toml")
+UNITS_DIR = os.path.normpath(os.path.join(HERE, "..", "deploy", "systemd"))
+
+
+def policy_mod():
+    spec = importlib.util.spec_from_file_location("s11_policy", POLICY_PY)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def sha_file(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def mode_of(p):
+    return stat.S_IMODE(os.lstat(p).st_mode)
+
+
+class Checks:
+    def __init__(self):
+        self.rows, self.failed = [], 0
+
+    def add(self, res, item, detail):
+        self.rows.append((res, item, detail))
+        if res == "FAIL":
+            self.failed += 1
+
+    def show(self):
+        for r in self.rows:
+            print("%-5s %-12s %s" % r)
+
+
+def check_all(a):
+    """Every prerequisite of section 1. Returns (Checks, cfg or None). Never reads the credential."""
+    c = Checks()
+    cfg = None
+    if not os.path.exists(a.config):
+        c.add("FAIL", "operator.toml", "not found at %s: the owner creates it (mode 600; see server-operator.md section 3); nothing is defaulted" % a.config)
+        return c, None
+    m = mode_of(a.config)
+    if m != 0o600:
+        c.add("FAIL", "operator.toml", "must be mode 600 (now %o): chmod 600 %s" % (m, a.config))
+    try:
+        import tomllib
+        cfg = tomllib.load(open(a.config, "rb"))
+    except Exception as e:  # noqa: BLE001
+        c.add("FAIL", "operator.toml", "cannot be parsed (%s)" % type(e).__name__)
+        return c, None
+    missing = [".".join(k) for k in REQUIRED if not str(cfg.get(k[0], {}).get(k[1], "")).strip()]
+    for k in missing:
+        c.add("FAIL", "config", "%s is required (no default: the value is the owner's)" % k)
+    if not missing:
+        c.add("PASS", "config", "provider, model, host and prompt are set")
+    # credential: presence and mode only
+    cf = str(cfg.get("provider", {}).get("credential_file", ""))
+    if cf:
+        if "secrets" in cf.split(os.sep):
+            c.add("FAIL", "credential", "the credential file is under a secrets/ folder (never in the service user's secrets): %s" % cf)
+        elif not os.path.exists(cf):
+            c.add("FAIL", "credential", "the credential file does not exist: %s (the owner supplies it; the Operator stays inactive without it)" % cf)
+        else:
+            st = os.lstat(cf)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                c.add("FAIL", "credential", "must be a regular file, not a link")
+            elif stat.S_IMODE(st.st_mode) != 0o600:
+                c.add("FAIL", "credential", "must be mode 600 (now %o)" % stat.S_IMODE(st.st_mode))
+            elif st.st_uid != os.geteuid():
+                c.add("FAIL", "credential", "must be owned by the operator user")
+            else:
+                c.add("PASS", "credential", "present, mode 600 (presence and mode only; its content is never read)")
+    # budget
+    b = cfg.get("budget", {})
+    bad = []
+    for k in ("max_turns", "max_minutes"):
+        v = b.get(k)
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0:
+            bad.append("budget: %s is required and must be positive" % k)
+    if not any(isinstance(b.get(k), (int, float)) and b.get(k) > 0 for k in ("max_cost_usd", "max_tokens")):
+        bad.append("budget: set at least one of max_cost_usd or max_tokens")
+    if b.get("max_cost_usd") is not None and not all(isinstance(b.get(k), (int, float)) for k in ("price_in_per_mtok", "price_out_per_mtok")):
+        bad.append("budget: a cost cap needs the owner's price_in_per_mtok and price_out_per_mtok (no price list is shipped)")
+    for x in bad:
+        c.add("FAIL", "budget", x)
+    if not bad:
+        c.add("PASS", "budget", "complete (the values are not shown)")
+    host = cfg.get("host", {})
+    if host.get("kind") == "opencode":
+        # no usage adapter exists for any host: no meter, no run, unless the owner names that
+        if b.get("unmetered_ok") is True:
+            c.add("PASS", "meter", "unmetered_ok = true: only max_minutes is enforced by the launcher; the other caps are NOT enforced (recorded in the session header)")
+        else:
+            c.add("FAIL", "meter", "no usage meter exists for the host (none is built): refused, no meter no run. Set unmetered_ok = true only if you accept that max_tokens, max_cost_usd and max_turns are not enforced here")
+    elif host.get("kind"):
+        c.add("FAIL", "host", "the adapter for host kind %r is not built (only opencode)" % host.get("kind"))
+    hc = str(host.get("command", ""))
+    if hc and not (os.path.isfile(hc) and os.access(hc, os.X_OK)):
+        c.add("FAIL", "host", "host command not found or not executable: %s" % hc)
+    elif hc:
+        c.add("PASS", "host", "command present")
+    pf = str(cfg.get("prompt", {}).get("file", ""))
+    if pf and not os.path.isfile(pf):
+        c.add("FAIL", "prompt", "prompt file not found: %s" % pf)
+    elif pf:
+        c.add("PASS", "prompt", "sha256 %s version %s" % (sha_file(pf)[:12], cfg["prompt"].get("version")))
+    # policy: the committed or installed policy must equal what the units generate
+    try:
+        side = a.policy + ".sha256"
+        if os.path.exists(side):
+            want = open(side).read().split()[0]
+        else:
+            want = hashlib.sha256(policy_mod().gen(UNITS_DIR, "/opt/FinnDaemon/lib", FD_HOME).encode() + b"\n").hexdigest()
+        if sha_file(a.policy) == want:
+            c.add("PASS", "policy", "policy.toml matches its generator/recorded hash")
+        else:
+            c.add("FAIL", "policy", "policy.toml differs from the one generated for the installed units (changed or stale): reinstall or regenerate it")
+    except Exception as e:  # noqa: BLE001
+        c.add("FAIL", "policy", "cannot verify policy.toml (%s)" % type(e).__name__)
+    # action log: no audit, no action
+    try:
+        os.makedirs(a.log_dir, exist_ok=True)
+        with open(os.path.join(a.log_dir, "actions.jsonl"), "a"):
+            pass
+        c.add("PASS", "log", "action log writable")
+    except OSError:
+        c.add("FAIL", "log", "the action log folder cannot be created or written: %s (no audit, no action)" % a.log_dir)
+    # Linux: own OS user and the generated sudoers whitelist
+    if sys.platform.startswith("linux") and not a.no_sudo_check:
+        me = os.environ.get("USER") or ""
+        if os.geteuid() == 0 or me == SVC_USER:
+            c.add("FAIL", "user", "run as the Operator's own OS user (finndaemon-sysop), not root or %s" % SVC_USER)
+        else:
+            try:
+                out = subprocess.run(["sudo", "-n", "-l"], capture_output=True, text=True, timeout=10).stdout
+                have = sorted(l.split("NOPASSWD:", 1)[1].strip() for l in out.splitlines() if "NOPASSWD:" in l)
+                want = sorted(l.split("NOPASSWD:", 1)[1].strip() for l in policy_mod().sudoers(policy_mod().load(a.policy), me).splitlines() if "NOPASSWD:" in l)
+                c.add("PASS" if have == want else "FAIL", "sudoers", "whitelist equals the shipped one" if have == want else "sudo whitelist differs from the generated one (compared by command list only)")
+            except Exception:  # noqa: BLE001
+                c.add("FAIL", "sudoers", "cannot read `sudo -n -l`")
+    else:
+        c.add("SKIP", "sudoers", "not checked here (Linux only, or --no-sudo-check)")
+    return c, cfg
+
+
+def log_lines(d):
+    p = os.path.join(d, "actions.jsonl")
+    return open(p).read().splitlines() if os.path.exists(p) else []
+
+
+class Log:
+    def __init__(self, d, session, hdr):
+        self.path, self.session, self.hdr, self.seq = os.path.join(d, "actions.jsonl"), session, hdr, 0
+        lines = log_lines(d)
+        self.prev = hashlib.sha256(lines[-1].encode()).hexdigest() if lines else "0" * 64
+
+    def write(self, event, **kw):
+        self.seq += 1
+        rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": self.session, "seq": self.seq, "prev": self.prev, "event": event}
+        rec.update(self.hdr)
+        rec.update(kw)
+        line = json.dumps(rec, sort_keys=False)
+        fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        with os.fdopen(fd, "a") as f:
+            f.write(line + "\n")
+        self.prev = hashlib.sha256(line.encode()).hexdigest()
+
+
+def verify_log(d):
+    prev, n = "0" * 64, 0
+    for i, line in enumerate(log_lines(d), 1):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            print("FAIL line %d is not JSON" % i)
+            return 1
+        if i > 1 and rec.get("prev") != prev:
+            print("FAIL line %d: the hash chain is broken (an earlier line was edited or removed)" % i)
+            return 1
+        prev, n = hashlib.sha256(line.encode()).hexdigest(), n + 1
+    print("log ok: %d line(s), chain intact" % n)
+    return 0
+
+
+def start(a, cfg):
+    pol = policy_mod()
+    session = "s_" + uuid.uuid4().hex[:8]
+    pf = cfg["prompt"]["file"]
+    hdr = {"mode": a.mode, "prompt_version": str(cfg["prompt"]["version"]), "prompt_sha256": sha_file(pf), "model": cfg["provider"]["model"],
+           "provider": cfg["provider"]["kind"], "host": cfg["host"]["kind"]}
+    log = Log(a.log_dir, session, hdr)
+    log.write("session_start", unmetered_ok=cfg.get("budget", {}).get("unmetered_ok") is True, policy_sha256=sha_file(a.policy),
+              budget_keys=sorted(cfg.get("budget", {})))
+    conf = pol.opencode(pol.load(a.policy), a.config, a.mode)
+    tmp = tempfile.mkdtemp(prefix="s11-")
+    os.chmod(tmp, 0o700)
+    cfgfile = os.path.join(tmp, "opencode.json")
+    with open(cfgfile, "w") as f:
+        json.dump(conf, f)
+    os.chmod(cfgfile, 0o400)
+    print("session %s, mode %s: the host runs with the %s configuration. Unmetered: only max_minutes (%s) is enforced here." % (session, a.mode, a.mode, cfg["budget"]["max_minutes"]))
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "USER")}
+    env["OPENCODE_CONFIG"] = cfgfile
+    reason, rc = "host_exit", 0
+    p = subprocess.Popen([cfg["host"]["command"]], env=env)
+    try:
+        rc = p.wait(timeout=float(cfg["budget"]["max_minutes"]) * 60)
+    except subprocess.TimeoutExpired:
+        p.terminate()
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        reason, rc = "budget_stop", p.returncode
+        log.write("budget_stop", counter="max_minutes")
+        print("budget: max_minutes reached, the host was stopped")
+    finally:
+        try:
+            os.unlink(cfgfile)
+            os.rmdir(tmp)
+        except OSError:
+            pass
+    log.write("session_end", reason=reason, exit=rc)
+    return 0 if reason == "host_exit" and rc == 0 else (1 if reason == "host_exit" else 0)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="server-operator")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for n in ("doctor", "start"):
+        p = sub.add_parser(n)
+        p.add_argument("--config", default=os.path.expanduser("~/.config/server-operator/operator.toml"))
+        p.add_argument("--policy", default=POLICY_DEFAULT)
+        p.add_argument("--log-dir", default=os.path.join(FD_HOME, "log", "operator"))
+        p.add_argument("--no-sudo-check", action="store_true", help="skip the Linux sudoers comparison (tests)")
+        if n == "start":
+            p.add_argument("--mode", required=True, choices=["operate", "setup"], help="always named; there is no default mode")
+    lg = sub.add_parser("log").add_subparsers(dest="sub", required=True)
+    v = lg.add_parser("verify")
+    v.add_argument("--log-dir", default=os.path.join(FD_HOME, "log", "operator"))
+    a = ap.parse_args(argv)
+    if a.cmd == "log":
+        return verify_log(a.log_dir)
+    c, cfg = check_all(a)
+    c.show()
+    if a.cmd == "doctor":
+        return 1 if c.failed else 0
+    if c.failed:
+        print("server-operator: inactive: %d prerequisite(s) missing or wrong (above). The Server runs unchanged without it." % c.failed, file=sys.stderr)
+        return 1
+    return start(a, cfg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

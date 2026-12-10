@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# finndaemon-uninstall: the uninstaller of the macOS mode C install. A thin entry over deploy/uninstall_macos.sh of THIS InfraSetup clone (it is never
+# installed into a prefix: it deletes the prefixes). DRY RUN BY DEFAULT. Usage and every option: finndaemon-uninstall --help
+# Bash 3.2 compatible.
+SELF="$0"; N=0
+while [ -L "$SELF" ]; do
+  N=$((N + 1)); [ "$N" -le 40 ] || { echo "finndaemon-uninstall: too many levels of symbolic links: $0" >&2; exit 1; }
+  L="$(readlink "$SELF")"
+  case "$L" in /*) SELF="$L" ;; *) SELF="$(dirname "$SELF")/$L" ;; esac
+done
+HERE="$(cd "$(dirname "$SELF")" && pwd -P)" || exit 1
+exec "$HERE/../deploy/uninstall_macos.sh" "$@"

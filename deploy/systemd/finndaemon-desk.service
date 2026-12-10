@@ -1,0 +1,57 @@
+# FinnancialDaemon Desk intake (S12: submissions, 127.0.0.1:8706; no model credential, no outbound call)
+# Template: InfraSetup's setup.sh (--include desk) fills the placeholders and installs it as /etc/systemd/system/finndaemon-desk.service.
+# No secrets in this file: the intake reads ONLY $DESK_PG_DSN_INTAKE, loaded from the mode-600 file etc/secrets/desk-intake/pg_intake.dsn (a KEY=VALUE
+# EnvironmentFile; folder 710, owner the service user). It never looks in etc/secrets/desk/ (the run job's credential folder).
+[Unit]
+Description=FinnancialDaemon Desk intake (S12: submissions, 127.0.0.1:8706; no model credential, no outbound call)
+After=network-online.target postgresql.service 
+Wants=network-online.target
+PartOf=finndaemon.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=@SECRETS_DIR@/desk-intake/pg_intake.dsn
+ExecStart=@CODE_DIR@/Desk/.venv/bin/desk --home @FINNDAEMON_HOME@/desk serve
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=finndaemon-desk
+
+# network: loopback only
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# hardening (test with `systemd-analyze security UNIT`)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINNDAEMON_HOME@/desk
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=finndaemon.target

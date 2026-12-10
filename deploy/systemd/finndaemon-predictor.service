@@ -1,0 +1,68 @@
+# FinnancialDaemon Predictor (S14: scores and models; read-only REST, 127.0.0.1:8708)
+# Template: InfraSetup's setup.sh (--include predictor) fills the placeholders and installs it as /etc/systemd/system/finndaemon-predictor.service.
+# This unit is the daemon only (`predictor serve`). Jobs (train, score) are the owner's step: no timer is installed here.
+# No secrets in this file: the program reads its connection string and tokens from mode-600 files under
+# @FINNDAEMON_HOME@/predictor/secrets/ (pg.dsn, hub.token, screener.token; owned by the service user, the folder is the prefix's etc/secrets/predictor).
+[Unit]
+Description=FinnancialDaemon Predictor (advisory scores; 127.0.0.1:8708)
+After=network-online.target postgresql.service finndaemon-registrar-hub.service finndaemon-screener.service
+Wants=network-online.target
+PartOf=finndaemon.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@CODE_DIR@/Predictor/.venv/bin/predictor --home @FINNDAEMON_HOME@/predictor serve
+
+# Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
+# `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.
+Restart=on-failure
+RestartSec=5s
+#RestartSteps=5
+#RestartMaxDelaySec=5min
+
+# Logs go to journald: journalctl -u finndaemon-predictor -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=finndaemon-predictor
+
+# --- network: loopback only (it serves 127.0.0.1 and reads DataFeeder, NewsFeeder and EventHub on this machine, never the Internet)
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# --- hardening (see docs/deploy_ubuntu.md; test with `systemd-analyze security UNIT`)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINNDAEMON_HOME@
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+# MemoryDenyWriteExecute=yes     # try it; some Python wheels need writable+executable memory and then fail to import
+# Resource limits: examples only, size them for your machine, then uncomment.
+#MemoryMax=1G
+#TasksMax=256
+
+[Install]
+WantedBy=finndaemon.target

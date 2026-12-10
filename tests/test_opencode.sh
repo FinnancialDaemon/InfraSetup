@@ -37,7 +37,7 @@ check "WSL_SETUP.md has gates, a dry run first and the secret rule" \
 check "every setup.sh option named in WSL_SETUP.md exists in setup.sh" \
   'for f in $(sed -n "/setup.sh/,/\`\`\`/p;/Do not add/p;/pg-user-cluster/p" "$ROOT/WSL_SETUP.md" | grep -oE -- "--[a-z][a-z-]+" | sort -u); do case "$f" in --token-file|--with-tests|--limit) continue ;; esac; grep -q -- "$f" "$ROOT/setup.sh" || { echo "unknown $f"; exit 1; }; done'
 check "every file WSL_SETUP.md refers to in this repository exists" \
-  'for f in docs/WSL_QUICKSTART.md docs/wsl_ubuntu24.md docs/AGENT_PLAYBOOK.md profiles/README.md profiles/owner/profile.json bin/findaemon; do grep -q "${f%/*}" "$ROOT/WSL_SETUP.md" && [ -e "$ROOT/$f" ] || exit 1; done'
+  'for f in docs/WSL_QUICKSTART.md docs/wsl_ubuntu24.md docs/AGENT_PLAYBOOK.md profiles/README.md profiles/owner/profile.json bin/finndaemon; do grep -q "${f%/*}" "$ROOT/WSL_SETUP.md" && [ -e "$ROOT/$f" ] || exit 1; done'
 check "playbook exists" '[ -s "$ROOT/docs/AGENT_PLAYBOOK.md" ]'
 for g in "GATE" "Rollback" "Failure triage" "must NOT do" "429" "journalctl"; do
   check "playbook mentions: $g" 'grep -q -- "$g" "$ROOT/docs/AGENT_PLAYBOOK.md"'
@@ -85,10 +85,10 @@ assert p["options"]["baseURL"]=="https://llm.example.invalid/v1"
 assert p["options"]["apiKey"].startswith("{file:") and p["options"]["apiKey"].endswith("llm.key}")
 assert p["npm"]=="@ai-sdk/openai-compatible"
 E'
-check "gen: four MCP servers, stdio, absolute venv commands" '"$PY" -I - "$CFG" "$T" <<E
+check "gen: three MCP servers (v2.0: no analysts), stdio, absolute venv commands" '"$PY" -I - "$CFG" "$T" <<E
 import json,sys
 c=json.load(open(sys.argv[1])); t=sys.argv[2]; m=c["mcp"]
-assert sorted(m)==["analysts","datafeeder","eventhub","newsfeeder"], sorted(m)
+assert sorted(m)==["datafeeder","eventhub","newsfeeder"], sorted(m)
 for k,v in m.items():
     assert v["type"]=="local" and v["enabled"] is True
     assert v["command"][0].startswith(t+"/opt/") and v["command"][0].endswith("/.venv/bin/"+k), v["command"][0]
@@ -102,9 +102,6 @@ j=lambda k:" ".join(m[k]["command"])
 assert "/datafeeder/secrets/mcp.token" in j("datafeeder")
 assert "/newsfeeder/secrets/mcp.token" in j("newsfeeder")
 assert "/eventhub/secrets/mcp.token" in j("eventhub")
-a=j("analysts")
-for n in ("datafeeder","newsfeeder","eventhub"):
-    assert "/analysts/secrets/%s.token" % n in a, n
 E'
 check "gen: agents point at agents/*.md and carry models" '"$PY" -I - "$CFG" "$ROOT" <<E
 import json,sys
@@ -133,6 +130,37 @@ assert a["coder"]["permission"]["bash"]["*tokens create*"]=="deny"
 assert a["reviewer"]["permission"]["edit"]=="deny"
 E'
 check "gen: no allow rule for a write path (insert/update/delete psql, sqlite3 without -readonly)" '! grep -Eq "\"(psql|sqlite3)[^\"]*\": \"allow\"" "$CFG" || grep -Eq "\"sqlite3 -readonly \*\": \"allow\"" "$CFG"'
+
+# v2.0 rules (design.md Annex A): no waker and no analysts rules, no analysts MCP, Server services read-only status allowed
+check "gen v2.0: no allow rule mentions waker or analysts (waker/analysts are denied)" '"$PY" -I - "$CFG" <<E
+import json,sys
+a=json.load(open(sys.argv[1]))["agent"]
+for k in ("operator","coder","reviewer","tester","researcher"):
+    b=a[k]["permission"]["bash"]
+    for pat,eff in b.items():
+        if "waker" in pat or "analysts" in pat: assert eff=="deny", (k,pat,eff)
+    assert b["*waker*"]=="deny" and b["analysts *"]=="deny"
+    assert "analysts_*" not in a[k]["tools"]
+c=json.load(open(sys.argv[1])); assert "analysts" not in c["mcp"]
+E'
+check "gen v2.0: waker/analysts words only appear in deny rules or the reserved Desk slots in the file" '! grep -E "\"[^\"]*(waker|analysts)[^\"]*\": \"allow\"" "$CFG"'
+check "gen v2.0: tokens list|audit is no longer an allow rule" '! grep -E "tokens (list|audit)[^\"]*\": \"allow\"" "$CFG"'
+check "gen v2.0: status of screener, registrar-hub and desk allowed; desk run denied; desk runs list|show allowed" '"$PY" -I - "$CFG" <<E
+import json,sys
+b=json.load(open(sys.argv[1]))["agent"]["operator"]["permission"]["bash"]
+for p in ("*screener*status*","*registrar-hub*status*","*desk*status*","*desk runs list*","*desk runs show*"): assert b[p]=="allow", p
+assert b["*desk run"]=="deny" and b["*desk run --*"]=="deny"
+for p in ("*screener config set*","*screener profile set*","*screener profile use*"): assert b[p]=="ask", p
+E'
+check "gen v2.0: the Desk/Operator LLM credential and operator.toml are denied to every maintenance agent (cat, grep, ...)" '"$PY" -I - "$CFG" <<E
+import json,sys
+a=json.load(open(sys.argv[1]))["agent"]
+for k in ("operator","coder","reviewer","tester","researcher"):
+    b=a[k]["permission"]["bash"]
+    assert b["*credential*"]=="deny" and b["*operator.toml*"]=="deny", k
+    assert a[k]["permission"]["read"]["*credential*"]=="deny" and a[k]["permission"]["read"]["*operator.toml"]=="deny", k
+E'
+check "gen v2.0: nothing in the config names waker.token or an analysts token file" '! grep -q "analysts/secrets\|waker.token" "$CFG"'
 
 # idempotent
 cp "$CFG" "$T/cfg.1"
@@ -188,8 +216,14 @@ assert a["analyst"]["permission"]["bash"]["*"]=="deny"      # headless: nothing 
 assert a["counsel"]["permission"]["bash"]["*"]=="deny"
 assert a["analyst"]["mode"]=="subagent" or a["analyst"]["mode"]=="primary"
 E'
-check "gen: wake wrapper written, executable, no secret, uses opencode run --agent analyst" \
-  'W="$T/oc3/run-analyst.sh"; [ -x "$W" ] && grep -q "opencode run --agent analyst" "$W" && ! grep -q "$SECRET" "$W" && bash -n "$W"'
+check "gen v2.0: analyst/counsel slots carry no allow rule for analysts or waker (the toolkit moved under the Desk, the waker is a Workstation part)" '"$PY" -I - "$C3" <<E
+import json,sys
+a=json.load(open(sys.argv[1]))["agent"]
+for k in ("analyst","counsel"):
+    for pat,eff in a[k]["permission"]["bash"].items():
+        if "waker" in pat or "analysts" in pat: assert eff=="deny", (k,pat,eff)
+E'
+check "gen v2.0: no waker launcher is written or advertised (no run-analyst.sh, no waker command in the output)" '[ ! -e "$T/oc3/run-analyst.sh" ] && ! grep -qi "waker launcher\|run-analyst" "$T/out" "$T/err"'
 check "gen: second-provider key not printed" '! grep -rq "$SECRET" "$T/oc3" "$T/out" "$T/err"'
 run_gen "${GENARGS[@]}" --out-dir "$T/oc4" --model-analyst "model-x"
 check "gen: analyst model without prompt file is refused" '[ "$(rc)" != 0 ]'
@@ -212,7 +246,7 @@ check "boot dry-run: shows the apt step with every prerequisite" \
   'for p in git python3 python3-venv curl build-essential jq sqlite3 rsync; do grep -q "apt-get install.*$p" "$T/bout" || exit 1; done'
 check "boot dry-run: shows each sudo line" 'grep -q "sudo apt-get update" "$T/bout" && grep -q "sudo useradd" "$T/bout" && grep -q "sudo npm install -g @opencode/cli@1.2.3" "$T/bout"'
 check "boot dry-run: shows the node step for the npm method" 'grep -q "nodejs" "$T/bout"'
-check "boot dry-run: user creation mirrors deploy/ubuntu.sh" 'grep -q "useradd --system --user-group --home-dir /var/lib/findaemon --no-create-home --shell /usr/sbin/nologin findaemon" "$T/bout"'
+check "boot dry-run: user creation mirrors deploy/ubuntu.sh" 'grep -q "useradd --system --user-group --home-dir /opt/FinnDaemon/var --no-create-home --shell /usr/sbin/nologin finndaemon" "$T/bout"'
 check "boot dry-run: prints the next steps (setup.sh --profile server and the playbook)" 'grep -q "./setup.sh --profile server" "$T/bout" && grep -q "docs/AGENT_PLAYBOOK.md" "$T/bout"'
 check "boot dry-run: creates no file (writes NOTHING secret)" '! grep -qi "token=" "$T/bout"'
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Offline tests for deploy/profile.py (bin/findaemon profile): the CLIs of the feeders and Analysts are stubs that print what the
+# Offline tests for deploy/profile.py (bin/finndaemon profile): the CLIs of the feeders and Analysts are stubs that print what the
 # real ones print and log every call. Nothing real is read or changed. Run: bash tests/test_profile.sh
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-F="$HERE/../bin/findaemon"
+F="$HERE/../bin/finndaemon"
 T="$(mktemp -d "${TMPDIR:-/tmp}/proftest.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 T="$(cd "$T" && pwd -P)"   # no double slash or symlink: the paths are compared as text
 pass=0; fail=0
@@ -174,7 +174,7 @@ fresh; SETTING_KEYS="$KEYS" run apply "$S" > "$T/dry" 2>&1; rc=$?
 check "shipped profile: a dry run works and changes nothing" '[ $rc -eq 0 ] && [ -z "$(changes)" ]'
 check "shipped profile: the Registrar rules state a provenance rule for each of the three origins, and the gate counts the Analyst's ideas only" \
   'python3 -c '\''import json,sys; d=sys.argv[1]; r=json.load(open(d+"/rules.json")); g=json.load(open(d+"/gate.json")); assert r["provenance_required"]=={"analyst":[],"user":[],"earnings_filter":[]}, r; assert g["scope"]=={"origins":["analyst"]}, g'\'' "$S/registrar"'
-check "the setup never applies a profile by itself" '! grep -q -E "profile\.py|findaemon\"? profile apply" "$HERE/../setup.sh" "$HERE/../bootstrap.sh"'
+check "the setup never applies a profile by itself" '! grep -q -E "profile\.py|finndaemon\"? profile apply" "$HERE/../setup.sh" "$HERE/../bootstrap.sh"'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

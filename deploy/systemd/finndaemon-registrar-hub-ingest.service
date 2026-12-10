@@ -1,0 +1,41 @@
+# FinnancialDaemon Registrar-Hub job: ingest the Desk's filing outbox
+# Started by finndaemon-registrar-hub-ingest.timer (or by hand). No daemon, no loop. Installed by setup.sh only with its calendar.
+[Unit]
+Description=FinnancialDaemon Registrar-Hub job: ingest the Desk's filing outbox
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=REGISTRAR_HOME=@FINNDAEMON_HOME@/registrar-hub
+ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub ingest --desk @FINNDAEMON_HOME@/desk
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=finndaemon-registrar-hub-ingest
+IPAddressDeny=any
+IPAddressAllow=localhost
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINNDAEMON_HOME@/registrar-hub @FINNDAEMON_HOME@/desk/receipts
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077

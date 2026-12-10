@@ -1,0 +1,56 @@
+# FinnancialDaemon Registrar-Hub (S13: read API, 127.0.0.1:8707)
+# Template: InfraSetup's setup.sh (--include hub) fills the placeholders and installs it as /etc/systemd/system/finndaemon-registrar-hub.service.
+# No secrets in this file: the program reads its connection strings and tokens from mode-600 files under @FINNDAEMON_HOME@/registrar-hub/secrets/.
+[Unit]
+Description=FinnancialDaemon Registrar-Hub (S13: read API, 127.0.0.1:8707)
+After=network-online.target postgresql.service finndaemon-eventhub.service
+Wants=network-online.target
+PartOf=finndaemon.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=REGISTRAR_HOME=@FINNDAEMON_HOME@/registrar-hub
+ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub serve
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=finndaemon-registrar-hub
+
+# network: loopback only
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# hardening (test with `systemd-analyze security UNIT`)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths=@FINNDAEMON_HOME@/registrar-hub
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=finndaemon.target

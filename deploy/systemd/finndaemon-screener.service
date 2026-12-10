@@ -1,12 +1,13 @@
-# FinnancialDaemon DataFeeder (prices, 127.0.0.1:8703)
-# Template: setup.sh --systemd fills the placeholders and installs it as /etc/systemd/system/findaemon-datafeeder.service.
-# No secrets in this file: the program reads its token and database connection from mode-600 files under
-# @FINDAEMON_HOME@/<project>/secrets/ (owned by the service user, directory mode 700).
+# FinnancialDaemon Screener (S5: ideas, grades, drops; read-only REST, 127.0.0.1:8705)
+# Template: InfraSetup's setup.sh (--include screener) fills the placeholders and installs it as /etc/systemd/system/finndaemon-screener.service.
+# This unit is the daemon only (`screener serve`). The jobs run, grade and drop are separate units started by timers.
+# No secrets in this file: the program reads its connection string and tokens from mode-600 files under
+# @FINNDAEMON_HOME@/screener/secrets/ (owned by the service user, directory mode 700).
 [Unit]
-Description=FinnancialDaemon DataFeeder (prices, 127.0.0.1:8703)
-After=network-online.target postgresql.service findaemon-eventhub.service
+Description=FinnancialDaemon Screener (ideas, grades, drops; 127.0.0.1:8705)
+After=network-online.target postgresql.service finndaemon-eventhub.service finndaemon-datafeeder.service
 Wants=network-online.target
-PartOf=findaemon.target
+PartOf=finndaemon.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -14,11 +15,11 @@ StartLimitBurst=5
 Type=simple
 User=@USER@
 Group=@USER@
-WorkingDirectory=@FINDAEMON_HOME@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=@CODE_DIR@/DataFeeder/.venv/bin/datafeeder --home @FINDAEMON_HOME@/datafeeder run
+ExecStart=@CODE_DIR@/Screener/.venv/bin/screener --home @FINNDAEMON_HOME@/screener serve
 
 # Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
 # `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.
@@ -27,21 +28,21 @@ RestartSec=5s
 #RestartSteps=5
 #RestartMaxDelaySec=5min
 
-# Logs go to journald: journalctl -u findaemon-datafeeder -f
+# Logs go to journald: journalctl -u finndaemon-screener -f
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-datafeeder
+SyslogIdentifier=finndaemon-screener
 
-# --- network: left open on purpose: it fetches prices from the providers YOU enabled (domain allow-list is enforced by the program), so only the loopback API is local
-#IPAddressDeny=any
-#IPAddressAllow=localhost
+# --- network: loopback only (it serves 127.0.0.1 and reads DataFeeder, NewsFeeder and EventHub on this machine, never the Internet)
+IPAddressDeny=any
+IPAddressAllow=localhost
 
 # --- hardening (see docs/deploy_ubuntu.md; test with `systemd-analyze security UNIT`)
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@
+ReadWritePaths=@FINNDAEMON_HOME@
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -64,4 +65,4 @@ UMask=0077
 #TasksMax=256
 
 [Install]
-WantedBy=findaemon.target
+WantedBy=finndaemon.target

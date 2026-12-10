@@ -1,7 +1,0 @@
-# Groups the FinnancialDaemon services: systemctl start|stop|restart findaemon.target
-[Unit]
-Description=FinnancialDaemon services (EventHub, DataFeeder, NewsFeeder, Analysts waker)
-Wants=findaemon-eventhub.service findaemon-datafeeder.service findaemon-newsfeeder.service findaemon-waker.service
-
-[Install]
-WantedBy=multi-user.target

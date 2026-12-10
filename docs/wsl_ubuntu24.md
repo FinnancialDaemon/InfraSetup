@@ -17,7 +17,7 @@ A user-level install (the `wsl` profile of `setup.sh`): no service account, no s
 
 ## 1. systemd (recommended, optional)
 
-systemd is what makes `systemctl`, `service` and cron behave like on a server. WSL starts it only if **you** say so. `setup.sh` and `bin/findaemon check` only report it; they never edit `/etc/wsl.conf`.
+systemd is what makes `systemctl`, `service` and cron behave like on a server. WSL starts it only if **you** say so. `setup.sh` and `bin/finndaemon check` only report it; they never edit `/etc/wsl.conf`.
 
 ```
 cat /etc/wsl.conf            # look first
@@ -46,14 +46,14 @@ wsl.exe -d Ubuntu -- /home/YOU/.analysts/bin/daily_after_close.sh
 Nothing starts PostgreSQL at boot, login, or from a job. You start it when you work:
 
 ```
-bin/findaemon pg start      # sudo pg_ctlcluster 16 main start (or sudo service postgresql start); says it needs sudo, prints the command
-bin/findaemon pg status
-bin/findaemon pg stop
+bin/finndaemon pg start      # sudo pg_ctlcluster 16 main start (or sudo service postgresql start); says it needs sudo, prints the command
+bin/finndaemon pg status
+bin/finndaemon pg stop
 ```
-Backends (detected, or `--backend`): a Debian cluster (`pg_ctlcluster`), `service`, `systemctl start` (never `enable`), or a cluster you own: `bin/findaemon pg init` makes `~/.pgdata`
+Backends (detected, or `--backend`): a Debian cluster (`pg_ctlcluster`), `service`, `systemctl start` (never `enable`), or a cluster you own: `bin/finndaemon pg init` makes `~/.pgdata`
 (socket in `~/.pgsock`, localhost only) and then start/stop need **no sudo**. `setup.sh --pg-user-cluster` selects it. Details: README, *PostgreSQL on demand*.
 
-Two limits of that cluster. (1) **Port**: it listens on `localhost:5432` by default; when a system PostgreSQL already answers there the installer refuses with a message, and `--pg-port 5433` (any free port) moves the cluster; the port is passed to the DSNs, the role creation, `launchers.env` (`PGHOST`/`PGPORT`) and `bin/findaemon check`. Whether the cluster runs is asked on its own socket, never on TCP. (2) **Socket path length**: a unix socket path must stay under 100 characters, so `~/.pgsock/.s.PGSQL.5432` needs a short enough home; a long one is refused with a clear message and `--pg-sock-dir DIR` (e.g. `/tmp/pg-me`) chooses another folder.
+Two limits of that cluster. (1) **Port**: it listens on `localhost:5432` by default; when a system PostgreSQL already answers there the installer refuses with a message, and `--pg-port 5433` (any free port) moves the cluster; the port is passed to the DSNs, the role creation, `launchers.env` (`PGHOST`/`PGPORT`) and `bin/finndaemon check`. Whether the cluster runs is asked on its own socket, never on TCP. (2) **Socket path length**: a unix socket path must stay under 100 characters, so `~/.pgsock/.s.PGSQL.5432` needs a short enough home; a long one is refused with a clear message and `--pg-sock-dir DIR` (e.g. `/tmp/pg-me`) chooses another folder.
 
 ## 4. Install, step by step
 
@@ -66,7 +66,7 @@ What the `wsl` profile does, in order, each sudo step listed and asked first (`-
 
 1. apt: `ca-certificates curl gnupg git python3 python3.12 python3.12-venv cron`, and with `--postgres install` `postgresql-16 postgresql-client-16` (the Ubuntu 24.04 archive's
    own version; `--pg-version 17` adds the PGDG repository, shown and approved). No `libpq-dev`: the Registrar's pinned `psycopg[binary]` carries its own client library.
-2. PostgreSQL is stopped again after apt installs it (and, with systemd, disabled at boot) unless you pass `--postgres-boot`; it is started once for the roles by `bin/findaemon pg start`.
+2. PostgreSQL is stopped again after apt installs it (and, with systemd, disabled at boot) unless you pass `--postgres-boot`; it is started once for the roles by `bin/finndaemon pg start`.
    For the Registrar's role script the installer also creates a PostgreSQL **SUPERUSER** role named after **you** (shown in the plan; peer authentication over the local socket, no password). It is **permanent**: the installer never removes or narrows it. Skip it by not installing the Registrar, or use `--pg-user-cluster` (your own cluster, no system role). Afterwards narrow it with `sudo -u postgres psql -c 'ALTER ROLE <you> NOSUPERUSER'` or drop it with `sudo -u postgres psql -c 'DROP ROLE <you>'` (a later run of the installer creates it again while the Registrar is installed).
    When PostgreSQL was already installed (not made by this run) its boot behaviour is left untouched: nothing is stopped or disabled.
 3. The feeders, EventHub, Analysts, Registrar and trading, each by its own `install.sh`/`setup.sh`; tokens by each owner's own CLI, mode 600, never printed.
@@ -83,11 +83,11 @@ Every repository (this one, DataFeeder, NewsFeeder, EventHub, Analysts, Registra
 *.py text eol=lf
 *.md text
 ```
-(added 2026-11-25). If a checkout already has CRLF, re-clone it. `bin/findaemon check` names the checkouts that lack `eol=lf`.
+(added 2026-11-25). If a checkout already has CRLF, re-clone it. `bin/finndaemon check` names the checkouts that lack `eol=lf`.
 
 ## 6. Reaching the services
 
-Everything listens on `127.0.0.1` (8701 news, 8703 data, 8704 events). Windows reaches them on `localhost` by default (`localhostForwarding`, on by default; the `.wslconfig` of Windows can change it). `findaemon check` warns when `localhost` does not resolve.
+Everything listens on `127.0.0.1` (8701 news, 8703 data, 8704 events). Windows reaches them on `localhost` by default (`localhostForwarding`, on by default; the `.wslconfig` of Windows can change it). `finndaemon check` warns when `localhost` does not resolve.
 
 ## 7. Your own decisions (never installed for you)
 

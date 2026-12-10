@@ -1,0 +1,15 @@
+# Stack manifest: which repository and which branch each component is installed from (macOS mode C; design.md 4.14, v2.1).
+# One component per line:  COMPONENT  REPOSITORY-URL  BRANCH   (whitespace separated; # starts a comment).
+# This file is yours to edit. `setup.sh --mode C --manifest PATH` (macOS) reads another file instead; nothing is cloned in a dry run.
+# Registrar serves both the Registrar-Hub (plane hub, Server part) and your personal Registrar (Workstation part): one checkout.
+# DataFeeder, NewsFeeder, EventHub and Screener sit on v2.1-token-flags until it is merged (then back to main).
+# Analysts carries the Operator tools (`finn`). The Proxy is cloned only when you pass --include proxy.
+DataFeeder   https://github.com/FinnancialDaemon/DataFeeder.git   v2.1-token-flags
+NewsFeeder   https://github.com/FinnancialDaemon/NewsFeeder.git   v2.1-token-flags
+EventHub     https://github.com/FinnancialDaemon/EventHub.git     v2.1-token-flags
+Screener     https://github.com/FinnancialDaemon/Screener.git     v2.1-token-flags
+Registrar    https://github.com/FinnancialDaemon/Registrar.git    v2.1-hub-rules
+Desk         https://github.com/FinnancialDaemon/Desk.git         v2.1-hosts
+Predictor    https://github.com/FinnancialDaemon/Predictor.git    build-predictor
+Proxy        https://github.com/FinnancialDaemon/Proxy.git        v2.1-proxy
+Analysts     https://github.com/FinnancialDaemon/Analysts.git     v2.1-operator-tools

@@ -17,7 +17,7 @@ OpenAI-compatible endpoint. The endpoint URL, the key file and every model name 
   [--model-coder N --model-reviewer N --model-tester N --model-researcher N]      # omitted: the operator's model, shown in the summary
   [--model-analyst N --analyst-prompt <Analysts repo file>]                       # slots reserved for the Analysts repo's files
   [--model-counsel N --counsel-prompt <file> --provider2-id ID --endpoint2-url URL --key2-file FILE]   # Counsel from another vendor
-  [--code-dir /opt/findaemon --data-home /var/lib/findaemon --instance NAME --out-dir DIR]
+  [--code-dir /opt/FinnDaemon/lib --data-home /opt/FinnDaemon/var --instance NAME --out-dir DIR]
 ```
 Run it again without `--dry-run` to write `<data-home>/opencode/opencode.json` (mode 600). `setup.sh --register-opencode` calls it.
 The file holds `{file:/path/to/key}` only. The generator checks that the key file exists and is mode 600 and never opens it.
@@ -26,9 +26,9 @@ An existing config is compared with a hash saved next to it: untouched files are
 ## What is in the config
 
 - `provider.<id>`: `@ai-sdk/openai-compatible`, `options.baseURL`, `options.apiKey = {file:...}`, one model entry per name used.
-- `mcp`: four **read-only** local stdio servers with absolute venv paths and token FILES (the same ones each project documents):
-  `datafeeder mcp`, `newsfeeder mcp`, `eventhub mcp` (each `<home>/secrets/mcp.token`, scope read) and `analysts mcp`
-  (`<analysts home>/secrets/{datafeeder,newsfeeder,eventhub}.token`). `waker.token` is the waker's alone and is never put here.
+- `mcp`: three **read-only** local stdio servers with absolute venv paths and token FILES (the same ones each project documents):
+  `datafeeder mcp`, `newsfeeder mcp`, `eventhub mcp` (each `<home>/secrets/mcp.token`, scope read). No `analysts mcp` and no
+  `waker.token` (v2.0: the toolkit moved under the Desk, the waker is a Workstation part).
   MCP tools are off globally and switched on per agent (`tools`): operator (and the reserved analyst/counsel) get them; coder, reviewer, tester, researcher do not.
 - `agent`: the five maintenance agents with `prompt: {file:.../agents/<name>.md}`, a `model` slot each, and `permission` per the matrix:
   the Operator asks for anything not listed and for every politics command and `sudo`; the others deny everything not allowed
@@ -40,22 +40,14 @@ An existing config is compared with a hash saved next to it: untouched files are
 
 The config is a project config: start OpenCode in its folder, as an account that can read the token files (normally the service user):
 ```
-sudo -u findaemon -H env -C /var/lib/findaemon/opencode opencode
+sudo -u finndaemon -H env -C /opt/FinnDaemon/var/opencode opencode
 ```
 The Operator is the primary agent (`default_agent`); it calls the other four as subagents.
 
-## Launcher for the waker
+## No waker launcher (v2.0)
 
-With an analyst slot the generator also writes `<out-dir>/run-analyst.sh` (mode 700, no secret). It `cd`s to the config folder, points OpenCode's
-state at `<out-dir>/state` (writable under the waker unit), reads the wake prompt from stdin (the waker's contract) and runs:
-```
-opencode run --agent analyst "<prompt>"
-```
-Register it (the person's decision, as the service user):
-```
-/opt/findaemon/Analysts/.venv/bin/analysts --home /var/lib/findaemon/analysts waker launcher set -- /var/lib/findaemon/opencode/run-analyst.sh
-```
-`opencode` must be on the service user's PATH (npm global install) and the unit's `ProtectHome=yes` hides home directories.
+The waker is a Workstation component in blueprint v2.0, so the generator writes no `run-analyst.sh` and no waker or `analysts` allow rule. The
+optional analyst and counsel slots are read-only (MCP read tools, no shell); the Desk (S12) runs the Analyst and Counsel roles itself.
 
 ## OpenCode install (what the docs say, read 2026-11-10)
 

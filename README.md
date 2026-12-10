@@ -22,51 +22,57 @@ This system predicts and analyses; real orders are placed manually. Nothing here
 ./setup.sh --help          # all options (for a scripted, no-questions run: --yes plus the options)
 ```
 
-## Run it: `bin/findaemon`
+## Install modes (v2.1)
+
+`./setup.sh --mode A|B|C --backup-dir DIR --token-ttl 30d` (`--token-ttl D` is required, no default, 1d to 90d: every token the installer creates gets it as `--ttl D`; always `--dry-run` first): **A** server in `/opt/FinnDaemon-<version>` with three OS users and units linked from `share/`; **B** workstation in `$HOME/FinnDaemon`, no sudo; **C** both on one machine (sudo once). `--profile server|workstation|full` is an alias for one release. Every prefix has `bin lib share etc var`, secrets in `etc/secrets/<component>/`. Old homes are never moved: a printed plan gives the backup, copy and verify commands. `./setup.sh upgrade --mode A` and `rollback` move the `/opt/FinnDaemon` symlink. The command is now `finndaemon` (`findaemon` warns and forwards). Tests: `bash tests/test_modes.sh`. Nothing here has run on a real host.
+
+**macOS, mode C (this Mac as Server and Workstation):** `./setup.sh --mode C --dry-run --backup-dir DIR --token-ttl 30d` prints the whole plan, the stack manifest (`share/stack.manifest`, `--manifest PATH`) and the preflight; the owner's runbook is `docs/macos_setup.md` (preflight `bin/finndaemon doctor --mode C`, supervisor `bin/finndaemon --prefix /opt/FinnDaemon start|stop|status|check|logs`, smoke test `deploy/smoke_macos.sh`). Prepared and tested against stubs only (`bash tests/test_macos.sh`).
+
+## Run it: `bin/finndaemon`
 
 One command to start, stop and check everything that is installed:
 
 ```
-bin/findaemon status            # state and health of events, data, news, waker (says when it is paused: it then launches nothing), plus the Registrar's `registrar doctor` verdict if installed (exit 1 if something is down or the doctor FAILs)
-bin/findaemon start             # in order: events, data, news, waker      (also: start data news)
-bin/findaemon stop              # reverse order; verifies each one is gone, also daemons started another way
-bin/findaemon restart [SERVICE...]     bin/findaemon --dry-run start      # print the steps, change nothing
-bin/findaemon pg start|stop|status     # PostgreSQL on demand (below); nothing else ever starts it
-bin/findaemon profile apply DIR   # saved settings (profiles/README.md): dry run unless --yes; never applied by setup
+bin/finndaemon status            # state and health of events, data, news, waker (says when it is paused: it then launches nothing), plus the Registrar's `registrar doctor` verdict if installed (exit 1 if something is down or the doctor FAILs)
+bin/finndaemon start             # in order: events, data, news, waker      (also: start data news)
+bin/finndaemon stop              # reverse order; verifies each one is gone, also daemons started another way
+bin/finndaemon restart [SERVICE...]     bin/finndaemon --dry-run start      # print the steps, change nothing
+bin/finndaemon pg start|stop|status     # PostgreSQL on demand (below); nothing else ever starts it
+bin/finndaemon profile apply DIR   # saved settings (profiles/README.md): dry run unless --yes; never applied by setup
 ```
 
-On a workstation it runs each project's own CLI (`agentic_trading/bin/trading start|stop`, `analysts waker start|stop`; no sudo); where the `findaemon-*` systemd units are
+On a workstation it runs each project's own CLI (`agentic_trading/bin/trading start|stop`, `analysts waker start|stop`; no sudo); where the `finndaemon-*` systemd units are
 installed it uses `sudo systemctl` instead (each command printed first). `all` is events, data, news and the waker: the trading engine is frozen and is started only if you
-name `engine`. The Registrar has no daemon: start/stop/restart never touch it (naming it prints a note); `status` shows a `doctor ok|WARN|FAIL` row. The waker is started only when you have already set a launcher and a rule; otherwise it is reported as "not configured", never as a failure. Tests: `bash tests/test_findaemon.sh`.
+name `engine`. The Registrar has no daemon: start/stop/restart never touch it (naming it prints a note); `status` shows a `doctor ok|WARN|FAIL` row. The waker is started only when you have already set a launcher and a rule; otherwise it is reported as "not configured", never as a failure. Tests: `bash tests/test_finndaemon.sh`.
 
 ## Real run: everything installed, configured and in operation
 
 ```
 ./setup.sh --postgres existing --pg-host localhost --pg-user ME --pg-admin-user ME --operate \
   --suggested-tickers --registrar-seed-examples --first-run          # or --symbols AAPL,MSFT / --tickers-file FILE
-bin/findaemon status      # services with instance and port, then the operational check
-bin/findaemon check       # the check alone: PASS / WARN / FAIL / SKIP, exit 1 only on FAIL
+bin/finndaemon status      # services with instance and port, then the operational check
+bin/finndaemon check       # the check alone: PASS / WARN / FAIL / SKIP, exit 1 only on FAIL
 ```
 
-- **One instance.** `bin/trading start data` (so `bin/findaemon`) serves the trading instance, `paper`; the feeders' CLIs default to a separate store, `default`. Setup therefore passes the same `--instance` (`--feeder-instance`, default = `--instance`; on the server path the units run `default`) to every feeder `setup.sh`, token call and history command. `status` prints each daemon's instance and port and warns when a CLI default differs from the instance its daemon serves.
+- **One instance.** `bin/trading start data` (so `bin/finndaemon`) serves the trading instance, `paper`; the feeders' CLIs default to a separate store, `default`. Setup therefore passes the same `--instance` (`--feeder-instance`, default = `--instance`; on the server path the units run `default`) to every feeder `setup.sh`, token call and history command. `status` prints each daemon's instance and port and warns when a CLI default differs from the instance its daemon serves.
 - **History** (`--symbols`, `--suggested-tickers`, `--tickers-file`): stock history comes only from the `cboe` adapter (the Yahoo adapter serves futures only and is never enabled). In this order: `domains allow cdn-api.cboe.com`, `providers enable cboe --interval 86400 --backfill-days 3300` (about 9 years), the lists, `collect once`; then `collect backfill` for each symbol whose history is shorter than the window, with the daemon stopped around it (it needs the single writer lock) and started again. `--history-days N` changes the window. Cboe covers US-listed stocks and ETFs only (no indexes, futures, OTC ADRs, non-US data): a symbol it refuses is reported and skipped, the install goes on.
 - **Starter ticker groups** (EXAMPLE, NOT A RECOMMENDATION: by size and liquidity, survivorship bias): `energy_power`, `oil_gas`, `semis`, `tech`, `consumer`, `health`, `pharma`, `autos`, `industrials`, `etfs`, `indices`. The wizard offers them (skip, accept all, pick groups, edit; Enter = skip adopts nothing); unattended: `--suggested-tickers`, or your own `--tickers-file` (`name: SYM SYM` lines). `tech` includes ANT (Anthropic), not listed yet: until it lists Cboe answers 403, the error is reported and skipped, and the daemon's scan level retries on its own interval, so history arrives after the listing (the first fetch uses the provider backfill window). Not available from the Cboe adapter, need another provider: IBDRY (Iberdrola), USTECH (US Tech 100), NDX. The `indices` group holds `_VIX`: Cboe serves the volatility index under that name, and symbols with digits such as `_VIX3M` are refused by the feeder's rule. USTECH, NDX and IBDRY remain unavailable. `etfs` and `indices` stay out of `universe.txt`, like the benchmark. Each group becomes a DataFeeder list assigned to the `scan` level (`lists create`, `lists add`, `lists set-level NAME scan`).
 - **Registrar** (`--registrar-seed-examples`, EXAMPLE politics, stored only where none exists, never overwritten): `<registrar home>/config/universe.txt` (the stock groups, or what DataFeeder holds, minus the benchmark; `etfs` is not part of it), `predictor.json` (copy of its example), `rules.json` stored with `registrar rules add --from`, and the example gate with `registrar gate set --from examples/gate_example.json`, before any outcome. `--first-run` (opt-in): `predictor replay` null_random and rule_v0 over 2018-01-01..2024-12-31 (the 2025 holdout stays sealed), `walkforward`, `report`, under `<registrar home>/out`: a research hint, not evidence. `--registrar-home DIR` for a Registrar set up elsewhere (the default is now `~/.registrar`).
-- **Operation**: `--operate` starts once at the end with `bin/findaemon start all` (events, data, news, waker; the waker only if you configured a launcher and a rule; the engine stays off), then runs `bin/findaemon check`. What needs your decision (waker, news sources, rules, gate) is reported "not configured (needs your decision)", never invented. `--no-check` skips the check.
+- **Operation**: `--operate` starts once at the end with `bin/finndaemon start all` (events, data, news, waker; the waker only if you configured a launcher and a rule; the engine stays off), then runs `bin/finndaemon check`. What needs your decision (waker, news sources, rules, gate) is reported "not configured (needs your decision)", never invented. `--no-check` skips the check.
 
 ## Ubuntu server (22.04 / 24.04)
 
 For a server (systemd system units, a dedicated non-login account, local PostgreSQL + TimescaleDB, nightly backups) use the server path:
 
 ```
-./setup.sh --profile server --backup-dir /srv/findaemon-backup --dry-run     # read every sudo/apt/systemd step, then run without --dry-run
+./setup.sh --profile server --backup-dir /srv/finndaemon-backup --token-ttl 30d --dry-run     # read every sudo/apt/systemd step, then run without --dry-run
 ./setup.sh --verify                                                          # services, health, roles, Postgres + Timescale test suites on <db>_test
 ./setup.sh uninstall                                                         # stop + disable the units, remove their files; data and backups are never touched
 ```
 
-`--profile server` = `--server` + PostgreSQL and TimescaleDB installed here (PGDG and Timescale apt repositories, shown and approved) + all six projects + systemd (enabled and started) +
+`--profile server` = `--server` + PostgreSQL and TimescaleDB installed here (PGDG and Timescale apt repositories, shown and approved) + the Server projects only (DataFeeder, NewsFeeder, EventHub; since the install profiles, the Analysts, Registrar and trading need `--include`, see Install profiles below) + systemd (enabled and started) +
 backups + a final verify. Roles come from the feeders' own `scripts/create_pg_role.sql` (least privilege, one per feeder, passwords typed at psql's hidden prompt, DSN files mode 600), the code
-goes to `/opt/findaemon`, data to `/var/lib/findaemon` (owner `findaemon`, secrets 700). Every `sudo` step is listed first and runs only on approval (`--yes` alone is refused; `--approve-sudo`
+goes to `/opt/FinnDaemon/lib`, data to `/opt/FinnDaemon/var` (owner `finndaemon`, secrets 700). Every `sudo` step is listed first and runs only on approval (`--yes` alone is refused; `--approve-sudo`
 after you read the dry run). No default is adopted: backup directory, off-box command (`--offbox-cmd`), scan time (`--scan-calendar`), token-expiry window (`--token-check-days`) and the OpenCode
 endpoint/key/models (`--register-opencode --oc ...`) are yours. **No Claude Code on the server**: it is never called or required there; OpenCode config comes from `deploy/opencode/`.
 
@@ -76,38 +82,50 @@ endpoint/key/models (`--register-opencode --oc ...`) are yours. **No Claude Code
 - `docs/role_separation.md`: design (not approved, not built) for separating agents from services by Unix identity
 - `deploy/`: `systemd/` templates, `backup.sh`, `restore.sh`, `verify.sh`, `tokencheck.sh`, helpers, `opencode/` generator
 
+## Install profiles: `--profile server | workstation | full`
+
+An **install profile** says WHICH components one run installs. It is not the `profiles/` folder, which holds a person's **saved settings** (`bin/finndaemon profile apply`, never applied by `setup.sh`). Always `--dry-run` first: it lists exactly what would happen, including what is not built.
+
+| Profile | Where | Installs | Needs |
+|---|---|---|---|
+| `--profile server` | Ubuntu server, sudo (each step asked) | PostgreSQL (+TimescaleDB), DataFeeder 8703, NewsFeeder 8701, EventHub 8704, service account, systemd units, backups, verify. **No Analysts, Registrar or trading** (Workstation components; `--include analysts\|registrar\|trading` adds them on purpose) | `--backup-dir` |
+| `--profile workstation` | the person's own machine, no sudo | Analysts, Registrar (PostgreSQL via `--postgres existing\|install`; install only on macOS), a PRIVATE EventHub (instance `local`, 127.0.0.1:8714, home `~/.eventhub-local`, `--local-hub-home`), launchers, links, Operator workspace. The Server's token commands are printed for its owner, never run | a Server on this machine (Mode L) |
+| `--profile full` | one machine, loopback (Mode L, no Proxy, no systemd) | the feeders and public EventHub 8704 plus everything of `workstation` | as above |
+
+Stages: 1 prerequisites and checkouts, 2 components, 3 tokens (never printed), 4 Verification (`./setup.sh --profile workstation --verify`; `--dry-run` lists the checks; a token file that is not mode 600 fails). **Not built, said in every plan:** Screener (S5), Proxy (S6, Remote mode), Server Operator (S11) and the onboarding script; the Workstation containers (`finn-workstation`, `finn-pg`, `compose.workstation.yml`: the native install is a development convenience); the Registrar publishing to the private hub. Details: `Blueprints/docs/install-profiles.md`. Test: `bash tests/test_install_profiles.sh`. `--profile wsl` is unchanged (a user-level WSL install of the old whole stack).
+
 ## WSL Ubuntu 24.04
 
 `./setup.sh --profile wsl` (chosen automatically, and said, when WSL is detected and you named no profile) is a **user-level** install, not a server: no service account, no systemd units, homes under `$HOME`
 (`~/.findaemon`, `~/.analysts`, `~/.registrar`, `~/.trading`), apt prerequisites through the same listed-then-approved sudo plan (`python3.12 python3.12-venv git curl cron`, plus `postgresql-16 postgresql-client-16` with `--postgres install`;
 no `libpq-dev`, the Registrar's `psycopg[binary]` is self-contained). WSL is read from `/proc/version`; systemd is probed (`/run/systemd/system`), not assumed absent; without it `service` is the fallback for PostgreSQL and cron.
-`/etc/wsl.conf` is **never** edited: the fix (`[boot]` `systemd=true`, then `wsl.exe --shutdown`) is printed. Folders under `/mnt/` are refused. Checks (`deploy/wslcheck.sh`, also rows of `bin/findaemon check`): systemd, `/mnt` paths, cron running, CRLF in installed scripts,
+`/etc/wsl.conf` is **never** edited: the fix (`[boot]` `systemd=true`, then `wsl.exe --shutdown`) is printed. Folders under `/mnt/` are refused. Checks (`deploy/wslcheck.sh`, also rows of `bin/finndaemon check`): systemd, `/mnt` paths, cron running, CRLF in installed scripts,
 the cron-vs-stopped-VM caveat with the Windows Task Scheduler alternative (`wsl.exe -d Ubuntu -- <script>`), localhost. Step by step, and what is **not** verified: `docs/wsl_ubuntu24.md`. **Not run on a real WSL.**
 `--server` on WSL still means the old server path, only when you ask for it.
 
-Line endings: this repository has a `.gitattributes` (`*.sh text eol=lf`, `*.py text eol=lf`, `*.md text`). DataFeeder, NewsFeeder, EventHub, Analysts, Registrar and agentic_trading carry the same file; `bin/findaemon check` lists the checkouts without it.
+Line endings: this repository has a `.gitattributes` (`*.sh text eol=lf`, `*.py text eol=lf`, `*.md text`). DataFeeder, NewsFeeder, EventHub, Analysts, Registrar and agentic_trading carry the same file; `bin/finndaemon check` lists the checkouts without it.
 
 ## PostgreSQL on demand
 
 PostgreSQL is **not** started at boot or login, and no job ever starts it. You start it when you work:
 
 ```
-bin/findaemon pg start | stop | status | wait | init | detect | version | running      [--pg-version N] [--backend NAME] [--port N] [--sock-dir DIR] [--dry-run]   (--dry-run may also precede `pg`)
+bin/finndaemon pg start | stop | status | wait | init | detect | version | running      [--pg-version N] [--backend NAME] [--port N] [--sock-dir DIR] [--dry-run]   (--dry-run may also precede `pg`)
 ```
 Backend detection (`deploy/pgdemand.sh`): a cluster you own (`~/.pgdata`, made by `pg init`, socket in `~/.pgsock`, `pg_ctl`, no sudo) first; macOS Homebrew `pg_ctl -D $(brew --prefix)/var/postgresql@N -l <log> start` (no sudo, no `brew services`);
 Debian/Ubuntu/WSL `sudo pg_ctlcluster N main start` (works with or without systemd; the meta unit `postgresql` would stay "active (exited)" after a manual stop, so it is not preferred), else `sudo service postgresql start`, else `sudo systemctl start postgresql`. **Never `enable`.**
 Where sudo is needed the helper says so and prints the command first. The default version is what the OS archive ships (16 on Ubuntu 24.04); `--pg-version 17` installs from PGDG when asked.
 `setup.sh` follows it: Homebrew installs start through the helper (not `brew services`), the Ubuntu server profile restarts PostgreSQL for the roles but no longer enables it at boot (and says that units needing it fail after a reboot until you start it).
-`--postgres-boot` keeps the old at-boot behaviour (`systemctl enable postgresql` / `brew services start`). `bin/findaemon check` has a `postgres` row (WARN with the start command when stopped, never a failure); `daily_after_close.sh` says so and exits non-zero when Postgres is down instead of starting it.
-`--pg-user-cluster` (wsl profile): PostgreSQL in `~/.pgdata`, nothing to sudo after the binaries are installed. The cluster listens on `localhost`, so its port must be free: when a system PostgreSQL already answers on 5432 the installer stops with a message and you give the cluster another port with `--pg-port N` (it goes to the cluster, every DSN, the role creation, `launchers.env` as `PGHOST`/`PGPORT`, and `bin/findaemon check`); the helper asks the cluster's OWN socket, never TCP, whether it runs. The unix socket path `<dir>/.s.PGSQL.<port>` must stay under 100 characters: a long home is refused with `--pg-sock-dir DIR` suggested (default `~/.pgsock`).
-Versions: on macOS the helper uses the version that RUNS, else the highest Homebrew `postgresql@N` installed, else 16 (`bin/findaemon pg detect` and `pg version` say which); `setup.sh` runs no `brew install` when that formula exists, and never runs a `psql` of another major against a running server (`--pg-version` that differs from a running one is refused). Linux keeps the OS archive default (16 on Ubuntu 24.04).
+`--postgres-boot` keeps the old at-boot behaviour (`systemctl enable postgresql` / `brew services start`). `bin/finndaemon check` has a `postgres` row (WARN with the start command when stopped, never a failure); `daily_after_close.sh` says so and exits non-zero when Postgres is down instead of starting it.
+`--pg-user-cluster` (wsl profile): PostgreSQL in `~/.pgdata`, nothing to sudo after the binaries are installed. The cluster listens on `localhost`, so its port must be free: when a system PostgreSQL already answers on 5432 the installer stops with a message and you give the cluster another port with `--pg-port N` (it goes to the cluster, every DSN, the role creation, `launchers.env` as `PGHOST`/`PGPORT`, and `bin/finndaemon check`); the helper asks the cluster's OWN socket, never TCP, whether it runs. The unix socket path `<dir>/.s.PGSQL.<port>` must stay under 100 characters: a long home is refused with `--pg-sock-dir DIR` suggested (default `~/.pgsock`).
+Versions: on macOS the helper uses the version that RUNS, else the highest Homebrew `postgresql@N` installed, else 16 (`bin/finndaemon pg detect` and `pg version` say which); `setup.sh` runs no `brew install` when that formula exists, and never runs a `psql` of another major against a running server (`--pg-version` that differs from a running one is refused). Linux keeps the OS archive default (16 on Ubuntu 24.04).
 
 ## Install everything (the whole stack)
 
 The order, on a workstation or WSL (each step idempotent; `--dry-run` first):
 
-1. **Postgres start** (only if you use PostgreSQL): `bin/findaemon pg start`. A fresh `--postgres install` starts it once itself for the roles.
-2. **Setup**: `./setup.sh --dry-run ...`, then without `--dry-run`. Homes default to `~/.analysts` (Analysts) and `~/.registrar` (Registrar); `--analysts-home DIR` / `--registrar-home DIR` choose others (the old `<findaemon home>/analysts` only when you pass it). An existing home's data and tokens are never overwritten.
+1. **Postgres start** (only if you use PostgreSQL): `bin/finndaemon pg start`. A fresh `--postgres install` starts it once itself for the roles.
+2. **Setup**: `./setup.sh --dry-run ...`, then without `--dry-run`. Homes default to `~/.analysts` (Analysts) and `~/.registrar` (Registrar); `--analysts-home DIR` / `--registrar-home DIR` choose others (the old `<finndaemon home>/analysts` only when you pass it). An existing home's data and tokens are never overwritten.
 3. **Feeders** (DataFeeder, NewsFeeder, EventHub): by their own `install.sh`/`setup.sh`, as before.
 4. **Analysts and Registrar**: checkouts, venvs, tokens, `registrar migrate`; `$REGISTRAR_HOME/bundles` is created and `REGISTRAR_SRC` recorded.
 5. **Launchers**: `$ANALYSTS_SRC/deploy/launchers/*` (except `launchers.env.example`, which is not a launcher: a reference copy goes to `<analysts home>/config/`) are copied to `<analysts home>/bin`; a script that differs is shown as a diff and kept unless you pass `--replace-launchers` (or answer yes); `<analysts home>/config/launchers.env` is rendered from `launchers.env.example` with the detected paths When `launchers.env` already exists it is never overwritten (also in a dry run: "exists, kept"); politics flags passed in that run (`--analyst-model`, `--counsel-model`, `--analyst-budget-usd`, `--timeout-s`) are said to be IGNORED, by flag and key, and the diff of what they would have set is shown. A user cluster adds `PGHOST`/`PGPORT` to a NEW file.
@@ -116,12 +134,12 @@ The order, on a workstation or WSL (each step idempotent; `--dry-run` first):
    `~/.local/bin/analysts` and `registrar` are linked to the venv executables (a different existing file is never replaced); if `~/.local/bin` is not on the PATH of a login shell the line to add is printed (no shell file is edited; cron gets its PATH from the scripts).
 6. **Operator**: `render_operator.sh` renders the workspace (default `<feeders dir>/Operator`, `--operator-dir DIR`; a differing file stops it unless `--operator-force`), `render_claude_mcp.sh` writes `<analysts home>/claude-mcp.json`. In a dry run the renderer is run with `--check` (it writes nothing, prints the diff and exits 1 on a conflict). The canonical Operator settings allow `Read(~/.analysts/lens.md)`, which assumes the default Analysts home: with another `--analysts-home` the installer prints a WARN and you edit that line. After updating Analysts, restart Claude Code sessions: the MCP server loads at session start.
 7. **Cron**: `--daily-cron "MIN HOUR DOM MON DOW"` (your time; no default; also `@daily`...) installs ONE line for `<analysts home>/bin/daily_after_close.sh` tagged `# findaemon:daily_after_close` (the script path is single-quoted; a home with a space, `%` or a quote is refused, because cron reads `%` as a newline). Every other line of your table, blank lines included, is kept byte for byte; a new spec replaces the tagged line; a `crontab -l` that fails for any reason other than "no crontab for" stops the install without rewriting anything. `./setup.sh --remove-daily-cron` removes only the tagged line (an untagged one is named and left alone).
-   **An untagged line you made by hand** that runs `<analysts home>/bin/daily_after_close.sh` (matched on the script path; comments ignored) is recognised by `bin/findaemon check` (PASS, "untagged entry (made by hand)"). `--daily-cron` never adds a second line next to it: it stops, names the line and offers the choices: keep it (do nothing), or add `--adopt-daily-cron` to REPLACE the untagged line by the tagged one with the new spec (the diff is shown first; the flag is the consent; `--dry-run` shows the same and writes nothing).
+   **An untagged line you made by hand** that runs `<analysts home>/bin/daily_after_close.sh` (matched on the script path; comments ignored) is recognised by `bin/finndaemon check` (PASS, "untagged entry (made by hand)"). `--daily-cron` never adds a second line next to it: it stops, names the line and offers the choices: keep it (do nothing), or add `--adopt-daily-cron` to REPLACE the untagged line by the tagged one with the new spec (the diff is shown first; the flag is the consent; `--dry-run` shows the same and writes nothing).
    It says when cron is not running and the command to start it (sudo only on `--approve-sudo` or your yes). Without the flag only the way to do it is printed.
-8. **Politics** (printed, never run): the wake limits, a rule, the launcher commands pointing at the installed scripts (analyst and `--profile counsel`), identities, Lens, `candidate_*` settings, radar profile. The waker is started (by `--start`/`--operate` or `bin/findaemon start waker`) **only once a launcher and a rule exist**.
+8. **Politics** (printed, never run): the wake limits, a rule, the launcher commands pointing at the installed scripts (analyst and `--profile counsel`), identities, Lens, `candidate_*` settings, radar profile. The waker is started (by `--start`/`--operate` or `bin/finndaemon start waker`) **only once a launcher and a rule exist**.
 
 `--skip launchers` / `--skip operator` skip those steps; `--skip analysts` skips all of them. These steps are for the workstation and WSL paths; on the server path OpenCode is the launcher (`--register-opencode`).
-`bin/findaemon check` adds WARN-level rows: postgres (on demand), `claude` and `agy` presence and version, the PATH links, cron (running, entry), token file modes, each launchers.env politics key (`unset (needs your decision)`), `.gitattributes`, and on WSL the WSL rows.
+`bin/finndaemon check` adds WARN-level rows: postgres (on demand), `claude` and `agy` presence and version, the PATH links, cron (running, entry), token file modes, each launchers.env politics key (`unset (needs your decision)`), `.gitattributes`, and on WSL the WSL rows.
 
 ## What it does
 
@@ -144,15 +162,15 @@ The order, on a workstation or WSL (each step idempotent; `--dry-run` first):
    - `DataFeeder` and `NewsFeeder`: one token each under the **same name** (default `agents`), in `<data home>/secrets/<name>.token`.
      The name is shared; the two secrets are different, because the feeders reject each other's tokens by design (`df_...` vs `nf_...`).
    - `EventHub` (`eh_...`): a `read,ack` token named `trading` for the trading system at `~/.findaemon/eventhub/secrets/eventhub.token`
-     (made by EventHub's own `setup.sh`), and a `publish` token per feeder bound to its source, created with `eventhub tokens create`
+     (made by EventHub's own `setup.sh`), and a `publish` token per feeder bound to its source, created with `eventhub tokens create NAME --ttl N`
      at `<feeder home>/secrets/eventhub-publish.token` (`datafeeder-publish`, `newsfeeder-publish`). Agents hold no EventHub token, except the read-only `mcp` token (`<eventhub home>/secrets/mcp.token`, only when MCP registration is chosen). An existing file is never replaced; skipping a service drops its token.
-   - `Analysts` (its own `<analysts home>/secrets/`, each made by the owning service's CLI): `datafeeder.token` and `newsfeeder.token` (`tokens create analysts`, the service's default read scope),
-     `eventhub.token` (`tokens create analysts --scopes read`) and `waker.token` (`tokens create waker --scopes read,ack`, the waker only). Two EventHub tokens on purpose: agents never hold `ack`.
-   - `Registrar` (`<registrar home>/secrets/`): `datafeeder.token` (`datafeeder tokens create registrar`, default read scope, made by DataFeeder's own CLI on the same instance the daemon serves; the Registrar reads that path by default, so nothing needs exporting beyond `REGISTRAR_HOME`), `db.env` (four PostgreSQL connection strings `REGISTRAR_OWNER_DSN`, `REGISTRAR_DSN`, `REGISTRAR_RO_DSN`, `REGISTRAR_PREDICTOR_DSN`), `release.env` (`REGISTRAR_RELEASE_DSN` only: the release role that `registrar gate release` uses is never in `db.env`) and `test.env` (five `REGISTRAR_TEST_*_DSN`), all mode 600, written from the passwords you type, never printed. An install from before the fifth role (`db.env` present, `release.env` absent) is completed on a re-run: the role is created without touching the other four, and only ITS password is asked.
+   - `Analysts` (its own `<analysts home>/secrets/`, each made by the owning service's CLI): `datafeeder.token` and `newsfeeder.token` (`tokens create analysts --ttl N`, the service's default read scope),
+     `eventhub.token` (`tokens create analysts --scopes read --ttl N`) and `waker.token` (`tokens create waker --scopes read,ack --ttl N`, the waker only). Two EventHub tokens on purpose: agents never hold `ack`.
+   - `Registrar` (`<registrar home>/secrets/`): `datafeeder.token` (`datafeeder tokens create registrar --ttl N`, default read scope, made by DataFeeder's own CLI on the same instance the daemon serves; the Registrar reads that path by default, so nothing needs exporting beyond `REGISTRAR_HOME`), `db.env` (four PostgreSQL connection strings `REGISTRAR_OWNER_DSN`, `REGISTRAR_DSN`, `REGISTRAR_RO_DSN`, `REGISTRAR_PREDICTOR_DSN`), `release.env` (`REGISTRAR_RELEASE_DSN` only: the release role that `registrar gate release` uses is never in `db.env`) and `test.env` (five `REGISTRAR_TEST_*_DSN`), all mode 600, written from the passwords you type, never printed. An install from before the fifth role (`db.env` present, `release.env` absent) is completed on a re-run: the role is created without touching the other four, and only ITS password is asked.
    - trading's own price token `trading`, at `~/.trading/secrets/datafeeder.token`.
    Tokens expire (30 days by default, 90 at most): rotation per token is in `docs/deploy_ubuntu.md`.
 7. **Configures trading:** `install.sh`, `bin/trading init --instance paper`, then `bin/trading doctor`.
-8. Optionally starts the feeder and EventHub daemons and registers the three MCP servers with Claude Code. EventHub installs its MCP extra by default; for registration InfraSetup first creates a read-only token `mcp` (`eventhub tokens create mcp --scopes read`, at `~/.findaemon/eventhub/secrets/mcp.token`, an existing file kept, never printed) and then passes `--register-mcp-run` to EventHub's `setup.sh`. The registration never uses the `trading` token (`read,ack`): agents hold only the read-only one.
+8. Optionally starts the feeder and EventHub daemons and registers the three MCP servers with Claude Code. EventHub installs its MCP extra by default; for registration InfraSetup first creates a read-only token `mcp` (`eventhub tokens create mcp --scopes read --ttl N`, at `~/.findaemon/eventhub/secrets/mcp.token`, an existing file kept, never printed) and then passes `--register-mcp-run` to EventHub's `setup.sh`. The registration never uses the `trading` token (`read,ack`): agents hold only the read-only one.
    EventHub has no PostgreSQL step: it is SQLite only, and its install and setup get no storage flags. It listens on 8704
    (8804 for an instance named `live`); InfraSetup does not pass `--port` or `--instance` to it, as it does not to the feeders.
 
@@ -188,8 +206,12 @@ Skip a part with `--skip datafeeder|newsfeeder|eventhub|analysts|registrar|tradi
 ```
 bash tests/test_setup.sh        # the wizard path; also try /bin/bash (macOS bash 3.2)
 bash tests/test_deploy.sh       # server path: unit templates, backup/restore of real SQLite files, token check, verify, dry-run/stubbed setup
-bash tests/test_findaemon.sh    # bin/findaemon (stubs), including the Registrar status row
+bash tests/test_finndaemon.sh    # bin/finndaemon (stubs), including the Registrar status row
 bash tests/test_opencode.sh     # the OpenCode generator
+bash tests/test_install_profiles.sh   # install profiles server/workstation/full
+bash tests/test_install_profiles.sh   # install profiles: server / workstation / full (dry runs, stubbed runs, verification stage)
+bash tests/test_macos.sh        # macOS mode C: manifest, preflight, PostgreSQL step, supervisor with a fake launchctl, jobs, smoke test
+bash tests/test_uninstall_macos.sh   # macOS mode C uninstaller (bin/finndaemon-uninstall): dry run, backup first, stop only ours, install receipt
 bash tests/test_stack.sh        # PostgreSQL on demand, the WSL profile and checks, launchers/links/Operator/cron steps, the new check rows
 bash tests/docker_ubuntu24.sh   # optional: the offline suites in ubuntu:24.04, only if a Docker daemon is already running (it starts nothing)
 ```

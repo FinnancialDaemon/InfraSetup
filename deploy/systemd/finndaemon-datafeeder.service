@@ -1,12 +1,12 @@
-# FinnancialDaemon EventHub (local event hub, 127.0.0.1:8704)
-# Template: setup.sh --systemd fills the placeholders and installs it as /etc/systemd/system/findaemon-eventhub.service.
+# FinnancialDaemon DataFeeder (prices, 127.0.0.1:8703)
+# Template: setup.sh --systemd fills the placeholders and installs it as /etc/systemd/system/finndaemon-datafeeder.service.
 # No secrets in this file: the program reads its token and database connection from mode-600 files under
-# @FINDAEMON_HOME@/<project>/secrets/ (owned by the service user, directory mode 700).
+# @FINNDAEMON_HOME@/<project>/secrets/ (owned by the service user, directory mode 700).
 [Unit]
-Description=FinnancialDaemon EventHub (local event hub, 127.0.0.1:8704)
-After=network-online.target
+Description=FinnancialDaemon DataFeeder (prices, 127.0.0.1:8703)
+After=network-online.target postgresql.service finndaemon-eventhub.service
 Wants=network-online.target
-PartOf=findaemon.target
+PartOf=finndaemon.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -14,11 +14,11 @@ StartLimitBurst=5
 Type=simple
 User=@USER@
 Group=@USER@
-WorkingDirectory=@FINDAEMON_HOME@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=@CODE_DIR@/EventHub/.venv/bin/eventhub --home @FINDAEMON_HOME@/eventhub run
+ExecStart=@CODE_DIR@/DataFeeder/.venv/bin/datafeeder --home @FINNDAEMON_HOME@/datafeeder run
 
 # Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
 # `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.
@@ -27,21 +27,21 @@ RestartSec=5s
 #RestartSteps=5
 #RestartMaxDelaySec=5min
 
-# Logs go to journald: journalctl -u findaemon-eventhub -f
+# Logs go to journald: journalctl -u finndaemon-datafeeder -f
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-eventhub
+SyslogIdentifier=finndaemon-datafeeder
 
-# --- network: loopback only (the hub never needs to reach anything but this machine)
-IPAddressDeny=any
-IPAddressAllow=localhost
+# --- network: left open on purpose: it fetches prices from the providers YOU enabled (domain allow-list is enforced by the program), so only the loopback API is local
+#IPAddressDeny=any
+#IPAddressAllow=localhost
 
 # --- hardening (see docs/deploy_ubuntu.md; test with `systemd-analyze security UNIT`)
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@
+ReadWritePaths=@FINNDAEMON_HOME@
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -64,4 +64,4 @@ UMask=0077
 #TasksMax=256
 
 [Install]
-WantedBy=findaemon.target
+WantedBy=finndaemon.target

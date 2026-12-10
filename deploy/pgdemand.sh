@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pgdemand.sh: PostgreSQL ON DEMAND. Start, stop and ask a local PostgreSQL by hand, so it does not run at boot or login.
-# Reached as `bin/findaemon pg start|stop|status|wait|init|detect`. It never enables anything at boot and never runs `brew services`.
+# Reached as `bin/finndaemon pg start|stop|status|wait|init|detect`. It never enables anything at boot and never runs `brew services`.
 #
 #   pgdemand.sh [--dry-run] [--backend NAME] [--pg-version N] [--data-dir DIR] [--sock-dir DIR] [--port N] CMD
 #   CMD: start | stop | status | wait | init | detect | version
@@ -161,10 +161,19 @@ do_init() {   # a cluster owned by you, no sudo
     run initdb -D "$UDIR" -U "$(id -un)" -E UTF8 --auth-local=trust --auth-host=scram-sha-256 || die "initdb failed"
   fi
   if [ "$DRY" = 1 ]; then echo "+ mkdir -p -m 700 $USOCK"; else mkdir -p "$USOCK"; chmod 700 "$USOCK"; fi
-  echo "pg init: socket folder $USOCK; it listens on localhost only; start it with: bin/findaemon pg start$([ "$USOCK" = "$HOME/.pgsock" ] || echo " (give the same --sock-dir)")"
+  echo "pg init: socket folder $USOCK; it listens on localhost only; start it with: bin/finndaemon pg start$([ "$USOCK" = "$HOME/.pgsock" ] || echo " (give the same --sock-dir)")"
 }
 
+brew_own_port() {   # the port the Homebrew cluster in BDATA listens on: the last uncommented "port" line of its postgresql.conf, else 5432
+  local v   # (initdb writes that file, so every real cluster has it; no file at all = not a real cluster here: nothing to compare with, print nothing)
+  [ -f "$BDATA/postgresql.conf" ] || return 0
+  v="$(sed -n 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$BDATA/postgresql.conf" | tail -n 1)"
+  printf '%s' "${v:-5432}"
+}
 BE="$(detect_backend)" || BE=""
+# Homebrew's PostgreSQL is keg-only: its bin (pg_isready, pg_ctl) is not on the PATH until brew_paths adds it. Do that BEFORE any command
+# judges a port, or a cluster that answers would look down (pg_isready missing) and a start would follow.
+if [ "$BE" = brew ] && have brew; then brew_paths; fi
 if [ "$CMD" = detect ]; then
   if [ -n "$BE" ]; then echo "backend: $BE (PostgreSQL $PGV, port $PORT)"; exit 0; fi
   echo "backend: none (no pg_ctlcluster, service or systemd, no ~/.pgdata)"; exit 1
@@ -176,7 +185,7 @@ if [ "$CMD" = init ]; then BE="${BACKEND:-user}"; do_init; exit 0; fi
 if [ "$CMD" = status ]; then
   if ! have pg_isready; then echo "postgresql: unknown (pg_isready is not installed)"; exit 3; fi
   if running; then echo "postgresql: running ($(where), backend ${BE:-unknown})"; exit 0; fi
-  echo "postgresql: stopped ($(where); start it on demand: bin/findaemon pg start)"; exit 1
+  echo "postgresql: stopped ($(where); start it on demand: bin/finndaemon pg start)"; exit 1
 fi
 if [ "$CMD" = wait ]; then do_wait; exit $?; fi
 
@@ -196,12 +205,14 @@ case "$CMD" in
       service) run $SUDO service postgresql start || die "service postgresql start failed" ;;
       systemctl) run $SUDO systemctl start postgresql || die "systemctl start postgresql failed" ;;
       user)
-        [ -f "$UDIR/PG_VERSION" ] || die "$UDIR is not initialised: run 'bin/findaemon pg init' first"
+        [ -f "$UDIR/PG_VERSION" ] || die "$UDIR is not initialised: run 'bin/finndaemon pg init' first"
         mkdir -p "$USOCK" 2>/dev/null
         run pg_ctl -D "$UDIR" -l "$UDIR/server.log" -o "-k $USOCK -p $PORT -c listen_addresses=localhost" start || die "pg_ctl start failed (see $UDIR/server.log)" ;;
       brew)
         brew_paths
         [ -d "$BDATA" ] || die "$BDATA not found: brew install postgresql@$PGV first (or --pg-version, or --backend user)"
+        OWN="$(brew_own_port)"
+        [ -z "$OWN" ] || [ "$PORT" = "$OWN" ] || die "nothing started: no cluster answers on port $PORT; this script only starts the Homebrew cluster on its own port ($OWN, $BDATA)"
         run pg_ctl -D "$BDATA" -l "$BLOG" start || die "pg_ctl start failed (see $BLOG)" ;;
       *) die "unknown backend '$BE' (user, brew, cluster, service, systemctl)" ;;
     esac

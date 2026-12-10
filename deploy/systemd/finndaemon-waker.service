@@ -1,12 +1,12 @@
 # FinnancialDaemon Analysts waker (EventHub consumer; starts analyst sessions by YOUR rules, limits and launcher)
-# Template: setup.sh --systemd fills the placeholders and installs it as /etc/systemd/system/findaemon-waker.service.
+# Template: setup.sh --systemd fills the placeholders and installs it as /etc/systemd/system/finndaemon-waker.service.
 # No secrets in this file: the program reads its token and database connection from mode-600 files under
-# @FINDAEMON_HOME@/<project>/secrets/ (owned by the service user, directory mode 700).
+# @FINNDAEMON_HOME@/<project>/secrets/ (owned by the service user, directory mode 700).
 [Unit]
 Description=FinnancialDaemon Analysts waker (EventHub consumer; starts analyst sessions by YOUR rules, limits and launcher)
-After=network-online.target findaemon-eventhub.service
+After=network-online.target finndaemon-eventhub.service
 Wants=network-online.target
-PartOf=findaemon.target
+PartOf=finndaemon.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -14,11 +14,11 @@ StartLimitBurst=5
 Type=simple
 User=@USER@
 Group=@USER@
-WorkingDirectory=@FINDAEMON_HOME@
-Environment=FINDAEMON_HOME=@FINDAEMON_HOME@
+WorkingDirectory=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
-ExecStart=@CODE_DIR@/Analysts/.venv/bin/analysts --home @FINDAEMON_HOME@/analysts --instance default waker run --token-file @FINDAEMON_HOME@/analysts/secrets/waker.token
+ExecStart=@CODE_DIR@/Analysts/.venv/bin/analysts --home @ANALYSTS_HOME@ --instance default waker run --token-file @ANALYSTS_HOME@/secrets/waker.token
 
 # Restart on failure with a pause; after StartLimitBurst failures in StartLimitIntervalSec systemd stops trying (visible in
 # `systemctl status`). systemd >= 254 (Ubuntu 24.04) can also grow the pause: uncomment the next two lines there.
@@ -27,10 +27,10 @@ RestartSec=5s
 #RestartSteps=5
 #RestartMaxDelaySec=5min
 
-# Logs go to journald: journalctl -u findaemon-waker -f
+# Logs go to journald: journalctl -u finndaemon-waker -f
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=findaemon-waker
+SyslogIdentifier=finndaemon-waker
 
 # --- network: left OPEN on purpose. The waker itself only talks to 127.0.0.1:8704, but the LAUNCHER you set
 # (`analysts waker launcher set -- ...`, e.g. `opencode run ...` through the generated run-analyst.sh) is started by it and needs outbound access to the model endpoint you configured (vendor API or your own host).
@@ -45,7 +45,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ReadWritePaths=@FINDAEMON_HOME@
+ReadWritePaths=@FINNDAEMON_HOME@
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -68,4 +68,4 @@ UMask=0077
 #TasksMax=256
 
 [Install]
-WantedBy=findaemon.target
+WantedBy=finndaemon.target
