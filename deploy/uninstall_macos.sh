@@ -30,7 +30,8 @@ while [ $# -gt 0 ]; do
     --backup-dir) [ -n "${2:-}" ] || die "--backup-dir needs a non-empty value"; BK="$2"; shift ;;
     --prefix) [ -n "${2:-}" ] || die "--prefix needs a non-empty value"; SRV_ARG="$2"; shift ;;
     --workstation-home) [ -n "${2:-}" ] || die "--workstation-home needs a non-empty value"; WS_ARG="$2"; shift ;;
-    --receipt) [ -n "${2:-}" ] || die "--receipt needs a non-empty value"; RCPT_ARG="$2"; shift ;;
+    --receipt) [ -n "${2:-}" ] || die "--receipt needs a non-empty value"; RCPT_ARG="$2"
+      case "$RCPT_ARG" in *.UNTRUSTED) die "--receipt $RCPT_ARG: a file named *.UNTRUSTED is a copy this uninstaller made of a receipt it did not trust; it is never accepted" ;; esac; shift ;;
     --execute) EXEC=1 ;; --yes) EXEC=1; YES=1 ;; --approve-sudo) SUDO_OK=1 ;; --drop-databases) DROPDB=1 ;;
     -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
@@ -352,12 +353,18 @@ elif [ "$SRV_PRESENT" -eq 1 ]; then
 fi
 if [ "$RC_SEEN" -eq 1 ]; then   # only a trusted receipt is saved as install.receipt (the name a later --drop-databases --receipt would trust); any other is kept under a name that says so
   if [ "$RC_TRUST" -eq 1 ]; then RCNAME=install.receipt
+  elif [ -L "$RCPT" ]; then RCNAME=""; RC_WHY="$RCPT is a symbolic link to $(readlink "$RCPT"): not copied"   # the target is never read
+  elif [ -z "$RCPT_ARG" ] && [ -L "$SRV/etc" ]; then RCNAME=""; RC_WHY="$SRV/etc is a symbolic link: not copied"
   elif [ -f "$RCPT" ] && [ -r "$RCPT" ]; then RCNAME=install.receipt.UNTRUSTED
   else RCNAME=""; fi
   if [ -z "$RCNAME" ]; then note "the receipt $RCPT ($RC_WHY) is not copied into the backup"
   else
-    [ "$RC_TRUST" -eq 1 ] || note "the receipt is NOT TRUSTED ($RC_WHY): it is kept as $RCNAME for reading only; no --drop-databases can use it"
-    echo "+ cp $RCPT $PART/$RCNAME"; [ "$EXEC" -eq 0 ] || { ( umask 077; cp "$RCPT" "$PART/$RCNAME" ) || backup_fail "could not copy the receipt"; }
+    [ "$RC_TRUST" -eq 1 ] || note "the receipt is NOT TRUSTED ($RC_WHY): it is kept as $RCNAME for reading only (every line prefixed '# UNTRUSTED copy: ', so it can never validate); no --drop-databases can use it"
+    if [ "$RC_TRUST" -eq 1 ]; then
+      echo "+ cp $RCPT $PART/$RCNAME"; [ "$EXEC" -eq 0 ] || { ( umask 077; cp "$RCPT" "$PART/$RCNAME" ) || backup_fail "could not copy the receipt"; }
+    else
+      echo "+ defanged copy of $RCPT to $PART/$RCNAME"; [ "$EXEC" -eq 0 ] || { ( umask 077; sed 's/^/# UNTRUSTED copy: /' "$RCPT" > "$PART/$RCNAME" ) || backup_fail "could not copy the receipt"; }
+    fi
   fi
 fi
 echo "+ write the list of what will be removed to $PART/removal-list.txt"

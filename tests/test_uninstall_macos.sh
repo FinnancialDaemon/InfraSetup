@@ -629,7 +629,7 @@ echo "# review round 4 (agy third review of e56f44c): A1-A4 uninstaller, B1-B4 r
 # A1 a symlinked receipt is never saved into the backup as a regular install.receipt, and no --drop-databases hint points at one
 fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created" "database datafeeder pre-existing"; mv "$SRV/etc/install.receipt" "$T/real.receipt"; ln -s "$T/real.receipt" "$SRV/etc/install.receipt"
 unin --backup-dir "$BK" --yes; rc=$?; snap="$(ls -d "$BK"/uninstall-*Z 2>/dev/null | head -n 1)"
-check "A1: a symlinked receipt is NOT copied into the backup as install.receipt (it is kept as install.receipt.UNTRUSTED), and no '--drop-databases --receipt <backup>/install.receipt' hint is printed" '[ $rc -eq 0 ] && [ -n "$snap" ] && [ ! -e "$snap/install.receipt" ] && [ -f "$snap/install.receipt.UNTRUSTED" ] && [ ! -L "$snap/install.receipt.UNTRUSTED" ] && ! grep -q "add --receipt" "$T/out"'
+check "A1: a symlinked receipt is NOT copied into the backup at all (C1: no install.receipt, no .UNTRUSTED), and no '--drop-databases --receipt <backup>/install.receipt' hint is printed" '[ $rc -eq 0 ] && [ -n "$snap" ] && [ ! -e "$snap/install.receipt" ] && [ ! -e "$snap/install.receipt.UNTRUSTED" ] && ! grep -q "add --receipt" "$T/out"'
 fresh; mkrc "# receipt" "pgport 45432" "database fd_created created" "database secretname pre-existing"; unin --backup-dir "$BK" --yes; rc=$?
 check "A2: an untrusted receipt (here without the marker) prints no names at all: not its pre-existing names, not its created ones" '[ $rc -eq 0 ] && grep -q "pre-existing and never to be dropped: databases \[\] roles \[\]" "$T/out" && ! grep -q "secretname" "$T/out"'
 fresh; unin --backup-dir "$BK" --yes; rc=$?; snap="$(ls -d "$BK"/uninstall-*Z 2>/dev/null | head -n 1)"
@@ -678,6 +678,30 @@ check "B3: a receipt that became a symlink during the DBA script is refused when
 # B4 no redundant line for a record that is already pre-existing
 pgfresh; pgrun datafeeder; : > "$PGDB"; : > "$PGROLE"; pgrun datafeeder PSQL_SCRIPT=nothing; pgrun datafeeder PSQL_SCRIPT=nothing; rc=$?
 check "B4: a pre-existing record that is not in the cluster is not announced again as 'recorded pre-existing'" '[ $rc -eq 0 ] && ! grep -q "not in the cluster now" "$T/out"'
+
+echo "# final round (C1-C3); each fails on the build before it"
+# C1 an untrusted receipt is never copied through a link, a copy is defanged, a *.UNTRUSTED is never accepted
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created" "database datafeeder pre-existing"; mv "$SRV/etc/install.receipt" "$T/real.receipt"; ln -s "$T/real.receipt" "$SRV/etc/install.receipt"
+unin --backup-dir "$BK" --yes; rc=$?; snap="$(ls -d "$BK"/uninstall-*Z 2>/dev/null | head -n 1)"
+check "C1: a symlinked receipt is not copied (no .UNTRUSTED, no copy of its target); the note names the link target" '[ $rc -eq 0 ] && [ -n "$snap" ] && [ -z "$(ls "$snap" | grep "^install.receipt")" ] && grep -q "symbolic link to $T/real.receipt: not copied" "$T/out"'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; rm -rf "$T/etc.c1"; mv "$SRV/etc" "$T/etc.c1"; ln -s "$T/etc.c1" "$SRV/etc"
+unin --backup-dir "$BK"; rc=$?
+check "C1: a receipt under a symlinked \$SRV/etc is not copied either (dry run: no cp or copy line, the note says so)" '[ $rc -eq 0 ] && ! grep -q "^+ cp .*install.receipt\|defanged copy" "$T/out" && grep -q "etc is a symbolic link: not copied" "$T/out"'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; PGPORT=1 unin --backup-dir "$BK" --yes; rc=$?; snap="$(ls -d "$BK"/uninstall-*Z 2>/dev/null | head -n 1)"
+U="$snap/install.receipt.UNTRUSTED"
+check "C1: an untrusted regular receipt is copied defanged: no format-2 marker line, no pgport line, no created line, every line prefixed" '[ $rc -eq 0 ] && [ -f "$U" ] && ! grep -q "^# receipt-format 2:" "$U" && ! grep -q "^pgport" "$U" && ! grep -q "^database" "$U" && [ "$(grep -vc "^# UNTRUSTED copy: " "$U")" = 0 ] && grep -q "UNTRUSTED copy: pgport 45432" "$U"'
+cp "$U" "$T/renamed.receipt"; fresh; unin --backup-dir "$BK" --drop-databases --receipt "$T/renamed.receipt"; rc=$?
+check "C1: even a renamed defanged copy cannot validate for --drop-databases" '[ $rc -eq 2 ] && grep -q "cannot be trusted" "$T/out" && ! dropped'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; cp "$SRV/etc/install.receipt" "$T/x.receipt.UNTRUSTED"; before="$(tree)"
+unin --backup-dir "$BK" --drop-databases --receipt "$T/x.receipt.UNTRUSTED"; rc=$?
+check "C1: a --receipt whose name ends in .UNTRUSTED is refused outright (exit 2), nothing touched" '[ $rc -eq 2 ] && grep -q "UNTRUSTED" "$T/out" && ! dropped && ! dumped && [ "$(tree)" = "$before" ]'
+# C2/C3 trap chaining
+printf '%s\n' "$G" "trap 'echo \"OLD-TERM-STATUS=\$?\"' TERM" > "$TERMENV"
+pgfresh; pgrun datafeeder BASH_ENV="$TERMENV" PATH="$T/mvbin:$T/bin:$PATH"; rc=$?
+check "C2: an existing TERM trap sees the status the interrupted command had (1), not the 0 our clean-up left, and the run still ends 143" '[ $rc -eq 143 ] && grep -q "OLD-TERM-STATUS=1" "$T/out"'
+C3F="$T/c3.sh"; { echo 'RC_TMP="$1"; rc_cleanup() { :; }'; sed -n '/^rc_trap() {/,/^}/p' "$UD/macos_pg.sh"; echo "trap '' EXIT; rc_trap EXIT - || exit 9; trap -p EXIT"; } > "$C3F"
+c3out="$(bash "$C3F" "$T/c3.tmp" 2>&1)"; c3rc=$?
+check "C3: an empty EXIT trap is replaced (EXIT cannot be ignored), so our clean-up is installed" '[ $c3rc -eq 0 ] && printf "%s" "$c3out" | grep -q rc_cleanup'
 
 echo
 echo "$pass passed, $fail failed"

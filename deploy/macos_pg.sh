@@ -108,10 +108,10 @@ rc_trap() {   # rc_trap SIGNAL EXITCODE|-: run rc_cleanup on SIGNAL BEFORE whate
   local sig="$1" code="$2" old act="" ignored=0 new
   trap -p "$sig" > "$RC_TMP" || return 1
   old="$(cat "$RC_TMP")" || return 1
-  if [ -n "$old" ]; then eval "set -- $old"; act="${3:-}"; [ -n "$act" ] || ignored=1; fi
+  if [ -n "$old" ]; then eval "set -- $old"; act="${3:-}"; [ -n "$act" ] || [ "$sig" = EXIT ] || ignored=1; fi   # '' is "ignored" only for a signal: EXIT cannot be ignored, our clean-up is installed anyway
   [ "$ignored" -eq 0 ] || return 0   # a signal that is ignored (trap '' INT) stays ignored: a handler would end an ignored signal's run
   # the pieces are joined by newlines, so an old action that ends in ; or & or a comment still works; the first line keeps $? for the old action
-  if [ "$code" = - ]; then new='RC_Q=$?; rc_cleanup; (exit "$RC_Q")'; else new="rc_cleanup"; fi
+  new='RC_Q=$?; rc_cleanup; (exit "$RC_Q")'   # the old action sees the original $? for EXIT, INT and TERM alike
   [ -z "$act" ] || new="$new"$'\n'"$act"
   [ "$code" = - ] || new="$new"$'\n'"exit $code"
   trap "$new" "$sig"
