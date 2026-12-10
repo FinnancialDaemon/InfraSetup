@@ -625,6 +625,60 @@ check "R9: the lookups use pg_catalog.pg_roles and pg_catalog.pg_database" 'grep
 # R8 every write of the header is chained
 check "R8: the receipt header is written with && between its echo commands (a write error is not masked)" '! grep -q "echo \"\$RC_MARK\"; " "$UD/macos_pg.sh" && ! grep -q "echo; echo" "$UD/macos_pg.sh"'
 
+echo "# review round 4 (agy third review of e56f44c): A1-A4 uninstaller, B1-B4 receipt; each fails on the build before it"
+# A1 a symlinked receipt is never saved into the backup as a regular install.receipt, and no --drop-databases hint points at one
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created" "database datafeeder pre-existing"; mv "$SRV/etc/install.receipt" "$T/real.receipt"; ln -s "$T/real.receipt" "$SRV/etc/install.receipt"
+unin --backup-dir "$BK" --yes; rc=$?; snap="$(ls -d "$BK"/uninstall-*Z 2>/dev/null | head -n 1)"
+check "A1: a symlinked receipt is NOT copied into the backup as install.receipt (it is kept as install.receipt.UNTRUSTED), and no '--drop-databases --receipt <backup>/install.receipt' hint is printed" '[ $rc -eq 0 ] && [ -n "$snap" ] && [ ! -e "$snap/install.receipt" ] && [ -f "$snap/install.receipt.UNTRUSTED" ] && [ ! -L "$snap/install.receipt.UNTRUSTED" ] && ! grep -q "add --receipt" "$T/out"'
+fresh; mkrc "# receipt" "pgport 45432" "database fd_created created" "database secretname pre-existing"; unin --backup-dir "$BK" --yes; rc=$?
+check "A2: an untrusted receipt (here without the marker) prints no names at all: not its pre-existing names, not its created ones" '[ $rc -eq 0 ] && grep -q "pre-existing and never to be dropped: databases \[\] roles \[\]" "$T/out" && ! grep -q "secretname" "$T/out"'
+fresh; unin --backup-dir "$BK" --yes; rc=$?; snap="$(ls -d "$BK"/uninstall-*Z 2>/dev/null | head -n 1)"
+check "A1: a trusted receipt is still saved as install.receipt and the hint is still printed" '[ $rc -eq 0 ] && [ -f "$snap/install.receipt" ] && [ ! -e "$snap/install.receipt.UNTRUSTED" ] && grep -q "add --receipt $snap/install.receipt" "$T/out"'
+# A2 --receipt FILE outside a symlinked $SRV/etc is judged by itself
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; cp "$SRV/etc/install.receipt" "$T/good.receipt"; chmod 600 "$T/good.receipt"; rm -rf "$T/etc.a2"; mv "$SRV/etc" "$T/etc.a2"; ln -s "$T/etc.a2" "$SRV/etc"
+unin --backup-dir "$BK" --drop-databases --receipt "$T/good.receipt"; rc=$?
+check "A2: a regular --receipt FILE is trusted although \$SRV/etc is a symlink (that check is for the receipt found through the prefix only)" '[ $rc -eq 0 ] && ! grep -q "NOT TRUSTED" "$T/out" && grep -q "1 created" "$T/out"'
+fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; rm -rf "$T/etc.a2"; mv "$SRV/etc" "$T/etc.a2"; ln -s "$T/etc.a2" "$SRV/etc"
+unin --backup-dir "$BK" --drop-databases; rc=$?
+check "A2: the receipt found through a symlinked \$SRV/etc is still refused" '[ $rc -eq 2 ] && grep -q "etc is a symbolic link" "$T/out"'
+if [ "$(id -u)" != 0 ]; then
+  fresh; mkrc "$RCM2" "pgport 45432" "database fd_created created"; chmod 000 "$SRV/etc/install.receipt"
+  unin --backup-dir "$BK" --drop-databases; rc=$?; chmod 600 "$SRV/etc/install.receipt"
+  check "A2: an unreadable receipt is reported as unreadable (not as a missing marker) and refused" '[ $rc -eq 2 ] && grep -q "not readable" "$T/out" && ! grep -q "no .# receipt-format 2:. marker" "$T/out"'
+fi
+# A3 the port of an untrusted receipt is cleared (structural: the port cannot be observed without a trusted action)
+check "A3: RC_PORT is cleared whenever the receipt is not trusted" 'grep -q "RC_TRUST\" -eq 1 \] || { RCPT_TEXT=\"\"; RC_PORT=\"\"; }" "$UD/uninstall_macos.sh"'
+# A4 pid ownership through the launchd fallback names the /opt link too
+fresh; foreign="$(sh -c 'sleep 300 >/dev/null 2>&1 & echo $!')"; echo "$foreign" >> "$SLEEPERS"; echo "$foreign" > "$SRV/var/run/data.pid"
+printlabel finndaemon.data "$(printf 'program = %s/bin/finndaemon-data\n\tpid = %s' "$LINK" "$foreign")"; : > "$CALLS"
+unin --backup-dir "$BK" --yes; rc=$?
+check "A4: a job whose definition names our /opt link (ours) and reports this pid is ours (the fallback matched only the physical prefix)" '[ $rc -eq 0 ] && grep -q "^finndaemon .* stop data" "$CALLS" && ! alive "$foreign"'
+# B1 traps of the receipt writer
+TERMENV="$T/bashenv"
+G='case "$0" in *macos_pg.sh) ;; *) return 0 ;; esac'   # BASH_ENV is read by every bash the script starts: only macos_pg.sh itself gets the traps
+printf '%s\n' "$G" "trap 'echo OLD-TERM-RAN # a trailing comment' TERM" > "$TERMENV"
+pgfresh; pgrun datafeeder BASH_ENV="$TERMENV" PATH="$T/mvbin:$T/bin:$PATH"; rc=$?
+check "B1: an existing TERM trap ending in a comment still runs AND the run still ends with 143 (the old chain swallowed the exit); no temp file is left" '[ $rc -eq 143 ] && grep -q "OLD-TERM-RAN" "$T/out" && [ -z "$(ls "$SRV/etc" | grep "^install.receipt\.")" ]'
+printf '%s\n' "$G" "trap 'echo \"OLD-EXIT-STATUS=\$?\"' EXIT" > "$TERMENV"
+pgfresh; pgrun datafeeder BASH_ENV="$TERMENV" PSQL_SCRIPT=fail; rc=$?
+check "B1: an existing EXIT trap still sees the exit status of the run (the clean-up no longer clobbers \$?)" '[ $rc -eq 1 ] && grep -q "OLD-EXIT-STATUS=1" "$T/out"'
+printf '%s\n' "$G" "trap '' TERM" "trap 'trap -p TERM >&2' EXIT" > "$TERMENV"
+pgfresh; pgrun datafeeder BASH_ENV="$TERMENV"; rc=$?
+check "B1: an ignored TERM (trap '') stays ignored: no handler replaces it" '[ $rc -eq 0 ] && grep -qF "trap -- '"'"''"'"' SIGTERM" "$T/out"'
+check "B1: the scratch file of the trap code is not a predictable \${TMPDIR:-/tmp} file" '! grep -q "rctrap" "$UD/macos_pg.sh"'
+# B2 the same match semantics in rc_status and rc_set
+pgfresh; mkrc "$RCM2" "pgport 45432" "database datafeeder pre-existing "; pgrun datafeeder; rc=$?
+check "B2: a pre-existing line with a trailing space still counts as pre-existing: the database is never recorded created" '[ $rc -eq 0 ] && ! grep -qx "database datafeeder created" "$R" && grep -q "^database datafeeder pre-existing" "$R"'
+pgfresh; mkrc "$RCM2" "pgport 45432" "database datafeeder created" "database datafeeder pre-existing"; pgrun datafeeder; rc=$?
+check "B2: both a created and a pre-existing line for one name are repaired to the pre-existing line only" '[ $rc -eq 0 ] && [ "$(grep -c "^database datafeeder " "$R")" = 1 ] && grep -qx "database datafeeder pre-existing" "$R"'
+# B3 receipt_after checks the file first
+mkdir -p "$T/swapbin"; printf '#!/bin/bash\ncase "$*" in *" -f "*) if [ ! -L "$SWAPR" ]; then mv "$SWAPR" "$SWAPR.real"; ln -s "$SWAPR.real" "$SWAPR"; fi ;; esac\nexec "$STUB_T/bin/psql" "$@"\n' > "$T/swapbin/psql"; chmod +x "$T/swapbin/psql"
+pgfresh; pgrun registrar-personal; : > "$CALLS"; pgrun registrar-personal SWAPR="$R" PATH="$T/swapbin:$T/bin:$PATH"; rc=$?
+check "B3: a receipt that became a symlink during the DBA script is refused when recording (receipt_after calls the file check, even when nothing needs writing)" '[ $rc -ne 0 ] && grep -q "symbolic link" "$T/out"'
+# B4 no redundant line for a record that is already pre-existing
+pgfresh; pgrun datafeeder; : > "$PGDB"; : > "$PGROLE"; pgrun datafeeder PSQL_SCRIPT=nothing; pgrun datafeeder PSQL_SCRIPT=nothing; rc=$?
+check "B4: a pre-existing record that is not in the cluster is not announced again as 'recorded pre-existing'" '[ $rc -eq 0 ] && ! grep -q "not in the cluster now" "$T/out"'
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

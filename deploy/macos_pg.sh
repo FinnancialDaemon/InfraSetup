@@ -24,6 +24,7 @@ AFTER_ORIG=""   # set by after_die: the failure of the DBA script, kept when a l
 IN_AFTER=0      # 1 while receipt_after looks the names up again (a lookup failure then means the receipt state is UNKNOWN, not "nothing recorded")
 die() {
   echo "macos_pg: $*" >&2
+  [ -z "${RC_TMP:-}" ] || rm -f "$RC_TMP"   # a half-written receipt temp file never outlives a failed run, whatever trap the caller has
   [ -z "$AFTER_ORIG" ] || [ "$*" = "$AFTER_ORIG" ] || echo "macos_pg: (the DBA script had failed first: $AFTER_ORIG; the receipt state for that component is UNKNOWN: check the cluster by hand before any uninstall --drop-databases)" >&2
   exit 1
 }
@@ -89,7 +90,7 @@ pg_has() {   # pg_has role|database NAME: 0 = it exists in the cluster, 1 = it d
     if [ "$IN_AFTER" = 1 ]; then die "could not ask PostgreSQL whether $1 $2 exists after the DBA script: the receipt state of $1 $2 is UNKNOWN (it may exist and not be recorded; check the cluster by hand before any uninstall --drop-databases)"
     else die "could not ask PostgreSQL whether $1 $2 exists: stopped before the DBA script (nothing was recorded or changed for it)"; fi
   }
-  case "$out" in 1) return 0 ;; '') return 1 ;; *) die "PostgreSQL gave an unexpected answer while asking whether $1 $2 exists: stopped (nothing is guessed; the receipt state of $1 $2 is not changed)" ;; esac
+  case "$out" in 1) return 0 ;; '') return 1 ;; *) die "PostgreSQL gave an unexpected answer while asking whether $1 $2 exists: stopped (nothing is guessed; $([ "$IN_AFTER" = 1 ] && echo "the receipt state of $1 $2 is UNKNOWN: check the cluster by hand before any uninstall --drop-databases" || echo "the receipt state of $1 $2 is not changed"))" ;; esac
 }
 # THE RECEIPT. A name is recorded `created` only when it was proven ABSENT before the DBA script ran and PRESENT after it; present before = `pre-existing`;
 # absent after = nothing recorded (and a stale record of that name becomes `pre-existing`: a later live database of that name must never be droppable).
@@ -103,13 +104,17 @@ RC_MARK="# receipt-format 2: created = proven absent before the DBA script and p
 RC_MARK_RE='^# receipt-format 2:'
 RC_PEND=(); RC_TMP=""
 rc_cleanup() { [ -z "$RC_TMP" ] || rm -f "$RC_TMP"; RC_TMP=""; }
-rc_trap() {   # rc_trap SIGNAL EXITCODE|-: run rc_cleanup on SIGNAL after whatever trap is already there (never replaces it)
-  local sig="$1" code="$2" f old="" act="" cmd
-  f="$(mktemp "${TMPDIR:-/tmp}/rctrap.XXXXXX")" || return 0
-  trap -p "$sig" > "$f"; old="$(cat "$f")"; rm -f "$f"
-  if [ -n "$old" ]; then eval "set -- $old"; act="${3:-}"; fi
-  cmd="rc_cleanup"; [ -z "$act" ] || cmd="$cmd; $act"
-  if [ "$code" = - ]; then trap "$cmd" "$sig"; else trap "$cmd; exit $code" "$sig"; fi
+rc_trap() {   # rc_trap SIGNAL EXITCODE|-: run rc_cleanup on SIGNAL BEFORE whatever trap is already there (that one still runs, with the original $?). Uses RC_TMP (already made, next to the receipt) as the scratch file for `trap -p` (bash 3.2 prints the shell's traps only into a redirect in this shell, not from $(...)); returns 1 when it cannot read the old trap
+  local sig="$1" code="$2" old act="" ignored=0 new
+  trap -p "$sig" > "$RC_TMP" || return 1
+  old="$(cat "$RC_TMP")" || return 1
+  if [ -n "$old" ]; then eval "set -- $old"; act="${3:-}"; [ -n "$act" ] || ignored=1; fi
+  [ "$ignored" -eq 0 ] || return 0   # a signal that is ignored (trap '' INT) stays ignored: a handler would end an ignored signal's run
+  # the pieces are joined by newlines, so an old action that ends in ; or & or a comment still works; the first line keeps $? for the old action
+  if [ "$code" = - ]; then new='RC_Q=$?; rc_cleanup; (exit "$RC_Q")'; else new="rc_cleanup"; fi
+  [ -z "$act" ] || new="$new"$'\n'"$act"
+  [ "$code" = - ] || new="$new"$'\n'"exit $code"
+  trap "$new" "$sig"
 }
 RC_TRAPPED=0
 rc_port_of() {   # rc_port_of TEXT: the receipt's port; fails unless exactly ONE line starts with the word pgport and that line is exactly `pgport DIGITS` (the uninstaller has the same function)
@@ -122,17 +127,23 @@ rc_port_of() {   # rc_port_of TEXT: the receipt's port; fails unless exactly ONE
 rc_newtmp() {   # a private temp file next to the receipt (mktemp: unpredictable name, never follows a link), sets RC_TMP
   [ ! -L "$SRV/etc" ] || die "$SRV/etc is a symbolic link: refusing to write the receipt"
   [ ! -L "$RECEIPT" ] || die "$RECEIPT is a symbolic link: refusing to read or write it"
-  if [ "$RC_TRAPPED" = 0 ]; then RC_TRAPPED=1; rc_trap EXIT -; rc_trap INT 130; rc_trap TERM 143; fi   # first write only: the temp file never outlives the run
   RC_TMP="$(umask 077; mktemp "$RECEIPT.XXXXXX")" || { RC_TMP=""; die "could not make a temporary file next to $RECEIPT"; }
+  if [ "$RC_TRAPPED" = 0 ]; then   # first write only: the temp file never outlives the run; marked done only once the three traps are in place (else it is tried again)
+    { rc_trap EXIT - && rc_trap INT 130 && rc_trap TERM 143; } || die "could not install the clean-up traps for the receipt's temporary file"
+    RC_TRAPPED=1
+  fi
 }
 rc_commit() {   # rc_commit: mode 600 and move RC_TMP over the receipt
   chmod 600 "$RC_TMP" || die "could not set mode 600 on $RECEIPT"
   mv -f "$RC_TMP" "$RECEIPT" || die "could not write $RECEIPT"
   RC_TMP=""
 }
-rc_status() {   # rc_status KIND NAME: prints created or pre-existing from an EXACT line `KIND NAME created|pre-existing`, nothing when there is none; both = pre-existing
-  awk -v a="$1 $2 created" -v b="$1 $2 pre-existing" '$0 == a { c = 1 } $0 == b { p = 1 } END { if (p) print "pre-existing"; else if (c) print "created" }' "$RECEIPT"
+# One meaning of "a line about a name" in status, count and set: its first two fields are KIND and NAME (any spacing, any further fields). `created` counts only
+# from the exact line; `pre-existing` counts from ANY line about the name that has that field (the safe side: a lost pre-existing record is the data-loss risk).
+rc_status() {   # rc_status KIND NAME: prints pre-existing when ANY line about the name has the field pre-existing (even a malformed or padded one), else created when a line is exactly `KIND NAME created`, else nothing
+  awk -v k="$1" -v n="$2" '$1 == k && $2 == n { for (i = 3; i <= NF; i++) if ($i == "pre-existing") p = 1; if ($0 == k " " n " created") c = 1 } END { if (p) print "pre-existing"; else if (c) print "created" }' "$RECEIPT"
 }
+rc_nlines() { awk -v k="$1" -v n="$2" '$1 == k && $2 == n { c++ } END { print c + 0 }' "$RECEIPT"; }   # how many lines are about the name
 rc_check_file() {   # refuse a symlink or a non-regular file; an existing receipt must be for this cluster port (strict pgport line)
   local v
   [ ! -L "$SRV/etc" ] || die "$SRV/etc is a symbolic link: refusing to read or write the receipt"
@@ -143,8 +154,10 @@ rc_check_file() {   # refuse a symlink or a non-regular file; an existing receip
   [ "$v" = "$PORT" ] || die "$RECEIPT was made for the cluster on port $v, this run uses port $PORT: refusing (the uninstaller would drop on the wrong cluster)"
 }
 rc_set() {   # rc_set KIND NAME created|pre-existing: replaces any earlier line of that name
-  rc_check_file; rc_newtmp
-  awk -v k="$1" -v n="$2" '!(NF == 3 && $1 == k && $2 == n)' "$RECEIPT" > "$RC_TMP" && echo "$1 $2 $3" >> "$RC_TMP" || die "could not write $RECEIPT"
+  local st; rc_check_file
+  st="$(rc_status "$1" "$2" 2>/dev/null)"; [ "$3" != created ] || [ "$st" != pre-existing ] || set -- "$1" "$2" pre-existing   # a name that is (even by a malformed line) pre-existing never becomes created
+  rc_newtmp
+  awk -v k="$1" -v n="$2" '!($1 == k && $2 == n)' "$RECEIPT" > "$RC_TMP" && echo "$1 $2 $3" >> "$RC_TMP" || die "could not write $RECEIPT"
   rc_commit
 }
 rc_ensure() {   # after the first successful lookup: create the receipt (with its port) or upgrade a first-build one
@@ -176,16 +189,20 @@ receipt_after() {   # look the same names up again and record: absent before and
   local e k n pre cur
   [ "$DRY" -eq 0 ] || return 0
   IN_AFTER=1
+  rc_check_file
   for e in ${RC_PEND[@]+"${RC_PEND[@]}"}; do
     pre="${e##*:}"; e="${e%:*}"; k="${e%%:*}"; n="${e#*:}"
     cur="$(rc_status "$k" "$n")" || die "could not read $RECEIPT: the receipt state of $k $n is UNKNOWN"
     case "$cur" in ''|created|pre-existing) ;; *) die "unexpected receipt state '$cur' for $k $n" ;; esac
+    [ -z "$cur" ] || [ "$(rc_nlines "$k" "$n")" = 1 ] || rc_set "$k" "$n" "$cur"   # both a created and a pre-existing line (or a repeated one): one line is left, pre-existing wins
     if pg_has "$k" "$n"; then
       if [ "$pre" = present ]; then [ -n "$cur" ] || rc_set "$k" "$n" pre-existing
       else [ -n "$cur" ] || rc_set "$k" "$n" created; fi
     elif [ -n "$cur" ]; then
-      echo "macos_pg: $k $n is recorded '$cur' but is not in the cluster now: recorded pre-existing (a later live one of that name is never dropped)" >&2
-      [ "$cur" = pre-existing ] || rc_set "$k" "$n" pre-existing
+      if [ "$cur" != pre-existing ]; then
+        echo "macos_pg: $k $n is recorded '$cur' but is not in the cluster now: recorded pre-existing (a later live one of that name is never dropped)" >&2
+        rc_set "$k" "$n" pre-existing
+      fi
     fi
   done
   IN_AFTER=0; RC_PEND=()

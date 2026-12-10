@@ -180,18 +180,23 @@ rc_port_of() {   # rc_port_of TEXT: the receipt's port; fails unless exactly ONE
 }
 # RC_TRUST=1 only for a regular (not symlinked) receipt with the exact format-2 marker (`created` proven absent-before, present-after) and exactly one strict
 # `pgport N` line. Anything else (a first-build receipt, a missing or malformed port, a symlink) is UNPROVEN: nothing from it is dumped or dropped.
-RCPT_TEXT=""; RC_TRUST=0; RC_PORT=""; RC_WHY=""   # read once: the receipt lives inside the prefix that step 4 removes
-if [ -n "$RCPT" ] && [ -L "$RCPT" ]; then RC_WHY="$RCPT is a symbolic link"
-elif [ -n "$RCPT" ] && [ -f "$RCPT" ]; then
-  RCPT_TEXT="$(cat "$RCPT")"
-  if [ "$SRV_PRESENT" -eq 1 ] && [ -L "$SRV/etc" ]; then RC_WHY="$SRV/etc is a symbolic link"
+RCPT_TEXT=""; RC_TRUST=0; RC_PORT=""; RC_WHY=""; RC_SEEN=0   # read once: the receipt lives inside the prefix that step 4 removes; RC_SEEN=1: something is there (even a link or an unreadable file)
+if [ -n "$RCPT" ] && { [ -L "$RCPT" ] || [ -e "$RCPT" ]; }; then
+  RC_SEEN=1
+  # the checks that need no content come first; the text is read only for a regular, readable, unlinked receipt
+  if [ -L "$RCPT" ]; then RC_WHY="$RCPT is a symbolic link"
+  elif [ -z "$RCPT_ARG" ] && [ "$SRV_PRESENT" -eq 1 ] && [ -L "$SRV/etc" ]; then RC_WHY="$SRV/etc is a symbolic link"   # only the receipt found through the prefix; a --receipt FILE elsewhere is judged by itself
+  elif [ ! -f "$RCPT" ]; then RC_WHY="it is not a regular file"
+  elif [ ! -r "$RCPT" ]; then RC_WHY="it is not readable (check its permissions)"
+  elif ! RCPT_TEXT="$(cat "$RCPT" 2>/dev/null)"; then RC_WHY="it could not be read"
   elif ! printf '%s\n' "$RCPT_TEXT" | grep -q '^# receipt-format 2:'; then RC_WHY="it has no '# receipt-format 2:' marker line (a receipt of the first build: its 'created' lines were written before the script ran and are unproven)"
-  elif ! RC_PORT="$(rc_port_of "$RCPT_TEXT")"; then RC_PORT=""; RC_WHY="it has no single strict 'pgport NUMBER' line (none, several or a malformed one), so the cluster it was made for is unknown"
+  elif ! RC_PORT="$(rc_port_of "$RCPT_TEXT")"; then RC_WHY="it has no single strict 'pgport NUMBER' line (none, several or a malformed one), so the cluster it was made for is unknown"
   elif [ -n "${PGPORT:-}" ] && [ "$PGPORT" != "$RC_PORT" ]; then RC_WHY="PGPORT=$PGPORT is set in the environment but the receipt was made for the cluster on port $RC_PORT"
   else RC_TRUST=1; fi
 fi
+[ "$RC_TRUST" -eq 1 ] || { RCPT_TEXT=""; RC_PORT=""; }   # nothing of an untrusted receipt (names, port) can reach a later step
 if [ "$DROPDB" -eq 1 ]; then
-  [ -n "$RCPT" ] && { [ -f "$RCPT" ] || [ -L "$RCPT" ]; } || die "--drop-databases needs the receipt <prefix>/etc/install.receipt (or --receipt FILE from a backup): without a record of what THIS install created, nothing can be dropped safely by name (the owner's live databases datafeeder, newsfeeder... may carry the same names). Not found: ${RCPT:-no prefix}"
+  [ "$RC_SEEN" -eq 1 ] || die "--drop-databases needs the receipt <prefix>/etc/install.receipt (or --receipt FILE from a backup): without a record of what THIS install created, nothing can be dropped safely by name (the owner's live databases datafeeder, newsfeeder... may carry the same names). Not found: ${RCPT:-no prefix}"
   [ "$RC_TRUST" -eq 1 ] || die "--drop-databases refused, nothing was dropped or touched: the receipt $RCPT cannot be trusted: $RC_WHY. Drop by hand only what you KNOW this install created, as your PostgreSQL superuser (dropdb NAME; DROP ROLE NAME), after checking the names against your own databases."
 fi
 
@@ -222,14 +227,14 @@ for f in ${OTHERLA[@]+"${OTHERLA[@]}"}; do note "LaunchAgents:       $f (NOT our
 # a stale pid file whose number was reused by another program must never be treated as ours
 loaded() { launchctl print "$DOM/$1" >/dev/null 2>&1; }
 pid_is_ours() {   # pid_is_ours PID SERVICE
-  local a lo
+  local a lo pats
   a="$(ps -p "$1" -o args= 2>/dev/null)"
   case "$a" in *"$SRV/"*) return 0 ;; esac
-  if [ "$LINKOURS" -eq 1 ]; then case "$a" in *"$LINK/"*) return 0 ;; esac; fi
+  pats=(-e "$SRV/"); if [ "$LINKOURS" -eq 1 ]; then pats+=(-e "$LINK/"); case "$a" in *"$LINK/"*) return 0 ;; esac; fi
   # the launchd fallback: the loaded job names our prefix AND the pid it reports is THIS pid (a stale pid file whose number was reused is not ours)
   if have launchctl; then
     lo="$(launchctl print "$DOM/finndaemon.$2" 2>/dev/null)" || return 1
-    printf '%s\n' "$lo" | grep -qF -e "$SRV/" && printf '%s\n' "$lo" | grep -Eq "^[[:space:]]*pid = $1\$" && return 0
+    printf '%s\n' "$lo" | grep -qF "${pats[@]}" && printf '%s\n' "$lo" | grep -Eq "^[[:space:]]*pid = $1\$" && return 0
   fi
   return 1
 }
@@ -260,7 +265,7 @@ report_ports() {   # NOT OURS = a listener whose pid is not in our pid files; re
 report_ports
 rc_count() { printf '%s\n' "$RCPT_TEXT" | grep -cE "^(role|database) [a-z][a-z0-9_]* $1\$"; }   # only the role and database lines, exact
 if [ "$RC_TRUST" -eq 1 ]; then note "receipt:           $RCPT ($(rc_count created) created, $(rc_count pre-existing) pre-existing; format 2, pgport $RC_PORT)"
-elif [ -n "$RCPT" ] && { [ -f "$RCPT" ] || [ -L "$RCPT" ]; }; then note "receipt:           $RCPT NOT TRUSTED ($RC_WHY): its entries are unproven, nothing from it is dumped or dropped"
+elif [ "$RC_SEEN" -eq 1 ]; then note "receipt:           $RCPT NOT TRUSTED ($RC_WHY): its entries are unproven, nothing from it is dumped or dropped"
 else note "receipt:           none ($([ "$DROPDB" -eq 1 ] || echo 'PostgreSQL is not touched by default anyway'))"; fi
 note "backup dir:        $BK"
 if [ "$SRV_PRESENT" -eq 0 ] && [ "$SRV_EMPTY" -eq 0 ] && [ "$WS_PRESENT" -eq 0 ] && [ "$LINKOURS" -eq 0 ] && [ "${#OURLA[@]}" -eq 0 ] && [ "$DROPDB" -eq 0 ]; then
@@ -278,7 +283,7 @@ pgtool() {   # the Homebrew keg-only postgresql@N tool when there is one, else P
   command -v "$1" 2>/dev/null || echo "$1"
 }
 created_names() { [ "$RC_TRUST" -eq 1 ] || return 0; printf '%s\n' "$RCPT_TEXT" | sed -n "s/^$1 \\([a-z][a-z0-9_]*\\) created\$/\\1/p"; }
-preex_names() { printf '%s\n' "$RCPT_TEXT" | sed -n "s/^$1 \\([a-z][a-z0-9_]*\\) pre-existing\$/\\1/p"; }
+preex_names() { [ "$RC_TRUST" -eq 1 ] || return 0; printf '%s\n' "$RCPT_TEXT" | sed -n "s/^$1 \\([a-z][a-z0-9_]*\\) pre-existing\$/\\1/p"; }
 PGPATHDIR=""; _pgd="$(pgtool pg_dump)"; case "$_pgd" in /*) PGPATHDIR="$(dirname "$_pgd")" ;; esac   # Homebrew's keg-only postgresql@N/bin is not on PATH: backup.sh needs it
 psqla() { "$(pgtool psql)" -X -At -h localhost -p "$PGPORTN" -U "$ADMIN" -d postgres -v ON_ERROR_STOP=1 "$@"; }
 
@@ -345,7 +350,16 @@ elif [ "$SRV_PRESENT" -eq 1 ]; then
   if [ -n "$RC_WHY" ]; then note "receipt $RCPT is not trusted ($RC_WHY): no database is dumped from it; databases are backed up only as far as backup.sh covers them"
   else note "no receipt in $RCPT (an install before receipts): databases are backed up only as far as backup.sh covers them"; fi
 fi
-if [ -n "$RCPT" ] && [ -f "$RCPT" ]; then echo "+ cp $RCPT $PART/install.receipt"; [ "$EXEC" -eq 0 ] || { ( umask 077; cp "$RCPT" "$PART/install.receipt" ) || backup_fail "could not copy the receipt"; }; fi
+if [ "$RC_SEEN" -eq 1 ]; then   # only a trusted receipt is saved as install.receipt (the name a later --drop-databases --receipt would trust); any other is kept under a name that says so
+  if [ "$RC_TRUST" -eq 1 ]; then RCNAME=install.receipt
+  elif [ -f "$RCPT" ] && [ -r "$RCPT" ]; then RCNAME=install.receipt.UNTRUSTED
+  else RCNAME=""; fi
+  if [ -z "$RCNAME" ]; then note "the receipt $RCPT ($RC_WHY) is not copied into the backup"
+  else
+    [ "$RC_TRUST" -eq 1 ] || note "the receipt is NOT TRUSTED ($RC_WHY): it is kept as $RCNAME for reading only; no --drop-databases can use it"
+    echo "+ cp $RCPT $PART/$RCNAME"; [ "$EXEC" -eq 0 ] || { ( umask 077; cp "$RCPT" "$PART/$RCNAME" ) || backup_fail "could not copy the receipt"; }
+  fi
+fi
 echo "+ write the list of what will be removed to $PART/removal-list.txt"
 [ "$EXEC" -eq 0 ] || { ( umask 077; removal_list > "$PART/removal-list.txt" ) || backup_fail "could not write the removal list"; }
 echo "+ sha256 manifest, then mv $PART $BKS"
@@ -481,7 +495,8 @@ elif [ "$DROPDB" -eq 1 ]; then
 else
   note "nothing was dropped (default). The install recorded as created: databases [$(created_names database | tr '\n' ' ')] roles [$(created_names role | tr '\n' ' ')];"
   note "pre-existing and never to be dropped: databases [$(preex_names database | tr '\n' ' ')] roles [$(preex_names role | tr '\n' ' ')]"
-  note "to drop what was created: re-run with --drop-databases (add --receipt $BKS/install.receipt once the prefix is gone)"
+  if [ "$RC_TRUST" -eq 1 ]; then note "to drop what was created: re-run with --drop-databases (add --receipt $BKS/install.receipt once the prefix is gone)"
+  else note "this receipt is not trusted, so --drop-databases cannot use it: drop by hand only what you know this install created"; fi
 fi
 echo "Homebrew packages and the PostgreSQL server are untouched. By hand, only if you want them gone (nothing here runs them):"
 echo "   brew services list; brew uninstall postgresql@17 python@3.12   (the data folder \$(brew --prefix)/var/postgresql@17 stays until you delete it)"
