@@ -459,6 +459,9 @@ exit 0
 EOS
 for c in apt-get systemctl useradd add-apt-repository gpg; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$c" > "$S/bin/$c"; done
 printf '#!/bin/sh\nexec python3 "$@"\n' > "$S/bin/python3.12"
+# hermetic operational check: `finndaemon check` asks http://127.0.0.1:87xx/v1/health with curl; this stub answers ready for every port, so the run
+# passes with or without the owner's real daemons listening (the real ports are never asked)
+printf '#!/bin/sh\necho "{\\"status\\": \\"ready\\"}"\n' > "$S/bin/curl"
 chmod +x "$S/bin/"*
 export STUB_ROOT="$S/root"
 sr() {  # sr ARGS...: a server-path run with every stub; HOME is a temp dir; stdin closed

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fake launchctl for tests (never the real one): `bootstrap gui/UID PLIST` starts the plist's ProgramArguments as launchd would (a background process
 with the plist's environment, working directory and log file), `bootout gui/UID/LABEL` ends it, `print gui/UID/LABEL` says whether it is loaded,
-`list` prints loaded labels. Jobs (StartCalendarInterval) are only recorded. STUB_NOKILL=1: bootout forgets the job but leaves the process running."""
+`list` prints loaded labels (`print` shows the text in $LD_PRINT/LABEL when a test made one). Jobs (StartCalendarInterval) are only recorded. STUB_NOKILL=1: bootout forgets the job but leaves the process running."""
 import os, plistlib, signal, subprocess, sys
 st = os.environ["LD_STATE"]; os.makedirs(st, exist_ok=True)
 open(os.environ["CALLS"], "a").write("launchctl " + " ".join(sys.argv[1:]) + "\n")
@@ -28,7 +28,11 @@ elif cmd == "bootout":
         try: os.kill(int(pid), signal.SIGTERM)
         except ProcessLookupError: pass
 elif cmd == "print":
-    sys.exit(0 if os.path.exists(os.path.join(st, label_of(a[1]))) else 113)
+    lab = label_of(a[1])
+    if not os.path.exists(os.path.join(st, lab)): sys.exit(113)
+    pt = os.path.join(os.environ.get("LD_PRINT", st + ".print"), lab)   # a test can give a loaded job a definition text (its paths)
+    if os.path.exists(pt): sys.stdout.write(open(pt).read())
+    sys.exit(0)
 elif cmd == "list":
     print("PID\tStatus\tLabel")
     for lab in sorted(os.listdir(st)): print("-\t0\t" + lab)
