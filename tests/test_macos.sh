@@ -197,6 +197,7 @@ check "--mode C on Darwin hands over to the macOS path (title) and a dry run suc
 inst --mode C --yes --dry-run --backup-dir "$BK"; rc=$?
 check "dry run: exit 0; nothing is created (no prefix, no link, no home, no LaunchAgent), no clone, no sudo, no brew, no launchctl, no component script" \
   '[ $rc -eq 0 ] && [ ! -e "$SRV" ] && [ ! -e "$LINK" ] && [ ! -e "$WS" ] && [ -z "$(ls "$LA")" ] && ! mutating_calls && [ ! -s "$LOG" ]'
+check "dry run says it would ask about the Analyst and Counsel hosts" 'grep -q "would ask how the Analyst and the Counsel run" "$T/out"'
 check "dry run says it would ask for the EODHD key and check the logins" 'grep -q "would ask for it, hidden" "$T/out" && grep -q "would check the claude and agy logins" "$T/out"'
 check "dry run prints the stack manifest with the main branch, and the clone commands it would run" 'grep -q "Registrar .*main" "$T/out" && grep -q "^+ git clone --branch main https://github.com/FinnancialDaemon/Desk.git $SRV/lib/Desk" "$T/out"'
 check "dry run names both prefixes, the symlink, the one sudo step, and the outside-the-prefix list" 'grep -q "$SRV" "$T/out" && grep -q "$WS" "$T/out" && grep -q "ln -sfn $SRV $LINK" "$T/out" && grep -q "outside the prefixes, complete list" "$T/out"'
@@ -270,6 +271,7 @@ inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
 check "a real run with --yes but without --approve-sudo stops at the sudo step and creates nothing" '[ $rc -ne 0 ] && grep -q "needs your approval" "$T/out" && ! grep -q "^sudo" "$CALLS" && [ ! -e "$SRV" ]'
 STUB_EXEC=1 inst --mode C --yes --approve-sudo --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
 check "with --approve-sudo exactly two sudo calls run (install -d for the prefix, ln -sfn for the symlink) and the rest is user-level" '[ $rc -eq 0 ] && [ "$(grep -c "^sudo" "$CALLS")" = 2 ] && grep -q "^sudo install -d -o $(id -un) -g $(id -gn) $SRV$" "$CALLS" && grep -q "^sudo ln -sfn $SRV $LINK$" "$CALLS" && [ -O "$SRV" ]'
+check "--yes does not ask about the model hosts and writes no model key" 'grep -q "not asked (--yes or no terminal)" "$T/out" && [ -z "$(find "$SRV" -name "analyst.token" -o -name "counsel.token")" ]'
 check "--yes never asks for the EODHD key and writes no key file; the logins are checked" 'grep -q -- "--yes: not asked" "$T/out" && grep -q "claude: logged in" "$T/out" && grep -q "agy: installed" "$T/out" && [ -z "$(find "$SRV" -name eodhd.token)" ]'
 chmod 755 "$OPT"
 

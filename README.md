@@ -141,6 +141,8 @@ The order, on a workstation or WSL (each step idempotent; `--dry-run` first):
 `--skip launchers` / `--skip operator` skip those steps; `--skip analysts` skips all of them. These steps are for the workstation and WSL paths; on the server path OpenCode is the launcher (`--register-opencode`).
 At a terminal (not with `--yes`, piped input or a server install) the installer asks once for the EODHD API key (hidden, Enter skips) and writes `eodhd.token` (mode 600) for DataFeeder and NewsFeeder; an existing file is kept and no provider is enabled. It also reports whether `claude` is logged in; `agy` has no status command, so it only reminds you.
 
+In mode C on macOS, at a terminal, the installer also asks how the Desk's Analyst and Counsel run (Enter skips a role): **A** API, with each key typed hidden into `etc/secrets/desk/<role>.token` (mode 600), or **B** an agent program found on the machine (`claude`, `agy`, `opencode`, `hermes`) with your command line. It stores the answers with `desk settings set`, requires two different vendors, defaults nothing but the empty working directory, and calls no model. `codex` and `muse` are not supported by the Desk. Ask again later with `deploy/deskhosts.sh` (the installer prints the command). WSL and server installs do not ask yet.
+
 `bin/finndaemon check` adds WARN-level rows: postgres (on demand), `claude` and `agy` presence and version, the PATH links, cron (running, entry), token file modes, each launchers.env politics key (`unset (needs your decision)`), `.gitattributes`, and on WSL the WSL rows.
 
 ## What it does

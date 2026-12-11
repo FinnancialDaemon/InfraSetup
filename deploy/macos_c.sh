@@ -77,7 +77,7 @@ note "Workstation part:   $WS"
 note "services:           the finndaemon supervisor (user-level launchd agents, on demand); jobs only for the calendars you pass${CALS:+ (${#CALS[@]})}"
 note "backup dir:         $BK"
 note "outside the prefixes, complete list: PostgreSQL (Homebrew, the one existing cluster: the Hub, the Desk and the personal Registrar get their own databases and roles in it), the $LINK symlink, ~/Library/LaunchAgents links of scheduled jobs, --backup-dir"
-note "this installer never writes a model credential, a token VALUE the owner decides, a setting number, a calendar you did not give, or a profile"
+note "this installer writes a model credential only when you type it at its hidden prompt; it never decides a token value, a setting number, a calendar or a profile"
 
 step "1. Preflight (read-only)"
 PGPORT="${PGP:-${PGPORT:-5432}}" "$HERE/macos_preflight.sh" --mode C --backup-dir "$BK" ${MD_ARGS[@]+"${MD_ARGS[@]}"}; pf=$?
@@ -204,6 +204,11 @@ if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/
 run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
 echo "-- Desk (S12, intake 8706; run job)"
 venv "$L/Desk" "[test]"
+echo "-- Analyst and Counsel hosts (optional)"
+DH=("$L/Desk/.venv/bin/desk" "$HV/desk" "$SRV/etc/secrets/desk" "$HV/desk/hosts")
+if [ "$DRY" -eq 1 ]; then note "would ask how the Analyst and the Counsel run (API with your key, or an agent program)"
+elif [ "$YES" -eq 1 ] || { [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; }; then note "not asked (--yes or no terminal); later: $HERE/deskhosts.sh ${DH[*]}"
+else "$HERE/deskhosts.sh" "${DH[@]}" || note "the Analyst and Counsel hosts were not configured (above); the install goes on"; fi
 echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
 run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714
 echo "-- Analysts, Operator tools (finn) and the Workstation"

@@ -309,9 +309,10 @@ echo "+ mkdir -p -m 700 $BK (an existing folder keeps its mode); mkdir -m 700 $P
 tar_one() {   # tar_one PREFIX LABEL: etc/ and var/ (without var/run), modes as they are
   local p="$1" l="$2" par nm a="$PART/$2-etc-var.tar.gz"
   par="$(dirname "$p")"; nm="$(basename "$p")"
-  echo "+ tar -czf $a --exclude $nm/var/run -C $par $nm/etc $nm/var"
+  # a model key is in no backup (design 4.6): after an uninstall the person types it again
+  echo "+ tar -czf $a --exclude $nm/var/run --exclude $nm/etc/secrets/desk/{analyst,counsel}.token -C $par $nm/etc $nm/var"
   [ "$EXEC" -eq 1 ] || return 0
-  ( umask 077; tar -czf "$a" --exclude "$nm/var/run" -C "$par" "$nm/etc" "$nm/var" ) || backup_fail "tar of $p failed"
+  ( umask 077; tar -czf "$a" --exclude "$nm/var/run" --exclude "$nm/etc/secrets/desk/analyst.token" --exclude "$nm/etc/secrets/desk/counsel.token" -C "$par" "$nm/etc" "$nm/var" ) || backup_fail "tar of $p failed"
   chmod 600 "$a" || backup_fail "could not set mode 600 on $a"
   ( umask 077; tar -tzf "$a" > "$PART/$l.list" 2>/dev/null ) || backup_fail "the archive $a does not list"
   [ -s "$PART/$l.list" ] && grep -q "^$nm/etc/" "$PART/$l.list" && grep -q "^$nm/var/" "$PART/$l.list" || backup_fail "the archive $a lists no etc/ or var/ entries"
