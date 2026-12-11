@@ -77,7 +77,7 @@ note "Workstation part:   $WS"
 note "services:           the finndaemon supervisor (user-level launchd agents, on demand); jobs only for the calendars you pass${CALS:+ (${#CALS[@]})}"
 note "backup dir:         $BK"
 note "outside the prefixes, complete list: PostgreSQL (Homebrew, the one existing cluster: the Hub, the Desk and the personal Registrar get their own databases and roles in it), the $LINK symlink, ~/Library/LaunchAgents links of scheduled jobs, --backup-dir"
-note "this installer never writes a model credential, a token VALUE the owner decides, a setting number, a calendar you did not give, or a profile"
+note "this installer writes a model credential only when you type it at its hidden prompt; it never decides a token value, a setting number, a calendar or a profile"
 
 step "1. Preflight (read-only)"
 PGPORT="${PGP:-${PGPORT:-5432}}" "$HERE/macos_preflight.sh" --mode C --backup-dir "$BK" ${MD_ARGS[@]+"${MD_ARGS[@]}"}; pf=$?
@@ -183,6 +183,11 @@ echo "-- NewsFeeder (S3, 8701)"
 must "$L/NewsFeeder/install.sh"; run "$L/NewsFeeder/install.sh" --with-postgres
 run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$HV/newsfeeder/secrets/agents.token" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
 mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
+echo "-- EODHD API key (optional; prices and news counts)"
+if [ "$DRY" -eq 1 ]; then note "would ask for it, hidden (Enter skips), for: $HV/datafeeder and $HV/newsfeeder"
+elif [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: $HV/datafeeder and $HV/newsfeeder"
+elif [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked (put the key in <home>/secrets/eodhd.token yourself, mode 600)"   # piped lines are never taken as a key
+else "$HERE/eodhdkey.sh" "$HV/datafeeder" "$HV/newsfeeder" || note "the EODHD key was not stored (above); the install goes on"; fi
 echo "-- Screener (S5, 8705)"
 must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
 run "$L/Screener/setup.sh" --home "$HV/screener"
@@ -199,6 +204,11 @@ if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/
 run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
 echo "-- Desk (S12, intake 8706; run job)"
 venv "$L/Desk" "[test]"
+echo "-- Analyst and Counsel hosts (optional)"
+DH=("$L/Desk/.venv/bin/desk" "$HV/desk" "$SRV/etc/secrets/desk" "$HV/desk/hosts")
+if [ "$DRY" -eq 1 ]; then note "would ask how the Analyst and the Counsel run (API with your key, or an agent program)"
+elif [ "$YES" -eq 1 ] || { [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; }; then note "not asked (--yes or no terminal); later: $HERE/deskhosts.sh ${DH[*]}"
+else "$HERE/deskhosts.sh" "${DH[@]}" || note "the Analyst and Counsel hosts were not configured (above); the install goes on"; fi
 echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
 run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714
 echo "-- Analysts, Operator tools (finn) and the Workstation"
@@ -209,6 +219,8 @@ mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" analysts "$WV/ana
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" analysts "$WV/analysts/secrets/eventhub.token" read "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" waker "$WV/analysts/secrets/waker.token" read,ack "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" eventhub-manual "$WV/analysts/secrets/eventhub-manual.token" publish manual local
+echo "-- Analyst and Counsel logins"
+if [ "$DRY" -eq 1 ]; then note "would check the claude and agy logins (read-only)"; else "$HERE/logincheck.sh"; fi
 run install -d -m 750 "$WS/bin"
 if [ "$DEFER" = 1 ]; then note "another version is live on $LINK: the links in $WS/bin are NOT repointed (./setup.sh upgrade --mode C does)"; else
 for t in analysts finn; do

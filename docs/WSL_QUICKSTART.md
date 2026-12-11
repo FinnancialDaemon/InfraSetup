@@ -70,6 +70,7 @@ Only the owner should apply it: these are one person's choices, not a recommenda
 
 ### 8. Keys, data and the one-machine rule
 - Provider keys are yours to place (mode 600): `~/.findaemon/datafeeder/secrets/eodhd.token` and `tiingo.token`; `~/.findaemon/newsfeeder/secrets/eodhd.token` for the news counts. SEC sources need `newsfeeder contact set`.
+- At a terminal (not with `--yes`, piped input or a server install) the installer asks once for the EODHD API key (hidden, Enter skips) and writes `eodhd.token` (mode 600) for DataFeeder and NewsFeeder; an existing file is kept and no provider is enabled. It also reports whether `claude` is logged in; `agy` has no status command, so it only reminds you.
 - Service tokens made by setup last 30 days; renew with each service's `tokens rotate`.
 - DataFeeder's daily level runs when the daemon starts and every 24 hours after. Start or restart it after 16:30 New York, or the evening radar sees the previous session.
 - Only one machine should make records: stop the old machine's waker and cron before you start them here. `bin/finndaemon start` (all) starts the waker as soon as a launcher and a rule exist, including after a profile apply.

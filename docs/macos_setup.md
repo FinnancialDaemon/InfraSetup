@@ -5,6 +5,8 @@ Design: `design.md` 4.10 and 4.14 (v2.1). This runbook is for the owner; the too
 
 What mode C gives you: the Server part in `/opt/FinnDaemon-<version>` (one `sudo` step creates it and gives it to you; `/opt/FinnDaemon` is a symlink to the active one), the Workstation part in `$HOME/FinnDaemon`, one code checkout under the Server prefix, PostgreSQL = Homebrew `postgresql@N` as it is, and the `finndaemon` supervisor (user-level launchd agents, started on demand, never at login). Everything of ours is inside the two prefixes. Outside them, only: PostgreSQL, the `/opt/FinnDaemon` symlink, `~/Library/LaunchAgents` links of the jobs you schedule, and your `--backup-dir`.
 
+At a terminal (not with `--yes`, piped input or a server install) the installer asks once for the EODHD API key (hidden, Enter skips) and writes `eodhd.token` (mode 600) for DataFeeder and NewsFeeder; an existing file is kept and no provider is enabled. It also reports whether `claude` is logged in; `agy` has no status command, so it only reminds you.
+
 ## 0. Before anything
 
 1. Pick a backup folder outside both prefixes (no default). Example: `~/FinnBackups`. It must not lie inside `/opt/FinnDaemon-2.1`, `/opt/FinnDaemon` or `~/FinnDaemon` (symlinks and case are resolved; setup refuses it).
@@ -106,6 +108,8 @@ Settings that stay yours (unset means the component refuses and names the key; n
 - Screener: profile (hash), run/grade/drop calendars, settings.
 - Registrar-Hub: `max_filing_lag_sessions`, `calendar_symbol`, `min_sample_size`, `confidence_level`, `bootstrap_seed`, `bootstrap_resamples`, the gate criteria `gate_*`.
 - Predictor: `min_sample_size`, `hub.url`, `hub.token_file`, `screener.url`, `screener.token_file`, `evaluation.train_months|test_months|step_months`, `holdout.start|end`, `http.timeout_s`, rate limit and lockout (`predictor config set|unset|show`).
+- In mode C on macOS, at a terminal, the installer also asks how the Desk's Analyst and Counsel run (Enter skips a role): **A** API, with each key typed hidden into `etc/secrets/desk/<role>.token` (mode 600), or **B** an agent program found on the machine (`claude`, `agy`, `opencode`, `hermes`) with your command line. It stores the answers with `desk settings set`, requires two different vendors, defaults nothing but the empty working directory, and calls no model. `codex` and `muse` are not supported by the Desk. Ask again later with `deploy/deskhosts.sh` (the installer prints the command). WSL and server installs do not ask yet.
+- The two Desk model keys (`analyst.token`, `counsel.token`) are in no backup, the uninstaller's included: after a restore or reinstall you type them again.
 - Desk: `analyst_host`, `counsel_host`, `host.<role>.endpoint|command|workdir|time_limit_seconds|credential_file|credential_env|model`, `feeder_url.<DataFeeder|NewsFeeder|Screener|Registrar-Hub>`, `feeder_token_file.<DataFeeder|NewsFeeder|Screener|Registrar-Hub>` (see above), `price_in_per_mtok.<vendor>`, `price_out_per_mtok.<vendor>`, budget pools, quotas, caps; the model credential file (mode 600 under `etc/secrets/desk/`), never written by a script.
 - Analysts: the launchers' model names, budget, timeout, the waker's limits, rules and launcher; the daily schedule.
 - Proxy (if installed): `proxy.toml`, certificate, allowed networks.
