@@ -139,6 +139,8 @@ The order, on a workstation or WSL (each step idempotent; `--dry-run` first):
 8. **Politics** (printed, never run): the wake limits, a rule, the launcher commands pointing at the installed scripts (analyst and `--profile counsel`), identities, Lens, `candidate_*` settings, radar profile. The waker is started (by `--start`/`--operate` or `bin/finndaemon start waker`) **only once a launcher and a rule exist**.
 
 `--skip launchers` / `--skip operator` skip those steps; `--skip analysts` skips all of them. These steps are for the workstation and WSL paths; on the server path OpenCode is the launcher (`--register-opencode`).
+At a terminal (not with `--yes`, piped input or a server install) the installer asks once for the EODHD API key (hidden, Enter skips) and writes `eodhd.token` (mode 600) for DataFeeder and NewsFeeder; an existing file is kept and no provider is enabled. It also reports whether `claude` is logged in; `agy` has no status command, so it only reminds you.
+
 `bin/finndaemon check` adds WARN-level rows: postgres (on demand), `claude` and `agy` presence and version, the PATH links, cron (running, entry), token file modes, each launchers.env politics key (`unset (needs your decision)`), `.gitattributes`, and on WSL the WSL rows.
 
 ## What it does

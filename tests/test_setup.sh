@@ -48,11 +48,35 @@ run() {  # run ARGS... : fresh HOME unless HOME_KEEP=1; stdin closed
     bash "$SETUP" --token-ttl 30d "$@" ${RUN_EXTRA---feeder-instance default --no-check} </dev/null > "$T/out" 2>&1
 }
 
+# claude and agy are stubs here: the person's own logins are never touched
+mkdir -p "$T/clis"; printf '#!/bin/sh\nexit 1\n' > "$T/clis/claude"; printf '#!/bin/sh\nexit 0\n' > "$T/clis/agy"; chmod +x "$T/clis/"*
+PATH="$T/clis:$PATH"; export PATH
+
 # 1. dry run changes nothing
 run --yes --dry-run; rc=$?
 check "dry run succeeds" '[ $rc -eq 0 ]'
 check "dry run clones nothing" '[ ! -e "$T/home/FinnancialDaemon" ] && [ ! -e "$T/home/agentic_trading" ]'
 check "dry run runs no project script" '[ ! -s "$LOG" ]'
+
+# 1b. the wizard asks for the EODHD key once and fills both feeders; --yes does not ask
+rm -rf "$T/home"; mkdir -p "$T/home"; : > "$LOG"
+printf 'n\n\n\n\n\n\n\nn\nn\nn\ny\nTYPEDKEY9\n' | env -u TRADING_HOME -u FINNDAEMON_HOME HOME="$T/home" LOG="$LOG" INFRA_PIPED_KEY=1 \
+  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+  bash "$SETUP" --token-ttl 30d --feeder-instance default --no-check > "$T/out" 2>&1; rc=$?
+check "wizard: the typed EODHD key lands in both feeder homes, never in the output or the argument log" '[ $rc -eq 0 ] && [ "$(cat "$T/home/.findaemon/datafeeder/secrets/eodhd.token" 2>/dev/null)" = TYPEDKEY9 ] && [ "$(cat "$T/home/.findaemon/newsfeeder/secrets/eodhd.token" 2>/dev/null)" = TYPEDKEY9 ] && ! grep -q TYPEDKEY9 "$T/out" "$LOG"'
+check "wizard: the logins are checked and a logged-out claude does not stop the install" 'grep -q "claude auth login" "$T/out" && grep -q "agy login" "$T/out"'
+run --yes --contact me@example.com; rc=$?
+check "--yes does not ask for the key and writes none" '[ $rc -eq 0 ] && grep -q -- "--yes: not asked" "$T/out" && [ ! -e "$T/home/.findaemon/datafeeder/secrets/eodhd.token" ]'
+
+rm -rf "$T/home"; mkdir -p "$T/home"; : > "$LOG"
+printf 'n\n\n\n\n\n\n\nn\nn\nn\ny\nNOTAKEY9\n' | env -u TRADING_HOME -u FINNDAEMON_HOME -u INFRA_PIPED_KEY HOME="$T/home" LOG="$LOG" \
+  DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" TRADING_URL="$T/src/agentic_trading" \
+  bash "$SETUP" --token-ttl 30d --feeder-instance default --no-check > "$T/out" 2>&1; rc=$?
+check "piped input is never taken as the EODHD key" '[ $rc -eq 0 ] && grep -q "no terminal: not asked" "$T/out" && [ ! -e "$T/home/.findaemon/datafeeder/secrets/eodhd.token" ]'
+
+rm -rf "$T/home"; mkdir -p "$T/home"; : > "$LOG"
+run --yes --skip datafeeder --skip trading; rc=$?
+check "DataFeeder skipped: the NewsFeeder key step still runs" '[ $rc -eq 0 ] && grep -q "== EODHD API key" "$T/out" && grep -q "newsfeeder" "$T/out"'
 
 # 2. SQLite flow
 run --yes --contact me@example.com --start; rc=$?

@@ -183,6 +183,11 @@ echo "-- NewsFeeder (S3, 8701)"
 must "$L/NewsFeeder/install.sh"; run "$L/NewsFeeder/install.sh" --with-postgres
 run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$HV/newsfeeder/secrets/agents.token" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
 mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
+echo "-- EODHD API key (optional; prices and news counts)"
+if [ "$DRY" -eq 1 ]; then note "would ask for it, hidden (Enter skips), for: $HV/datafeeder and $HV/newsfeeder"
+elif [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: $HV/datafeeder and $HV/newsfeeder"
+elif [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked (put the key in <home>/secrets/eodhd.token yourself, mode 600)"   # piped lines are never taken as a key
+else "$HERE/eodhdkey.sh" "$HV/datafeeder" "$HV/newsfeeder" || note "the EODHD key was not stored (above); the install goes on"; fi
 echo "-- Screener (S5, 8705)"
 must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
 run "$L/Screener/setup.sh" --home "$HV/screener"
@@ -209,6 +214,8 @@ mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" analysts "$WV/ana
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" analysts "$WV/analysts/secrets/eventhub.token" read "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" waker "$WV/analysts/secrets/waker.token" read,ack "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" eventhub-manual "$WV/analysts/secrets/eventhub-manual.token" publish manual local
+echo "-- Analyst and Counsel logins"
+if [ "$DRY" -eq 1 ]; then note "would check the claude and agy logins (read-only)"; else "$HERE/logincheck.sh"; fi
 run install -d -m 750 "$WS/bin"
 if [ "$DEFER" = 1 ]; then note "another version is live on $LINK: the links in $WS/bin are NOT repointed (./setup.sh upgrade --mode C does)"; else
 for t in analysts finn; do

@@ -1636,6 +1636,22 @@ opencode_register() {
   note "the analyst launcher line (the person sets it): analysts waker launcher set -- $FD_HOME/opencode/run-analyst.sh   (only when an analyst model and prompt were given)"
 }
 
+ask_eodhd_key() {   # for whichever of DataFeeder and NewsFeeder is installed; not on server installs (the files belong to the service account there)
+  step "EODHD API key (optional)"
+  local homes=()
+  [ $SKIP_DF -eq 1 ] || homes+=("$FD_HOME/datafeeder"); [ $SKIP_NF -eq 1 ] || homes+=("$FD_HOME/newsfeeder")
+  if [ "$DRY" -eq 1 ]; then note "would ask for it, hidden (Enter skips), for: ${homes[*]}"; return 0; fi
+  if [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: ${homes[*]}"; return 0; fi
+  # only a person at a terminal is asked: with piped input the next line may be another answer (even a password), never a key
+  if [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: ${homes[*]}"; return 0; fi
+  "$DEPLOY_DIR/eodhdkey.sh" "${homes[@]}" || note "the EODHD key was not stored (above); the install goes on"
+}
+check_logins() {
+  step "Analyst and Counsel logins"
+  if [ "$DRY" -eq 1 ]; then note "would check the claude and agy logins (read-only)"; return 0; fi
+  "$DEPLOY_DIR/logincheck.sh"
+}
+
 verify_end() {
   step "Verify"
   local va=(--home "$FD_HOME" --code-dir "$FEEDERS_DIR" --user "$SVC_USER") x
@@ -1734,6 +1750,7 @@ fi
 [ $SKIP_DF -eq 0 ] && setup_feeder DataFeeder "$FEEDERS_DIR/DataFeeder" "$FD_HOME/datafeeder" "$WORK/df.dsn" data
 [ $SKIP_DF -eq 0 ] && [ -n "$DF_SYMBOLS" ] && setup_history
 [ $SKIP_NF -eq 0 ] && setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news
+[ "$SERVER" = 0 ] && { [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ]; } && ask_eodhd_key
 [ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && setup_eventhub
 [ $SKIP_SC -eq 0 ] && [ "$SERVER" = 1 ] && setup_screener
 [ $SKIP_HB -eq 0 ] && [ "$SERVER" = 1 ] && setup_hub
@@ -1742,6 +1759,7 @@ fi
 [ $SKIP_PR -eq 0 ] && [ "$SERVER" = 1 ] && setup_predictor
 [ "$IP_WS" = 1 ] && setup_private_hub
 [ $SKIP_AN -eq 0 ] && setup_analysts
+[ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ] && check_logins
 [ $SKIP_RG -eq 0 ] && setup_registrar
 [ $SKIP_TR -eq 0 ] && setup_trading
 [ "$SERVER" = 1 ] && [ "$REGOC" = 1 ] && opencode_register

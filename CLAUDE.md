@@ -47,6 +47,6 @@ You may be Claude Code on the person's workstation driving the server over SSH, 
 
 Real run options (`--operate`, `--symbols`, `--suggested-tickers`, `--tickers-file`, `--registrar-seed-examples`, `--first-run`) store EXAMPLE politics only on the person's explicit option, never over existing values; see README, Real run. Use the ONE instance everywhere (`--feeder-instance`).
 
-Tests: `bash tests/test_setup.sh`, `bash tests/test_deploy.sh`, `bash tests/test_finndaemon.sh`, `bash tests/test_modes.sh`, `bash tests/test_opencode.sh`, `bash tests/test_profile.sh`, `bash tests/test_install_profiles.sh`, `bash tests/test_screener.sh`, `bash tests/test_services.sh`, `bash tests/test_operator.sh`, `bash tests/test_macos.sh`, `bash tests/test_roles.sh`, `bash tests/test_uninstall_macos.sh` (offline).
+Tests: `bash tests/test_setup.sh`, `bash tests/test_deploy.sh`, `bash tests/test_finndaemon.sh`, `bash tests/test_modes.sh`, `bash tests/test_opencode.sh`, `bash tests/test_profile.sh`, `bash tests/test_install_profiles.sh`, `bash tests/test_screener.sh`, `bash tests/test_services.sh`, `bash tests/test_operator.sh`, `bash tests/test_macos.sh`, `bash tests/test_roles.sh`, `bash tests/test_uninstall_macos.sh`, `bash tests/test_keys.sh` (offline).
 
 `./setup.sh --mode A|B|C` (alias `--profile server|workstation|full`) chooses an INSTALL mode (which components and where; see above and README). It is not the saved-settings `profiles/` folder. Workstation and full create the private EventHub tokens (instance `local`, 8714) only from the private hub, never the Server's.
