@@ -1,7 +1,7 @@
 # Set up the whole system on WSL (instructions for an agent)
 
 For Claude Code, `agy`, or any other coding agent asked to install this software on **WSL Ubuntu 24.04** with its owner present.
-Written 2026-11-25. **Nothing here has run on a real WSL yet**: expect defects, report them, do not improvise around them.
+Written 2026-11-25, updated 2026-12-10. **Nothing here has run on a real WSL yet**: expect defects, report them, do not improvise around them.
 
 Background, only if needed: `docs/WSL_QUICKSTART.md`, `docs/wsl_ubuntu24.md`, `profiles/README.md`, and after setup `~/agentic_trading/CONTINUE_HERE.md`.
 The server runbook (`docs/AGENT_PLAYBOOK.md`) is for a different target: do not follow it here.
@@ -99,6 +99,8 @@ Counts on the owner's Mac (2026-11-25): Analysts 1483 passed, 1 skipped; InfraSe
 | `~/.findaemon/datafeeder/secrets/eodhd.token`, `tiingo.token` | price providers |
 | `~/.findaemon/newsfeeder/secrets/eodhd.token` | news mention counts |
 | `newsfeeder contact set EMAIL` (feeder instance `paper`) | SEC news sources |
+
+At a terminal (without `--yes`) the installer asks once for the EODHD key, typed hidden by the owner, and writes both `eodhd.token` files; it also reports whether `claude` is logged in. The Analyst and Counsel host questions exist only in the macOS full install, not on WSL.
 
 ## Step 7. Settings, then services
 
