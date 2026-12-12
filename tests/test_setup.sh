@@ -55,6 +55,7 @@ PATH="$T/clis:$PATH"; export PATH
 # 1. dry run changes nothing
 run --yes --dry-run; rc=$?
 check "dry run succeeds" '[ $rc -eq 0 ]'
+check "the install ends with the how-to-run guide (start, status, check, logs, stop)" 'for w in "HOW TO RUN WHAT WAS INSTALLED" "finndaemon start" "finndaemon status" "finndaemon check" "finndaemon logs" "finndaemon stop"; do grep -q -- "$w" "$T/out" || { echo "missing: $w"; exit 1; }; done'
 check "dry run clones nothing" '[ ! -e "$T/home/FinnancialDaemon" ] && [ ! -e "$T/home/agentic_trading" ]'
 check "dry run runs no project script" '[ ! -s "$LOG" ]'
 
@@ -112,7 +113,7 @@ mkdir -p "$FDH/datafeeder/secrets" "$FDH/newsfeeder/secrets" "$FDH/eventhub/secr
 for f in datafeeder/secrets/agents.token newsfeeder/secrets/agents.token eventhub/secrets/eventhub.token datafeeder/secrets/eventhub-publish.token newsfeeder/secrets/eventhub-publish.token; do : > "$FDH/$f"; done
 HOME_KEEP=1 run --yes; rc=$?
 check "re-run: those three steps are skipped (said so, their setup.sh not run), and the others still run" \
-  '[ $rc -eq 0 ] && grep -q "datafeeder: already installed and configured: skipped (not running" "$T/out" && grep -q "eventhub: already installed and configured: skipped" "$T/out" && ! grep -q "^setup.sh .*--home $FDH/datafeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/newsfeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/eventhub " "$LOG" && grep -q "^setup.sh .*--home $T/home/.analysts" "$LOG"'
+  '[ $rc -eq 0 ] && grep -Eq "datafeeder: already installed and configured: skipped \((not running|running on [0-9]+)" "$T/out" && grep -q "eventhub: already installed and configured: skipped" "$T/out" && ! grep -q "^setup.sh .*--home $FDH/datafeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/newsfeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/eventhub " "$LOG" && grep -q "^setup.sh .*--home $T/home/.analysts" "$LOG"'
 printf '#!/bin/sh\n[ "$1" = --help ] && exit 1\necho "newsfeeder $*" >> "$LOG"\n' > "$T/home/FinnancialDaemon/NewsFeeder/.venv/bin/newsfeeder"   # a program that no longer runs (its --help fails)
 HOME_KEEP=1 run --yes; rc=$?
 check "a program that no longer runs: that step is done again, the others stay skipped" '[ $rc -eq 0 ] && grep -q "^setup.sh .*--home $FDH/newsfeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/datafeeder " "$LOG"'

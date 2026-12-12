@@ -239,6 +239,7 @@ echo "# setup.sh --mode C on macOS: the complete path (dry run, then a stub-host
 fresh
 inst --mode C --yes --dry-run --backup-dir "$BK"; rc=$?
 check "--mode C on Darwin hands over to the macOS path (title) and a dry run succeeds" '[ $rc -eq 0 ] && grep -q "Plan: macOS install, mode C" "$T/out" && grep -q "done (dry run: nothing was changed)" "$T/out"'
+check "the install ends with the how-to-run guide: start (server, workstation, one service), status, check, smoke test, logs, stop, backup, uninstall" 'for w in "HOW TO RUN WHAT WAS INSTALLED" "finndaemon-server start" "finndaemon-workstation start" "finndaemon start screener" "finndaemon pg start" "finndaemon status" "finndaemon check" "smoke_macos.sh --prefix" "finndaemon logs" "finndaemon-server stop" "finndaemon-workstation stop" "finndaemon stop" "backup.sh --backup-dir" "finndaemon-uninstall" "no active profile"; do grep -q -- "$w" "$T/out" || { echo "missing: $w"; exit 1; }; done'
 inst --mode C --yes --dry-run --backup-dir "$BK"; rc=$?
 check "dry run: exit 0; nothing is created (no prefix, no link, no home, no LaunchAgent), no clone, no sudo, no brew, no launchctl, no component script" \
   '[ $rc -eq 0 ] && [ ! -e "$SRV" ] && [ ! -e "$LINK" ] && [ ! -e "$WS" ] && [ -z "$(ls "$LA")" ] && ! mutating_calls && [ ! -s "$LOG" ]'
@@ -305,7 +306,7 @@ check "the first run recorded every finished step (Server: install.steps, Workst
   '( for n in eventhub datafeeder newsfeeder screener registrar-hub predictor desk; do grep -q "^$n " "$SRV/etc/install.steps" || exit 1; done; for n in events-local analysts registrar-personal; do grep -q "^$n " "$WS/etc/install.steps" || exit 1; done; [ "$(mode_of "$SRV/etc/install.steps")" = 600 ] && [ "$(mode_of "$WS/etc/install.steps")" = 600 ] )'
 check "the re-run ran no component install or setup, no migrate and no token command, and said each step is skipped" \
   '! grep -q "setup.sh\|install.sh\|migrate\|tokens create" "$LOG" && [ "$(grep -c "already installed and configured: skipped" "$T/out")" -ge 10 ] && grep -q "datafeeder: already installed and configured: skipped" "$T/out"'
-check "the skip line says whether the daemon is running (no daemon here: not running, never started by the installer)" 'grep -q "datafeeder: already installed and configured: skipped (not running" "$T/out" && ! grep -q "^launchctl bootstrap" "$CALLS"'
+check "the skip line says whether the daemon is running (not running, or running on its port when a real one is up; never started by the installer)" 'grep -Eq "datafeeder: already installed and configured: skipped \((not running|running on [0-9]+)" "$T/out" && ! grep -q "^launchctl bootstrap" "$CALLS"'
 # a missing token file: only that component is done again
 rm -f "$SRV/etc/secrets/datafeeder/agents.token"
 inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
@@ -357,6 +358,17 @@ bash "$ROOT/deploy/manifest.sh" --manifest "$MF" sync "$T/lib" Desk > "$T/out" 2
 check "a clone already on the branch is kept" 'grep -q "already at" "$T/out"'
 bash "$ROOT/deploy/manifest.sh" --manifest "$MF" --dry-run sync "$T/lib2" Desk > "$T/out" 2>&1
 check "sync --dry-run prints the clone and creates nothing" 'grep -q "^+ git clone --branch v2.1-hosts" "$T/out" && [ ! -e "$T/lib2" ]'
+
+echo "# postinstall_help.sh: one guide, the role decides the lines (text only, nothing runs)"
+PH="$ROOT/deploy/postinstall_help.sh"
+"$PH" --platform macos --role server --bin /x/bin --infra /i > "$T/ph"; rc=$?
+check "server role: Server lines only, no Workstation start" '[ $rc -eq 0 ] && grep -q "finndaemon-server start" "$T/ph" && ! grep -q "finndaemon-workstation" "$T/ph"'
+"$PH" --platform macos --role workstation --bin /x/bin --ws-bin /w/bin --infra /i > "$T/ph"; rc=$?
+check "workstation role: Workstation lines only, no Server start or stop" '[ $rc -eq 0 ] && grep -q "finndaemon-workstation start" "$T/ph" && ! grep -q "finndaemon-server" "$T/ph"'
+"$PH" --platform linux --role server --bin /x/bin --infra /i --systemd > "$T/ph"; rc=$?
+check "linux: systemd note, ./setup.sh --verify instead of the macOS smoke test, ./setup.sh uninstall" '[ $rc -eq 0 ] && grep -q "systemd" "$T/ph" && grep -q "setup.sh --verify" "$T/ph" && grep -q "setup.sh uninstall" "$T/ph" && ! grep -q "smoke_macos" "$T/ph"'
+"$PH" --platform beos --role server --bin /x > /dev/null 2>&1; rc=$?
+check "an unknown platform or role is refused (exit 2)" '[ $rc -eq 2 ] && "$PH" --platform linux --role nobody --bin /x >/dev/null 2>&1; [ $? -eq 2 ]'
 
 echo "# the supervisor: start, stop, status, check, logs (fixture: stub daemons under a temp prefix, FAKE launchctl)"
 fresh
@@ -424,6 +436,15 @@ mv "$T/nf.keep" "$SP/lib/NewsFeeder/.venv/bin/newsfeeder"
 SUPO start events; STUB_NOKILL=1 FINNDAEMON_WAIT_S=2 SUP stop events > "$T/out" 2>&1; rc=$?
 check "stop verifies: a process that survives bootout is reported FAIL with its pid and is never killed -9 for you" '[ $rc -ne 0 ] && grep -q "^events: FAIL still running (pid [0-9]*)" "$T/out" && ! grep -v "^ *#" "$ROOT/deploy/supervisor.sh" | grep -q "kill -9\|SIGKILL"'
 pid="$(cat "$SP/var/run/events.pid")"; kill "$pid" 2>/dev/null; sleep 1; rm -f "$LD_STATE"/finndaemon.events "$SP/var/run/events.pid"
+# a fresh Screener has no active profile: it answers 200 "no_active_profile" and is UP (not a failure, not unloaded)
+SCR="$SP/lib/Screener/.venv/bin/screener"; cp "$SCR" "$T/scr.keep"; printf '#!/bin/sh\nSTUBD_STATUS=no_active_profile exec python3 %s/stubs/stubd.py "$0" "$@"\n' "$HERE" > "$SCR"; chmod +x "$SCR"
+SUPO start events data news screener registrar-hub; rc=$?
+check "a Screener that says no_active_profile is started and left loaded; the services after it are started" '[ $rc -eq 0 ] && grep -q "^screener: started" "$T/out" && grep -q "^registrar-hub: started" "$T/out" && ! grep -q "did not become healthy" "$T/out" && [ -e "$LD_STATE/finndaemon.screener" ]'
+SUPO status; rc=$?
+check "status: the Screener without a profile shows its state, no_active_profile" 'grep -q "^screener  *running  *no_active_profile" "$T/out"'
+SUP check > "$T/out" 2>&1
+check "check: the Screener without a profile is a WARN that says so, not a FAIL" 'grep -Eq "^WARN +screener +up on port .*no active profile" "$T/out" && ! grep -Eq "^FAIL +screener" "$T/out"'
+SUPO stop events data news screener registrar-hub; mv "$T/scr.keep" "$SCR"
 SUP bogus > "$T/out" 2>&1; rc=$?
 check "an unknown command or service is refused with the list" '[ $rc -ne 0 ]; SUP start nonsense > "$T/out" 2>&1; [ $? -ne 0 ] && grep -q "unknown service" "$T/out"'
 check "the supervisor uses no -9, no brew services, no sudo, no systemctl" '! grep -v "^ *#" "$ROOT/deploy/supervisor.sh" | grep -E "kill -9|brew services|(^|[ ;(])sudo |systemctl" | grep -vq "never"'

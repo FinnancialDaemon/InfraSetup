@@ -117,7 +117,9 @@ ln -s "$SUPP/bin/finndaemon-server" "$T/lnk"; run bash "$T/lnk" start
 check "through a symlink the script still finds finndaemon next to the real script" '[ "$(calls)" = "finndaemon start postgres events data news screener registrar-hub predictor desk proxy|" ]'
 check "thin: neither script calls sudo, launchctl, systemctl, kill or touches a secret" '! grep -v "^ *#" "$ROOT/bin/finndaemon-server" "$ROOT/bin/finndaemon-workstation" | grep -E "(^|[ ;(])(sudo|launchctl|systemctl|kill)( |$)|secrets|\.token|\.dsn"'
 check "both scripts parse under bash and /bin/bash (3.2 on macOS) and are executable" 'for f in finndaemon-server finndaemon-workstation; do [ -x "$ROOT/bin/$f" ] && bash -n "$ROOT/bin/$f" && /bin/bash -n "$ROOT/bin/$f" || exit 1; done'
-check "finndaemon itself is unchanged since the branch head 17e386c" 'cd "$ROOT" && git diff --quiet 17e386c -- bin/finndaemon'
+# (was: finndaemon byte-identical to 17e386c. 2026-12-11: finndaemon accepts a Screener with no active profile as up, so it changed on purpose;
+# what this guard is for stays: the role scripts add no logic to finndaemon, it does not know them)
+check "finndaemon does not know the role scripts (they stay thin wrappers over it)" '! grep -v "^ *#" "$ROOT/bin/finndaemon" | grep -q "finndaemon-server\|finndaemon-workstation"'
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

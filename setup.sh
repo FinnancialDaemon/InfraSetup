@@ -1777,6 +1777,12 @@ finish() {
     say "     - the engine and the IBKR paper link are not part of this installer: see $TRADING_DIR/README.md"
   fi
   say "     - re-run ./setup.sh any time: it keeps what exists"
+  say ""
+  local hrole=full hbin="$INFRA_DIR/bin" hws=""
+  if [ "$SERVER" = 1 ]; then hrole=server; [ ! -x /opt/FinnDaemon/bin/finndaemon ] || hbin=/opt/FinnDaemon/bin
+  elif [ "$PROFILE" = workstation ]; then hrole=workstation; hws="$hbin"
+  else hws="$hbin"; fi
+  "$INFRA_DIR/deploy/postinstall_help.sh" --platform linux --role "$hrole" --bin "$hbin" ${hws:+--ws-bin "$hws"} --infra "$INFRA_DIR" ${BACKUP_DIR:+--backup-dir "$BACKUP_DIR"} $([ "$SYSTEMD" = 1 ] && echo --systemd)
 }
 
 # ---------------------------------------------------------------------------------------------------------------

@@ -103,10 +103,13 @@ pg_stop() {
 }
 
 # ---- start, stop ----------------------------------------------------------------------------------------------------------------------------
+up_ok() {   # up_ok SERVICE HEALTH: ready; a fresh Screener has no profile yet (no_active_profile) and is up all the same
+  [ "$2" = ready ] || { [ "$1" = screener ] && [ "$2" = no_active_profile ]; }
+}
 wait_health() {   # wait_health SERVICE: ready within WAIT_S seconds (a service with no known port: its process stays alive for 2 s)
   local i=0 p; p="$(port_of "$1")"
   if [ -z "$p" ]; then sleep 2; pid_alive "$1"; return; fi
-  while [ "$i" -lt "$WAIT_S" ]; do [ "$(health "$1")" = ready ] && return 0; sleep 1; i=$((i + 1)); done
+  while [ "$i" -lt "$WAIT_S" ]; do up_ok "$1" "$(health "$1")" && return 0; sleep 1; i=$((i + 1)); done
   return 1
 }
 start_one() {
@@ -115,7 +118,7 @@ start_one() {
   installed "$s" || { say "$s: not installed: nothing to start"; return 0; }
   p="$(port_of "$s")"
   if [ "$DRY" -eq 0 ] && pid_alive "$s"; then   # ours and alive: idempotent (also for the Proxy, which has no port to ask)
-    if [ -z "$p" ] || [ "$(health "$s")" = ready ]; then say "$s: already running (pid $(pid_of "$s")): left as is (stop it first to replace it)"; return 0; fi
+    if [ -z "$p" ] || up_ok "$s" "$(health "$s")"; then say "$s: already running (pid $(pid_of "$s")): left as is (stop it first to replace it)"; return 0; fi
     echo "$s: FAIL its process (pid $(pid_of "$s")) is alive but port $p is not ready: bin/finndaemon logs $s; bin/finndaemon stop $s"; return 1
   fi
   if [ "$DRY" -eq 0 ] && [ -n "$p" ]; then   # not ours: whatever holds the port is foreign, whatever /v1/health says
@@ -168,7 +171,7 @@ do_status() {
     if ! installed "$s"; then printf '%-14s %-14s %-8s %-6s %s\n' "$s" "not installed" - - -; continue; fi
     h="$(health "$s")"
     if pid_alive "$s"; then state=running; elif [ "$h" != "-" ]; then state="running (other)"; else state=down; fi
-    if [ "$state" = down ] || { [ -n "$(port_of "$s")" ] && [ "$h" != ready ]; }; then FAILED=1; fi
+    if [ "$state" = down ] || { [ -n "$(port_of "$s")" ] && ! up_ok "$s" "$h"; }; then FAILED=1; fi
     printf '%-14s %-14s %-8s %-6s %s\n' "$s" "$state" "$h" "$(port_of "$s")" "$(pid_of "$s" | grep . || echo -)"
   done
 }
@@ -182,7 +185,7 @@ do_check() {
     installed "$s" || { crow SKIP "$s" "not installed"; continue; }
     p="$(port_of "$s")"; h="$(health "$s")"
     if [ -z "$p" ]; then if pid_alive "$s"; then crow PASS "$s" "running (no health port known: it is your configuration)"; else crow FAIL "$s" "not running; bin/finndaemon start $s"; fi; continue; fi
-    if [ "$h" = ready ]; then crow PASS "$s" "ready on port $p"; else crow FAIL "$s" "not healthy on port $p (health: $h); bin/finndaemon start $s"; continue; fi
+    if [ "$h" = ready ]; then crow PASS "$s" "ready on port $p"; elif up_ok "$s" "$h"; then crow WARN "$s" "up on port $p, no active profile yet (the Screener makes no ideas until one is activated)"; else crow FAIL "$s" "not healthy on port $p (health: $h); bin/finndaemon start $s"; continue; fi
     bind="$(have lsof && lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $9 }' | sort -u | tr '\n' ' ')"
     if [ -z "$bind" ]; then crow WARN "$s-bind" "cannot see the listener (lsof missing or not allowed): loopback not verified"
     else badb=""; for bb in $bind; do case "$bb" in 127.0.0.1:*|"[::1]:"*|localhost:*) ;; *) badb="$badb $bb" ;; esac; done

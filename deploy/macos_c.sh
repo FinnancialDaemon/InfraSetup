@@ -290,10 +290,9 @@ elif [ "${#CALS[@]}" -gt 0 ]; then "${SUP[@]}" --backup-dir "$BK" jobs install "
 else note "no --calendar given: no job is scheduled (Screener run/grade/drop, Predictor train/score, Hub ingest/track, Desk run and the backups stay manual until you give a calendar)"; fi
 
 step "10. What is yours to do next (nothing below was done or defaulted)"
+"$HERE/postinstall_help.sh" --platform macos --role full --bin "$LINK/bin" --ws-bin "$WS/bin" --backup-dir "$BK" --infra "$ROOT"
+echo
 cat <<EOT
-   - start:           $LINK/bin/finndaemon start      (order: postgres, events, events-local, data, news, screener, registrar-hub, predictor, desk)
-                      or by role: $LINK/bin/finndaemon-server start|stop|status   and   $WS/bin/finndaemon-workstation start|stop|status
-   - verify:          $LINK/bin/finndaemon check   and   $ROOT/deploy/smoke_macos.sh --prefix $LINK
    - tokens (each with --ttl N, your N, a file you name):
         registrar --plane hub token create NAME --ttl N --file PATH     predictor token create NAME --ttl N --file PATH     finn user add NAME --ttl N
    - settings that stay your numbers: see docs/macos_setup.md section "Your numbers" (Screener profile and calendar, Hub numbers, Predictor config keys,

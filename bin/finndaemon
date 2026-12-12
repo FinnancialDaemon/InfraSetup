@@ -366,6 +366,7 @@ op_check() {
       elif [ "$h" = ready ]; then row PASS "$s" "ready on port $p"
       else row FAIL "$s" "not healthy on port $p (health: $h); bin/finndaemon start $s"; fi
     elif [ "$h" = ready ]; then row PASS "$s" "ready on port $p, instance ${ri:-?}"
+    elif [ "$s" = screener ] && [ "$h" = no_active_profile ]; then row WARN "$s" "up on port $p, no active profile yet (it makes no ideas until one is activated)"
     elif [ -x "$bin" ] || [ "$MODE" = server ]; then row FAIL "$s" "not healthy on port $p (health: $h); bin/finndaemon start $s"
     else row SKIP "$s" "not installed"; fi
   done
@@ -578,7 +579,7 @@ do_status() {
     h="$(health "$s")"
     if [ "$MODE" = server ]; then state="$(systemctl is-active "$(unit_of "$s")" 2>/dev/null || true)"; state="${state:-unknown}"
     elif [ "$h" != "-" ]; then state="running"; else state="down"; fi
-    if [ "$h" != "ready" ] && [ "$s" != engine ]; then FAILED=1; fi
+    if [ "$h" != "ready" ] && [ "$s" != engine ] && ! { [ "$s" = screener ] && [ "$h" = no_active_profile ]; }; then FAILED=1; fi
     printf '%-13s %-14s %-8s %-6s %s\n' "$s" "$state" "$h" "$(port_of "$s")" "$(running_instance "$s" | grep . || echo -)"
   done
   if [ "$RG_ON" = 1 ]; then   # no daemon: the row is the doctor's verdict; only FAIL counts as down

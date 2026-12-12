@@ -31,7 +31,9 @@ probe() {   # probe NAME PORT EXE HOME ROUTE METHOD READONLY
   if ! installed "$exe" "$home"; then row SKIP "$n" "not installed"; return; fi
   if [ "$(curl -s -m 5 "$u/v1/health" 2>/dev/null | python3 -c 'import sys,json
 try: print(json.load(sys.stdin).get("status",""))
-except Exception: print("")')" = ready ]; then row PASS "$n health" "ready on $p"; else row FAIL "$n health" "not ready on port $p (bin/finndaemon start $n; bin/finndaemon logs $n)"; return; fi
+except Exception: print("")')" = ready ]; then row PASS "$n health" "ready on $p"
+  elif [ "$n" = screener ] && curl -s -m 5 "$u/v1/health" 2>/dev/null | grep -Eq '"status": *"no_active_profile"'; then row WARN "$n health" "up on $p, no active profile yet (no ideas until one is activated)"
+  else row FAIL "$n health" "not ready on port $p (bin/finndaemon start $n; bin/finndaemon logs $n)"; return; fi
   c="$(code "$m" "$u$route" '{}')"
   if [ "$c" = 401 ]; then row PASS "$n no-token" "$m $route -> 401"; else row FAIL "$n no-token" "$m $route answered ${c:-none}, expected 401"; fi
   for w in PUT PATCH DELETE; do c="$(code "$w" "$u$route" '{}')"; case "$c" in 2*) bad="$bad $w:$c" ;; esac; done

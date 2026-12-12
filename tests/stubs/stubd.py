@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stub daemon for tests/test_macos.sh: stands in for eventhub, datafeeder ... (never a real service). argv: NAME-OF-EXECUTABLE ARGS...
 GET /v1/health -> {"status": "ready"}; every other route without an Authorization header -> 401; PUT/PATCH/DELETE -> 405.
-Misbehaviour on request (env, to test the smoke script): STUB_BAD_BIND=1 binds 0.0.0.0, STUB_BAD_AUTH=1 answers 200 to a token-less read, STUB_BAD_WRITE=1 answers 200 to DELETE."""
+STUBD_STATUS=word changes the health word (a fresh Screener says no_active_profile). Misbehaviour on request (env, to test the smoke script): STUB_BAD_BIND=1 binds 0.0.0.0, STUB_BAD_AUTH=1 answers 200 to a token-less read, STUB_BAD_WRITE=1 answers 200 to DELETE."""
 import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -22,7 +22,7 @@ class H(BaseHTTPRequestHandler):
     def send(self, code, body=b""):
         self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
-        if self.path == "/v1/health": return self.send(200, json.dumps({"status": "ready"}).encode())
+        if self.path == "/v1/health": return self.send(200, json.dumps({"status": os.environ.get("STUBD_STATUS", "ready")}).encode())
         if os.environ.get("STUB_BAD_AUTH") == "1": return self.send(200, b"{}")
         self.send(401 if "Authorization" not in self.headers else 200)
     def do_POST(self): self.send(401)
