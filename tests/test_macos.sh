@@ -10,7 +10,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/.." && p
 T="$(mktemp -d "${TMPDIR:-/tmp}/mactest.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 cleanup() { for p in "$T"/ld/*; do [ -f "$p" ] && pid="$(cat "$p")" && [ -n "$pid" ] && kill "$pid" 2>/dev/null; done; rm -rf "${T:?}"; }
 trap cleanup EXIT
-export LOG="$T/log" CALLS="$T/calls" STUB_T="$T" LD_STATE="$T/ld"
+export LOG="$T/log" CALLS="$T/calls" STUB_T="$T" LD_STATE="$T/ld" STDIN_LOG="$T/psql.stdin"
 pass=0; fail=0
 ok()   { pass=$((pass + 1)); echo "ok   - $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL - $1"; }
@@ -40,6 +40,7 @@ E2
 cat > "$T/bin/psql" <<'E2'
 #!/bin/bash
 echo "psql $*" >> "$CALLS"
+case " $* " in *" -f - "*) cat >> "$STDIN_LOG" ;; esac
 [ -z "${PSQL_FAIL_ROLE:-}" ] || case "$*" in *"-U $PSQL_FAIL_ROLE "*) exit 1 ;; esac
 exit 0
 E2
@@ -72,7 +73,13 @@ PYS="$T/bin/python3.12"
 mkrepo() {   # mkrepo NAME BRANCH
   local d="$T/src/$1"; mkdir -p "$d/.venv/bin" "$d/scripts"; git -C "$d" init -q -b "$2"
   printf '#!/bin/sh\necho "%s install.sh $*" >> "$LOG"\n' "$1" > "$d/install.sh"
-  printf '#!/bin/sh\necho "%s setup.sh $*" >> "$LOG"\n' "$1" > "$d/setup.sh"
+  # like the real DataFeeder/NewsFeeder setup.sh: a --token-file with a symlink ancestor or `..` is refused ("is a symlink; give the real directory")
+  cat > "$d/setup.sh" <<E2
+#!/bin/sh
+echo "$1 setup.sh \$*" >> "\$LOG"
+f=""; prev=""; for a in "\$@"; do [ "\$prev" = --token-file ] && f="\$a"; prev="\$a"; done
+if [ -n "\$f" ]; then d="\$f"; case "\$f" in *..*) echo "error: .. in \$f" >&2; exit 1 ;; esac; while [ "\$d" != / ] && [ "\$d" != . ]; do d="\$(dirname "\$d")"; [ ! -L "\$d" ] || { echo "error: \$d is a symlink; give the real directory" >&2; exit 1; }; done; [ -e "\$f" ] || ( umask 077; echo stub-not-a-token > "\$f" ); fi
+E2
   for c in eventhub datafeeder newsfeeder analysts finn registrar screener desk finnproxy predictor; do
     cat > "$d/.venv/bin/$c" <<E2
 #!/bin/sh
@@ -180,6 +187,44 @@ cp "$SRV/etc/secrets/datafeeder/pg.dsn" "$T/pg.dsn.before"
 : > "$CALLS"; host bash "$ROOT/deploy/macos_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; rc=$?
 check "a re-run keeps an existing DSN file, asks no password and re-asserts the grants" '[ $rc -eq 0 ] && cmp -s "$T/pg.dsn.before" "$SRV/etc/secrets/datafeeder/pg.dsn" && grep -q "already exists (kept)" "$T/out" && ! grep -q "set_password=1" "$CALLS"'
 
+echo "# --generate-passwords: no prompt, random passwords set as SCRAM verifiers through psql's stdin, same DSN files"
+python3 "$ROOT/deploy/pwgen.py" gen > "$T/g1"; python3 "$ROOT/deploy/pwgen.py" gen > "$T/g2"
+check "pwgen gen: 32 URL-safe characters, two calls differ" '[ "$(wc -c < "$T/g1" | tr -d " ")" = 33 ] && grep -Eq "^[A-Za-z0-9_-]{32}$" "$T/g1" && ! cmp -s "$T/g1" "$T/g2"'
+printf '%s' "pencil" | python3 "$ROOT/deploy/pwgen.py" alter some_role > "$T/alt"; rc=$?
+check "pwgen alter: one ALTER ROLE with a SCRAM-SHA-256 verifier, no clear password in it" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$T/alt" | tr -d " ")" = 1 ] && grep -Eq "^ALTER ROLE \"some_role\" PASSWORD .SCRAM-SHA-256.4096:[A-Za-z0-9+/=]+.[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+.;$" "$T/alt" && ! grep -q pencil "$T/alt"'
+cat > "$T/scram_check.py" <<'PYE'
+import sys, re, base64, hashlib, hmac
+m = re.search(r"SCRAM-SHA-256\$(\d+):([^$]+)\$([^:]+):([^']+)'", open(sys.argv[1]).read())
+it, salt, sk, vk = int(m.group(1)), base64.b64decode(m.group(2)), m.group(3), m.group(4)
+sp = hashlib.pbkdf2_hmac("sha256", b"pencil", salt, it)
+ck = hmac.new(sp, b"Client Key", hashlib.sha256).digest()
+assert base64.b64encode(hashlib.sha256(ck).digest()).decode() == sk
+assert base64.b64encode(hmac.new(sp, b"Server Key", hashlib.sha256).digest()).decode() == vk
+PYE
+check "pwgen alter: the verifier is the SCRAM one for its salt (re-derived independently)" 'python3 -I "$T/scram_check.py" "$T/alt"'
+printf '%s' x | python3 "$ROOT/deploy/pwgen.py" alter 'bad"role;' > /dev/null 2>&1; rc=$?
+check "pwgen alter refuses a role name that is not a plain lowercase name" '[ $rc -ne 0 ]'
+SRV2="$T/srv2"; WS2="$T/ws2"; rm -rf "$SRV2" "$WS2"; mkdir -p "$SRV2/etc/secrets/"{datafeeder,newsfeeder,screener,predictor,registrar-hub,desk,desk-intake} "$WS2"; chmod -R 700 "$SRV2/etc"; ln -s "$SRV/lib" "$SRV2/lib"
+: > "$CALLS"; : > "$STDIN_LOG"
+host bash "$ROOT/deploy/macos_pg.sh" --generate-passwords --srv "$SRV2" --ws "$WS2" --lib "$SRV2/lib" roles < /dev/null > "$T/out" 2>&1; rc=$?
+check "generate: roles run with no password prompt and no set_password" \
+  '[ $rc -eq 0 ] && ! grep -q "set_password" "$CALLS" && grep -q "generated passwords" "$T/out" && ! grep -qi "hidden" "$T/out"'
+check "generate: the same DSN files exist at mode 600, in every component" \
+  'for f in datafeeder/pg.dsn datafeeder/pg-test.dsn newsfeeder/pg.dsn screener/pg.dsn predictor/pg.dsn registrar-hub/db.env registrar-hub/release.env registrar-hub/test.env desk/pg_run.dsn desk-intake/pg_intake.dsn; do [ -f "$SRV2/etc/secrets/$f" ] && [ "$(mode_of "$SRV2/etc/secrets/$f")" = 600 ] || { echo "$f"; exit 1; }; done; [ -f "$WS2/etc/secrets/registrar/db.env" ] && [ "$(mode_of "$WS2/etc/secrets/registrar/db.env")" = 600 ]'
+check "generate: one ALTER ROLE verifier per role through stdin (4 + 5 + 2 + 5 = 16), none for desk_owner" \
+  '[ "$(grep -c "^ALTER ROLE" "$STDIN_LOG")" = 16 ] && ! grep -q "desk_owner" "$STDIN_LOG" && grep -q "^ALTER ROLE \"desk_run\"" "$STDIN_LOG" && ! grep -v "^ALTER ROLE .* PASSWORD .SCRAM-SHA-256" "$STDIN_LOG" | grep -q .'
+check "generate: each password was proven by connecting as that role" 'grep -q "psql .*-U datafeeder -d datafeeder" "$CALLS" && grep -q "psql .*-U desk_intake -d desk" "$CALLS" && grep -q "psql .*-U registrar_personal_owner -d registrar_personal" "$CALLS"'
+gpw="$(sed 's#^postgresql://[^:]*:\([^@]*\)@.*#\1#' "$SRV2/etc/secrets/datafeeder/pg.dsn")"
+check "generate: the DSN holds a 32-character password; it is in no output, no psql argument list and no psql stdin" \
+  '[ ${#gpw} -eq 32 ] && ! grep -rqF -- "$gpw" "$T/out" "$CALLS" "$STDIN_LOG"'
+check "generate: the passwords differ from role to role" '[ "$(cat "$SRV2"/etc/secrets/datafeeder/pg.dsn "$SRV2"/etc/secrets/newsfeeder/pg.dsn "$SRV2"/etc/secrets/screener/pg.dsn | sed "s#^postgresql://[^:]*:\([^@]*\)@.*#\1#" | sort -u | wc -l | tr -d " ")" = 3 ]'
+check "generate: the Desk line says desk_owner has no password" 'grep -q "desk_owner has NO password" "$T/out"'
+: > "$CALLS"; : > "$STDIN_LOG"; host bash "$ROOT/deploy/macos_pg.sh" --generate-passwords --srv "$SRV2" --ws "$WS2" --lib "$SRV2/lib" roles < /dev/null > "$T/out" 2>&1; rc=$?
+check "generate: a re-run keeps every DSN file and changes no password" '[ $rc -eq 0 ] && [ ! -s "$STDIN_LOG" ] && ! grep -q "set_password" "$CALLS"'
+: > "$STDIN_LOG"; host bash "$ROOT/deploy/macos_pg.sh" --generate-passwords --dry-run --srv "$SRV2" --lib "$SRV2/lib" --components datafeeder roles < /dev/null > "$T/out" 2>&1; rc=$?
+check "generate: the dry run runs nothing" '[ $rc -eq 0 ] && [ ! -s "$STDIN_LOG" ]'
+
 echo "# launchd.py agent: the plist of a daemon and of a job"
 pq() { python3 "$HERE/stubs/plq.py" "$@"; }
 python3 "$ROOT/deploy/launchd.py" agent --label finndaemon.events --home "$T" --out "$T/d.plist" --log "$T/d.log" --pidfile "$T/d.pid" --envfile "$T/e.env" --env A=B -- /bin/echo hi; rc=$?
@@ -255,6 +300,29 @@ check "the output ends with the owner's next steps (start, check, smoke, tokens 
 cp -R "$SRV/etc" "$T/etc.before"
 inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
 check "a re-run is idempotent: exit 0, existing token and DSN files kept (no 'tokens create' the second time)" '[ $rc -eq 0 ] && ! grep -q "tokens create" "$LOG" && diff -r "$T/etc.before" "$SRV/etc" >/dev/null'
+echo "# steps already installed and configured are skipped on a re-run"
+check "the first run recorded every finished step (Server: install.steps, Workstation: install.steps), mode 600" \
+  '( for n in eventhub datafeeder newsfeeder screener registrar-hub predictor desk; do grep -q "^$n " "$SRV/etc/install.steps" || exit 1; done; for n in events-local analysts registrar-personal; do grep -q "^$n " "$WS/etc/install.steps" || exit 1; done; [ "$(mode_of "$SRV/etc/install.steps")" = 600 ] && [ "$(mode_of "$WS/etc/install.steps")" = 600 ] )'
+check "the re-run ran no component install or setup, no migrate and no token command, and said each step is skipped" \
+  '! grep -q "setup.sh\|install.sh\|migrate\|tokens create" "$LOG" && [ "$(grep -c "already installed and configured: skipped" "$T/out")" -ge 10 ] && grep -q "datafeeder: already installed and configured: skipped" "$T/out"'
+check "the skip line says whether the daemon is running (no daemon here: not running, never started by the installer)" 'grep -q "datafeeder: already installed and configured: skipped (not running" "$T/out" && ! grep -q "^launchctl bootstrap" "$CALLS"'
+# a missing token file: only that component is done again
+rm -f "$SRV/etc/secrets/datafeeder/agents.token"
+inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
+check "a token file that vanished: DataFeeder is set up again, the other components stay skipped" \
+  '[ $rc -eq 0 ] && grep -q "^DataFeeder setup.sh" "$LOG" && ! grep -q "^NewsFeeder setup.sh\|^Screener setup.sh\|^EventHub setup.sh\|^Predictor setup.sh\|^Analysts setup.sh" "$LOG"'
+# a component whose program no longer runs: done again
+rm -f "$SRV/lib/NewsFeeder/.venv/bin/newsfeeder"
+inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
+check "a program that is gone: that step is not skipped (installed means the program runs)" '[ $rc -eq 0 ] && grep -q "^NewsFeeder install.sh" "$LOG" && ! grep -q "^DataFeeder setup.sh" "$LOG"'
+cp "$T/src/NewsFeeder/.venv/bin/newsfeeder" "$SRV/lib/NewsFeeder/.venv/bin/newsfeeder"   # the stub install.sh does not rebuild the program; a real one does
+# the owner redoes a step by removing its line
+grep -v "^screener " "$SRV/etc/install.steps" > "$T/steps.new" && cat "$T/steps.new" > "$SRV/etc/install.steps"
+inst --mode C --yes --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
+check "removing a line from install.steps redoes exactly that step" '[ $rc -eq 0 ] && grep -q "^Screener setup.sh" "$LOG" && ! grep -q "^DataFeeder setup.sh\|^NewsFeeder install.sh\|^Predictor setup.sh" "$LOG" && grep -q "^screener " "$SRV/etc/install.steps"'
+inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF" --pg-version 17; rc=$?
+check "the dry run on an installed prefix says which steps would be skipped and runs nothing" '[ $rc -eq 0 ] && grep -q "datafeeder: already installed and configured: would be skipped" "$T/out" && ! mutating_calls'
+
 
 echo "# jobs only for calendars the owner passes"
 fresh

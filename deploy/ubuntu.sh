@@ -191,8 +191,18 @@ server_postgres() {
 
 # step D: roles with the projects' DBA scripts, run by the PostgreSQL superuser; DSN files in each secrets dir (mode 600)
 dba_script() { printf '%s/%s/scripts/create_pg_role.sql' "$FEEDERS_DIR" "$1"; }
+pg_admin_stdin() {   # the SQL on stdin, as the PostgreSQL superuser the calling step uses (PG_ADMIN_VIA: sudo = `sudo -u postgres`, psql = $PG_ADMIN over the network or socket)
+  if [ "${PG_ADMIN_VIA:-sudo}" = sudo ]; then sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -f -
+  else psql -X -q -h "${PG_ADMIN_HOST:-${PG_HOST:-localhost}}" -p "${PG_PORT:-5432}" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -f -; fi
+}
 pg_read_pw() {   # asks twice-free: psql asked for it already; we need it once more to write the DSN file; verified by connecting
   local tries=0 pw=""
+  if [ "${GENPW:-0}" = 1 ]; then   # --generate-passwords: a random password, set as a SCRAM verifier through psql's stdin (deploy/pwgen.py), then proven by connecting like a typed one
+    pw="$(python3 "$DEPLOY_DIR/pwgen.py" gen)" && [ -n "$pw" ] || { note "could not generate a password for role $1"; PG_PASS=""; return 1; }
+    printf '%s' "$pw" | python3 "$DEPLOY_DIR/pwgen.py" alter "$1" | pg_admin_stdin >/dev/null || { note "could not set the generated password of role $1"; PG_PASS=""; return 1; }
+    if PGHOST="${PG_HOST:-localhost}" PGPORT="${PG_PORT:-5432}" PGUSER="$1" PGDATABASE="$2" PGPASSWORD="$pw" psql -X -At -c 'select 1' >/dev/null 2>&1; then PG_PASS="$pw"; return 0; fi
+    note "the generated password does not connect as role $1"; PG_PASS=""; return 1
+  fi
   while [ $tries -lt 3 ]; do
     ask_secret "Type that same password once more, hidden (it goes into the mode-600 DSN file and is checked by connecting):"; pw="$REPLY"
     if [ -n "$pw" ] && PGHOST="${PG_HOST:-localhost}" PGPORT="${PG_PORT:-5432}" PGUSER="$1" PGDATABASE="$2" PGPASSWORD="$pw" psql -X -At -c 'select 1' >/dev/null 2>&1; then
@@ -204,12 +214,13 @@ pg_read_pw() {   # asks twice-free: psql asked for it already; we need it once m
 }
 pg_make_role() {   # pg_make_role PROJECT(DataFeeder|NewsFeeder) DBNAME LOWER
   local proj="$1" db="$2" low="$3" script sec dsn dsnt extra=()
+  PG_ADMIN_VIA=sudo
   script="$(dba_script "$proj")"; sec="$FD_HOME/$low/secrets"; dsn="$sec/pg.dsn"; dsnt="$sec/pg-test.dsn"
   [ -f "$script" ] || die "$script not found: the $proj checkout must exist before the roles are made"
   [ "$proj" = DataFeeder ] && [ "$TSDB" = 1 ] && extra=(-v with_timescaledb=1)
   local have=0; svc_test -f "$dsn" && have=1
-  local pwflag=(); [ "$have" = 0 ] && pwflag=(-v set_password=1)
-  [ "$have" = 0 ] && note "$proj: psql will now ask you for a password for the new role '$db' (hidden, typed twice)"
+  local pwflag=(); [ "$have" = 0 ] && [ "${GENPW:-0}" != 1 ] && pwflag=(-v set_password=1)
+  [ "$have" = 0 ] && { [ "${GENPW:-0}" = 1 ] && note "$proj: a generated password for the new role '$db' (random, never shown or typed)" || note "$proj: psql will now ask you for a password for the new role '$db' (hidden, typed twice)"; }
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "role=$db" -v "dbname=$db" ${pwflag[@]+"${pwflag[@]}"} ${extra[@]+"${extra[@]}"} -f - < "$script" || die "the DBA script failed for $db"
   # throwaway database for the test suites: same role, never the production database
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "role=$db" -v "dbname=${db}_test" ${extra[@]+"${extra[@]}"} -f - < "$script" || die "the DBA script failed for ${db}_test"
@@ -253,11 +264,12 @@ rg_write_release() {   # an install that predates the fifth role: its password i
 }
 pg_make_registrar() {   # server path: pg_make_registrar DBNAME [SECRETS_DIR]  (the Hub passes its own)
   local db="$1" script sec have=0 pwflag=()
+  PG_ADMIN_VIA=sudo
   script="$(dba_script Registrar)"; sec="${2:-$FD_HOME/registrar/secrets}"
   [ -f "$script" ] || die "$script not found: the Registrar checkout must exist before its roles are made"
   svc_test -f "$sec/db.env" && have=1
-  [ "$have" = 0 ] && pwflag=(-v set_password=1)
-  [ "$have" = 0 ] && note "Registrar: psql will now ask you for the passwords of FIVE roles (hidden, each typed twice)"
+  [ "$have" = 0 ] && [ "${GENPW:-0}" != 1 ] && pwflag=(-v set_password=1)
+  [ "$have" = 0 ] && { [ "${GENPW:-0}" = 1 ] && note "Registrar: generated passwords for the FIVE roles (random, never shown or typed)" || note "Registrar: psql will now ask you for the passwords of FIVE roles (hidden, each typed twice)"; }
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" ${pwflag[@]+"${pwflag[@]}"} -f - < "$script" || die "the DBA script failed for $db"
   # throwaway database for the test suite: same five roles, never the production database
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f - < "$script" || die "the DBA script failed for ${db}_test"
@@ -266,7 +278,7 @@ pg_make_registrar() {   # server path: pg_make_registrar DBNAME [SECRETS_DIR]  (
     note "Registrar: $sec/db.env already exists (kept); grants re-asserted"
     if ! svc_test -f "$sec/release.env"; then
       note "Registrar: $sec/release.env is missing (an install from before the fifth role, registrar_release): psql asks for ITS password only (hidden, typed twice); the other four are not touched"
-      sudo -u postgres psql -X -d postgres -v ON_ERROR_STOP=1 -c '\password registrar_release' || die "could not set the password of registrar_release"
+      [ "${GENPW:-0}" = 1 ] || sudo -u postgres psql -X -d postgres -v ON_ERROR_STOP=1 -c '\password registrar_release' || die "could not set the password of registrar_release"
       rg_write_release "$sec" "$db"
     fi
     svc_test -f "$sec/test.env" || note "WARNING: $sec/test.env is missing; verify cannot run the Registrar test suite until it exists (remove db.env to be asked for the passwords again)"
@@ -289,16 +301,18 @@ rg_write_dsns_prefixed() {   # rg_write_dsns_prefixed SECRETS_DIR DBNAME PREFIX
 }
 pg_registrar_personal() {   # mode C: pg_registrar_personal SECRETS_DIR
   local sec="$1" db="$PG_DB_RG" pre="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_ADMIN_HOST:-${PG_HOST:-localhost}}" pt="${PG_PORT:-5432}"
+  PG_ADMIN_VIA=psql
   if [ -e "$sec/db.env" ] && [ -e "$sec/release.env" ]; then note "Registrar: $sec/db.env and release.env already exist (kept, never overwritten; no roles are touched)"; return 0; fi
-  note "Registrar: psql runs scripts/create_pg_role.sql with -v role_prefix=$pre as the superuser '$PG_ADMIN' on $h:$pt (the existing server, no second cluster) and asks for FIVE passwords (hidden, each typed twice)"
+  note "Registrar: psql runs scripts/create_pg_role.sql with -v role_prefix=$pre as the superuser '$PG_ADMIN' on $h:$pt (the existing server, no second cluster) and $([ "${GENPW:-0}" = 1 ] || echo 'asks for FIVE passwords (hidden, each typed twice)')$([ "${GENPW:-0}" != 1 ] || echo 'generates FIVE passwords (random, never shown or typed)')"
   must_have "$script"
-  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v "role_prefix=$pre" -v set_password=1 -f "$script"
+  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v "role_prefix=$pre" $([ "${GENPW:-0}" = 1 ] || echo -v set_password=1) -f "$script"
   if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env and release.env (mode 600); registrar --role-prefix registrar_personal_ migrate follows in the Registrar step"; return 0; fi
   ( umask 077; mkdir -p "$sec" )
   rg_write_dsns_prefixed "$sec" "$db" "$pre"
 }
 pg_registrar_local() {   # non-server path: the same five roles, made by a PostgreSQL superuser through psql (no sudo)
   [ "${PG_PERSONAL:-0}" = 0 ] || { pg_registrar_personal "$1"; return; }
+  PG_ADMIN_VIA=psql
   local sec="$1" db="$PG_DB_RG" script="$FEEDERS_DIR/Registrar/scripts/create_pg_role.sql" h="${PG_ADMIN_HOST:-${PG_HOST:-localhost}}" pt="${PG_PORT:-5432}"   # PG_ADMIN_HOST: a socket folder on the wsl profile (peer auth)
   if [ -e "$sec/db.env" ]; then
     if [ -e "$sec/release.env" ]; then note "Registrar: $sec/db.env and release.env already exist (kept; no roles are touched)"; return 0; fi
@@ -306,13 +320,13 @@ pg_registrar_local() {   # non-server path: the same five roles, made by a Postg
     must_have "$script"
     run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -f "$script"
     run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f "$script"
-    run psql -X -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -c '\password registrar_release'
+    [ "${GENPW:-0}" = 1 ] || run psql -X -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -c '\password registrar_release'
     if [ "$DRY" -eq 1 ]; then note "(dry run) then that password is asked once more and written to $sec/release.env and test.env (mode 600)"; return 0; fi
     rg_write_release "$sec" "$db"; return 0
   fi
-  note "Registrar: psql runs scripts/create_pg_role.sql as the superuser '$PG_ADMIN' on $h:$pt and asks for FIVE passwords (hidden, each typed twice)"
+  note "Registrar: psql runs scripts/create_pg_role.sql as the superuser '$PG_ADMIN' on $h:$pt and $([ "${GENPW:-0}" = 1 ] || echo 'asks for FIVE passwords (hidden, each typed twice)')$([ "${GENPW:-0}" != 1 ] || echo 'generates FIVE passwords (random, never shown or typed)')"
   must_have "$script"
-  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v set_password=1 -f "$script"
+  run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" $([ "${GENPW:-0}" = 1 ] || echo -v set_password=1) -f "$script"
   run psql -X -q -h "$h" -p "$pt" -U "$PG_ADMIN" -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -f "$script"
   if [ "$DRY" -eq 1 ]; then note "(dry run) then each role's password is asked once more and written to $sec/db.env, release.env and test.env (mode 600)"; return 0; fi
   ( umask 077; mkdir -p "$sec" )
@@ -320,9 +334,10 @@ pg_registrar_local() {   # non-server path: the same five roles, made by a Postg
 }
 pg_make_desk() {   # the Desk's database and its three roles (script in this repository); DSN files: owner and run in desk/ (finndaemon-desk), intake in desk-intake/ (finndaemon)
   local db=desk script="$DEPLOY_DIR/desk_create_pg_roles.sql" sec="$PFX/etc/secrets/desk" isec="$PFX/etc/secrets/desk-intake" r
+  PG_ADMIN_VIA=sudo
   [ -f "$script" ] || die "$script not found"
-  note "Desk: psql will now ask you for the passwords of THREE roles (hidden, each typed twice)"
-  sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -v set_password=1 -f - < "$script" || die "the Desk DBA script failed"
+  [ "${GENPW:-0}" = 1 ] && note "Desk: generated passwords for desk_run and desk_intake (random, never shown or typed); desk_owner gets none (yours: set one when you need it)" || note "Desk: psql will now ask you for the passwords of THREE roles (hidden, each typed twice)"
+  sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=$db" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run $([ "${GENPW:-0}" = 1 ] || echo -v set_password=1) -f - < "$script" || die "the Desk DBA script failed"
   sudo -u postgres psql -X -q -d postgres -v ON_ERROR_STOP=1 -v "dbname=${db}_test" -v owner_role=desk_owner -v intake_role=desk_intake -v run_role=desk_run -f - < "$script" || die "the Desk DBA script failed for ${db}_test"
   for r in run:desk_run; do
     pg_read_pw "${r#*:}" "$db" || die "could not confirm the password for ${r#*:}; re-run: it will ask again"

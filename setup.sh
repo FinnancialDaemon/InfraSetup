@@ -96,6 +96,8 @@ Whole stack on a workstation or WSL: the Analysts launchers, links, Operator, on
   --skip launchers|operator   skip those steps (the PATH links are made with the launchers step; --skip analysts skips all of them)
   --analyst-model NAME --counsel-model NAME --analyst-budget-usd N --timeout-s N
                         YOUR politics for launchers.env. Without the flag the key stays EMPTY (no default exists; the launcher refuses to run)
+                        At a terminal (not with --yes or --dry-run) a model flag you did not give is asked with a numbered menu: the claude catalog
+                        (share/desk-models.claude) for the Analyst, `agy models` for the Counsel (a different vendor); Enter skips, nothing is preselected
   --replace-launchers   replace an installed launcher script that differs from the shipped one (otherwise the diff is shown and it is kept)
   --operator-dir DIR    where the Operator workspace is rendered   (default: <feeders dir>/Operator; --operator-force overwrites differing files)
   --daily-cron "SPEC"   install ONE cron line for <analysts home>/bin/daily_after_close.sh at YOUR time spec ("MIN HOUR DOM MON DOW" or @daily...),
@@ -163,6 +165,8 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
                         nothing of that is created or defaulted here. sysop-exec (a proposal in the design) is not built
   --include proxy       Proxy (S6, Remote mode): needs --proxy-allow-networks 'CIDR [CIDR...]' (the owner's private networks, no default); the unit is enabled
                         only when <home>/proxy/proxy.toml exists; no certificate or number is made here
+  --generate-passwords  opt-in (macOS --mode C and Ubuntu/WSL): the installer makes a random password for each database role (never typed, shown, logged or put in an argument;
+                        stored only in the mode-600 DSN files) instead of asking you for each at psql's hidden prompt. desk_owner (yours) gets none. Default: you type them
   --token-ttl D         REQUIRED when a selected component creates tokens (almost always): the lifetime of every token this installer creates, passed as
                         `--ttl D` to each `tokens create` (also in the dry run). D is whole days written Nd, 1d to 90d (e.g. 30d; the services enforce
                         90d). No default: the wizard asks with no preset value; --yes and --dry-run without it are refused. Rotate before it ends
@@ -214,7 +218,7 @@ BACKUP_DIR=""; BACKUP_CAL="*-*-* 03:15:00"; OFFBOX_CMD=""; SCAN_CAL=""; TOKEN_DA
 FEEDERS_SET=0; HOME_SET=0; TRHOME_SET=0; VERIFY_END=0; HAVE_SYSTEMD=0; PY_FOUND=1
 AN_HOME_OPT=""; AN_HOME=""; PG_VERSION_OPT=""; PG_BOOT=0; PG_USERCLUSTER=0; PG_SOCK_DIR=""; PG_FRESH=0; PG_ADMIN_HOST=""; PREREQ_EXTRA=""; OS=""
 OPT_ANALYST_MODEL=""; OPT_COUNSEL_MODEL=""; OPT_ANALYST_BUDGET=""; OPT_TIMEOUT_S=""; REPLACE_LAUNCHERS=0; OPERATOR_DIR=""; OPERATOR_FORCE=0
-DAILY_CRON=""; ADOPT_CRON=0; SKIP_LA=0; SKIP_OP=0; WSL_AUTO=0
+GENPW=0; DAILY_CRON=""; ADOPT_CRON=0; SKIP_LA=0; SKIP_OP=0; WSL_AUTO=0
 VERIFY_ARGS_SKIP=""
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$INFRA_DIR/deploy"
@@ -257,6 +261,10 @@ GRP
 parse_groups() {   # stdin: `name: SYM SYM` or `name SYM SYM`, # comments -> `name SYM SYM`, upper-case symbols
   sed 's/#.*//; s/:/ /; s/,/ /g' | awk 'NF >= 2 { printf "%s", tolower($1); for (i = 2; i <= NF; i++) printf " %s", toupper($i); printf "\n" }'
 }
+# The fingerprint of the command line (without --dry-run, --yes and the approve flags): a step is recorded with it, so it is skipped only when the same command is run
+# again. Another option can change what a step makes (a token for --register-opencode, a watch list, a manifest branch): then every step runs again, as it always did.
+install_fingerprint() { printf '%s\n' "$@" | grep -vxE -e '--dry-run' -e '--yes' -e '--approve-sudo' -e '--approve-brew' | cksum | tr -d '\n' | tr ' ' '-'; }   # cksum is always there (python3 may not be installed yet)
+INSTALL_FP="$(install_fingerprint "$@" 2>/dev/null)" || INSTALL_FP=""   # empty (a tool is missing): no step is ever skipped, the install is unaffected
 # macOS, explicit --mode C (not the --profile alias, not upgrade/rollback): the complete Server+Workstation path of deploy/macos_c.sh
 # (stack manifest, Homebrew PostgreSQL roles, the finndaemon supervisor). Everything else keeps the paths below.
 _mc=0; _ma=""; _other=0
@@ -304,6 +312,7 @@ while [ $# -gt 0 ]; do
     --systemd) SYSTEMD=1 ;;
     --service-user) need "$@"; SVC_USER="$2"; shift ;;
     --approve-sudo) APPROVE_SUDO=1 ;;
+    --generate-passwords) GENPW=1 ;;
     --allow-deadsnakes) ALLOW_DEADSNAKES=1 ;;
     --backup-dir) need "$@"; BACKUP_DIR="$2"; shift ;;
     --backup-calendar) need "$@"; BACKUP_CAL="$2"; shift ;;
@@ -1286,6 +1295,32 @@ setup_eventhub() {
   return 0
 }
 
+# A step is SKIPPED on a re-run only when all of these hold: it finished in an earlier run (its name and the fingerprint of this command line are a line of install.steps), its program still runs
+# (`CLI --help` exits 0), the token files it made are still there, and --start was not asked (a requested start must happen). Whether its daemon is
+# running is only reported. To redo a step, remove its line from install.steps (or change an option). Nothing is skipped because a folder merely exists.
+SKIP_HINT=0
+step_skip() {   # step_skip STATEFILE NAME CLI PORT [FILE...]: 0 (and says so) when the step can be skipped
+  local sf="$1" n="$2" cli="$3" port="$4" f up="not running"; shift 4
+  [ "$START" != 1 ] && [ -n "$INSTALL_FP" ] || return 1
+  grep -qxF -- "$n $INSTALL_FP" "$sf" 2>/dev/null || return 1
+  [ -x "$cli" ] && "$cli" --help >/dev/null 2>&1 || return 1
+  for f in "$@"; do exists_any "$f" || return 1; done
+  if [ -n "$port" ] && python3 -I -c 'import socket,sys
+s = socket.socket(); s.settimeout(0.5)
+sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$port" 2>/dev/null; then up="running on $port"; fi
+  note "$n: already installed and configured: $([ "$DRY" -eq 1 ] && echo 'would be skipped' || echo skipped) ($up)"
+  if [ "$SKIP_HINT" = 0 ]; then SKIP_HINT=1; note "(to redo a step, remove its line from $sf)"; fi
+  return 0
+}
+step_mark() {   # step_mark STATEFILE NAME: this step finished (only reached when every command of it succeeded: a failed step stops the install)
+  [ "$DRY" -eq 1 ] && return 0
+  [ -n "$INSTALL_FP" ] || return 0
+  if [ "$SERVER" = 1 ]; then   # the server's var tree belongs to the service user
+    sudo -u "$SVC_USER" -H sh -c 'grep -qxF -- "$2" "$1" 2>/dev/null || { umask 022; printf "%s\n" "$2" >> "$1"; }' _ "$1" "$2 $INSTALL_FP" || die "could not record the step $2 in $1"
+  else
+    grep -qxF -- "$2 $INSTALL_FP" "$1" 2>/dev/null || { ( umask 077; mkdir -p "$(dirname "$1")" && printf '%s\n' "$2 $INSTALL_FP" >> "$1" ) || die "could not record the step $2 in $1"; }
+  fi
+}
 # phys_file PATH: the physical path (every symlink in it resolved, also /var -> /private/var on macOS, and when the parent folder is not searchable by you:
 # realpath does not need to enter it). The services refuse a --file with a symlink in any ancestor or a `..`; var/<c>/secrets is a symlink into etc/secrets/<c>.
 phys_file() { local r; r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null)" && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }; r="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" && printf '%s/%s\n' "$r" "$(basename "$1")" || printf '%s\n' "$1"; }
@@ -1646,6 +1681,25 @@ ask_eodhd_key() {   # for whichever of DataFeeder and NewsFeeder is installed; n
   if [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: ${homes[*]}"; return 0; fi
   "$DEPLOY_DIR/eodhdkey.sh" "${homes[@]}" || note "the EODHD key was not stored (above); the install goes on"
 }
+ask_models() {   # Linux and WSL, a person at a terminal: the model menus of deploy/askmodels.sh fill --analyst-model / --counsel-model when they were not given
+  local need=() out line
+  [ -n "$OPT_ANALYST_MODEL" ] || need+=(--analyst); [ -n "$OPT_COUNSEL_MODEL" ] || need+=(--counsel)
+  [ ${#need[@]} -gt 0 ] || return 0
+  step "Analyst and Counsel models (optional)"
+  if [ "$DRY" -eq 1 ]; then note "would ask which model the Analyst (claude) and the Counsel (agy) use, from numbered menus (Enter skips; nothing is preselected)"; return 0; fi
+  if [ "$YES" -eq 1 ]; then note "--yes: not asked; pass --analyst-model / --counsel-model, or set S7_ANALYST_MODEL / S7_COUNSEL_MODEL in launchers.env yourself"; return 0; fi
+  if [ ! -t 0 ] && [ -z "${INFRA_PIPED_MODELS:-}" ]; then note "no terminal: not asked; pass --analyst-model / --counsel-model, or set S7_ANALYST_MODEL / S7_COUNSEL_MODEL in launchers.env yourself"; return 0; fi
+  out="$("$DEPLOY_DIR/askmodels.sh" "${need[@]}")" || { note "the model questions failed (above); the models stay empty and the install goes on"; return 0; }
+  while IFS= read -r line; do
+    case "$line" in
+      analyst=*) printf '%s' "${line#analyst=}" | grep -qE '^[A-Za-z0-9._:/@+-]+$' && OPT_ANALYST_MODEL="${line#analyst=}" ;;
+      counsel=*) printf '%s' "${line#counsel=}" | grep -qE '^[A-Za-z0-9._:/@+-]+$' && OPT_COUNSEL_MODEL="${line#counsel=}" ;;
+    esac
+  done <<EOF_MODELS
+$out
+EOF_MODELS
+  return 0
+}
 check_logins() {
   step "Analyst and Counsel logins"
   if [ "$DRY" -eq 1 ]; then note "would check the claude and agy logins (read-only)"; return 0; fi
@@ -1747,20 +1801,53 @@ else
   fi
   pg_prepare
 fi
-[ $SKIP_DF -eq 0 ] && setup_feeder DataFeeder "$FEEDERS_DIR/DataFeeder" "$FD_HOME/datafeeder" "$WORK/df.dsn" data
+if [ $SKIP_DF -eq 0 ]; then
+  step_skip "$FD_HOME/install.steps" datafeeder "$FEEDERS_DIR/DataFeeder/.venv/bin/datafeeder" 8703 "$FD_HOME/datafeeder/secrets/$TOKEN_NAME.token" || { setup_feeder DataFeeder "$FEEDERS_DIR/DataFeeder" "$FD_HOME/datafeeder" "$WORK/df.dsn" data; step_mark "$FD_HOME/install.steps" datafeeder; }
+fi
 [ $SKIP_DF -eq 0 ] && [ -n "$DF_SYMBOLS" ] && setup_history
-[ $SKIP_NF -eq 0 ] && setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news
+if [ $SKIP_NF -eq 0 ]; then
+  step_skip "$FD_HOME/install.steps" newsfeeder "$FEEDERS_DIR/NewsFeeder/.venv/bin/newsfeeder" 8701 "$FD_HOME/newsfeeder/secrets/$TOKEN_NAME.token" || { setup_feeder NewsFeeder "$FEEDERS_DIR/NewsFeeder" "$FD_HOME/newsfeeder" "$WORK/nf.dsn" news; step_mark "$FD_HOME/install.steps" newsfeeder; }
+fi
 [ "$SERVER" = 0 ] && { [ $SKIP_DF -eq 0 ] || [ $SKIP_NF -eq 0 ]; } && ask_eodhd_key
-[ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ] && setup_eventhub
-[ $SKIP_SC -eq 0 ] && [ "$SERVER" = 1 ] && setup_screener
-[ $SKIP_HB -eq 0 ] && [ "$SERVER" = 1 ] && setup_hub
-[ $SKIP_DK -eq 0 ] && [ "$SERVER" = 1 ] && setup_desk
-[ $SKIP_PX -eq 0 ] && [ "$SERVER" = 1 ] && { setup_proxy; modes_proxy_marker; }
-[ $SKIP_PR -eq 0 ] && [ "$SERVER" = 1 ] && setup_predictor
-[ "$IP_WS" = 1 ] && setup_private_hub
-[ $SKIP_AN -eq 0 ] && setup_analysts
+if [ $SKIP_EH -eq 0 ] && [ "$PROFILE" != workstation ]; then
+  eh_files=(); [ $SKIP_TR -ne 0 ] || eh_files+=("$FD_HOME/eventhub/secrets/eventhub.token")
+  [ $SKIP_DF -ne 0 ] || eh_files+=("$FD_HOME/datafeeder/secrets/eventhub-publish.token"); [ $SKIP_NF -ne 0 ] || eh_files+=("$FD_HOME/newsfeeder/secrets/eventhub-publish.token")
+  step_skip "$FD_HOME/install.steps" eventhub "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" 8704 ${eh_files[@]+"${eh_files[@]}"} || { setup_eventhub; step_mark "$FD_HOME/install.steps" eventhub; }
+fi
+if [ $SKIP_SC -eq 0 ] && [ "$SERVER" = 1 ]; then
+  sc_files=(); [ $SKIP_DF -ne 0 ] || sc_files+=("$FD_HOME/screener/secrets/datafeeder.token"); [ $SKIP_NF -ne 0 ] || sc_files+=("$FD_HOME/screener/secrets/newsfeeder.token")
+  step_skip "$FD_HOME/install.steps" screener "$FEEDERS_DIR/Screener/.venv/bin/screener" 8705 ${sc_files[@]+"${sc_files[@]}"} || { setup_screener; step_mark "$FD_HOME/install.steps" screener; }
+fi
+if [ $SKIP_HB -eq 0 ] && [ "$SERVER" = 1 ]; then
+  hb_files=("$FD_HOME/registrar-hub/secrets/db.env"); [ $SKIP_DF -ne 0 ] || hb_files+=("$FD_HOME/registrar-hub/secrets/datafeeder.token")
+  step_skip "$FD_HOME/install.steps" hub "$FEEDERS_DIR/Registrar/.venv/bin/registrar" 8707 "${hb_files[@]}" || { setup_hub; step_mark "$FD_HOME/install.steps" hub; }
+fi
+if [ $SKIP_DK -eq 0 ] && [ "$SERVER" = 1 ]; then
+  step_skip "$FD_HOME/install.steps" desk "$FEEDERS_DIR/Desk/.venv/bin/desk" 8706 || { setup_desk; step_mark "$FD_HOME/install.steps" desk; }
+fi
+if [ $SKIP_PX -eq 0 ] && [ "$SERVER" = 1 ]; then
+  step_skip "$FD_HOME/install.steps" proxy "$FEEDERS_DIR/Proxy/.venv/bin/finnproxy" "" || { setup_proxy; modes_proxy_marker; step_mark "$FD_HOME/install.steps" proxy; }
+fi
+if [ $SKIP_PR -eq 0 ] && [ "$SERVER" = 1 ]; then
+  step_skip "$FD_HOME/install.steps" predictor "$FEEDERS_DIR/Predictor/.venv/bin/predictor" 8708 || { setup_predictor; step_mark "$FD_HOME/install.steps" predictor; }
+fi
+if [ "$IP_WS" = 1 ]; then
+  step_skip "$LH_HOME/install.steps" events-local "$FEEDERS_DIR/EventHub/.venv/bin/eventhub" 8714 || { setup_private_hub; step_mark "$LH_HOME/install.steps" events-local; }
+fi
+[ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ] && [ $SKIP_LA -eq 0 ] && ask_models
+if [ $SKIP_AN -eq 0 ]; then
+  an_files=(); [ $SKIP_DF -ne 0 ] || an_files+=("$AN_HOME/secrets/datafeeder.token"); [ $SKIP_NF -ne 0 ] || an_files+=("$AN_HOME/secrets/newsfeeder.token")
+  [ $SKIP_EH -ne 0 ] || an_files+=("$AN_HOME/secrets/eventhub.token" "$AN_HOME/secrets/waker.token" "$AN_HOME/secrets/eventhub-manual.token")
+  step_skip "$AN_HOME/install.steps" analysts "$FEEDERS_DIR/Analysts/.venv/bin/analysts" "" ${an_files[@]+"${an_files[@]}"} || { setup_analysts; step_mark "$AN_HOME/install.steps" analysts; }
+fi
 [ $SKIP_AN -eq 0 ] && [ "$SERVER" = 0 ] && check_logins
-[ $SKIP_RG -eq 0 ] && setup_registrar
+if [ $SKIP_RG -eq 0 ]; then
+  # the seeds of --registrar-seed-examples are re-checked on every run (they are stored only where none exists): that step is never skipped with the flag
+  # (the read-only rules check runs on every run, the step skipped or not)
+  if [ "${SEED_EX:-0}" != 1 ] && step_skip "$RG_HOME/install.steps" registrar "$FEEDERS_DIR/Registrar/.venv/bin/registrar" "" "$RG_HOME/secrets/db.env"; then
+    [ "${PG_PERSONAL:-0}" = 1 ] || registrar_rules_check
+  else setup_registrar; step_mark "$RG_HOME/install.steps" registrar; fi
+fi
 [ $SKIP_TR -eq 0 ] && setup_trading
 [ "$SERVER" = 1 ] && [ "$REGOC" = 1 ] && opencode_register
 [ "$SERVER" = 0 ] && stack_install

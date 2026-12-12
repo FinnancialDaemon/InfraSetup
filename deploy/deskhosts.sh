@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # deskhosts.sh DESK_BIN DESK_HOME SECRETS_DIR WORKDIR_BASE: ask how the Desk's Analyst and Counsel run, and store the answers with `desk settings set`.
 #   A  api    one HTTPS endpoint per role; its key is typed hidden and written to SECRETS_DIR/<role>.token (mode 600)
-#   B  agent  an agent program found on this machine (claude, agy, opencode, hermes), run with YOUR command line
+#   B  agent  an agent program found on this machine (claude, agy, opencode, hermes), run with YOUR command line. After the program you pick, a
+#             numbered MODEL menu: what `agy models` / `opencode models` print, or share/desk-models.claude for claude (no command lists them), always
+#             ending with "other: type a model id". The vendor comes from the list when it knows it. Nothing in a menu is preselected.
 # Nothing is defaulted except the empty working directory: Enter on any question skips that role and nothing of it becomes active. A role that is
 # already configured is kept. The Analyst and the Counsel must have different vendors. Run it again at any time with the same four arguments.
 set -u
 [ $# -eq 4 ] || { echo "usage: deskhosts.sh DESK_BIN DESK_HOME SECRETS_DIR WORKDIR_BASE" >&2; exit 2; }
 DESK="$1"; HOMEDIR="$2"; SECRETS="$3"; WORKBASE="$4"
 SUPPORTED="claude agy opencode hermes"; UNSUPPORTED="codex muse"
+. "$(cd "$(dirname "$0")" && pwd)/modelmenu.sh"
 say() { printf '   %s\n' "$*"; }
 ask() { printf '%s ' "$1" >&2; REPLY=""; IFS= read -r REPLY || true; [ -t 0 ] || printf '\n' >&2; }
 askkey() { printf '%s ' "$1" >&2; REPLY=""; if [ -t 0 ]; then IFS= read -rs REPLY || true; else IFS= read -r REPLY || true; fi; printf '\n' >&2; }
@@ -36,14 +39,23 @@ configure() {   # configure ROLE OTHER_ROLE
     for p in $found; do i=$((i + 1)); [ "$n" != "$i" ] || host="$p"; done
     [ -n "$host" ] || { skip "no program chosen"; return 0; }
   else host=api; fi
-  ask "$ROLE: vendor of the model (your short id, e.g. anthropic, google, openai):"; vendor="$REPLY"
-  [ -n "$vendor" ] || { skip; return 0; }
+  if [ "$kind" = agent ]; then
+    pick_model "$host" "$peer" "$([ -z "$(stored "${peer}_host")" ] || stored "${peer}_vendor")" || return 0
+    model="$MODEL"; vendor="$VENDOR"
+    if [ -n "$vendor" ]; then say "vendor: $vendor (from the model list)"
+    else ask "$ROLE: vendor of the model (your short id, e.g. anthropic, google, openai):"; vendor="$REPLY"; fi
+    [ -n "$vendor" ] || { skip; return 0; }
+  else
+    ask "$ROLE: vendor of the model (your short id, e.g. anthropic, google, openai):"; vendor="$REPLY"
+    [ -n "$vendor" ] || { skip; return 0; }
+  fi
   if [ -n "$(stored "${peer}_host")" ] && [ "$vendor" = "$(stored "${peer}_vendor")" ]; then skip "the Analyst and the Counsel must use different vendors ($peer already uses $vendor)"; return 0; fi
-  ask "$ROLE: model id:"; model="$REPLY"; [ -n "$model" ] || { skip; return 0; }
+  if [ "$kind" = api ]; then ask "$ROLE: model id:"; model="$REPLY"; [ -n "$model" ] || { skip; return 0; }; fi
   if [ "$kind" = agent ]; then
     say "The Desk runs your command exactly as typed, so it must name the model, read the prompt on stdin, give the model no write tool,"
     say "and print one JSON object with the reply and the token usage."
     [ "$host" != claude ] || say "example, NOT verified with the Desk: claude -p --output-format json --model $model"
+    [ "$host" != agy ] || say "example, NOT verified with the Desk: agy -p --output-format json --model $model"
     ask "$ROLE: command line:"; command="$REPLY"; [ -n "$command" ] || { skip; return 0; }
     case "$command" in *"$model"*) ;; *) say "WARNING: the command does not name the model $model" ;; esac
     ask "$ROLE: the vendor's https address, for the network allow-list:"; endpoint="$REPLY"
@@ -76,6 +88,6 @@ configure() {   # configure ROLE OTHER_ROLE
 
 configure analyst counsel
 configure counsel analyst
-say "still yours: the other Desk numbers (desk --home $HOMEDIR settings check). No model was called."
+say "still yours: the other Desk numbers (desk --home $HOMEDIR settings check). No model was called (only the model lists were read)."
 say "to be asked again: $0 $DESK $HOMEDIR $SECRETS $WORKBASE"
 exit 0

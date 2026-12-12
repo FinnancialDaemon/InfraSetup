@@ -100,7 +100,11 @@ Counts on the owner's Mac (2026-11-25): Analysts 1483 passed, 1 skipped; InfraSe
 | `~/.findaemon/newsfeeder/secrets/eodhd.token` | news mention counts |
 | `newsfeeder contact set EMAIL` (feeder instance `paper`) | SEC news sources |
 
-At a terminal (without `--yes`) the installer asks once for the EODHD key, typed hidden by the owner, and writes both `eodhd.token` files; it also reports whether `claude` is logged in. The Analyst and Counsel host questions exist only in the macOS full install, not on WSL.
+At a terminal (without `--yes`) the installer asks once for the EODHD key, typed hidden by the owner, and writes both `eodhd.token` files; it also reports whether `claude` is logged in. A model you did not give with `--analyst-model` / `--counsel-model` is asked with a numbered menu (the `claude` models of `share/desk-models.claude` for the Analyst, what `agy models` prints for the Counsel, a different vendor from the Analyst; nothing is preselected, Enter skips; not asked with `--yes` or `--dry-run`). The Desk's own host questions (API or agent program per role) exist only in the macOS full install.
+
+**A re-run skips what is done.** Each finished step (DataFeeder, NewsFeeder, EventHub, Analysts, Registrar, and on a server Screener, Hub, Desk, Predictor, Proxy) is recorded in `install.steps` with a fingerprint of the command line. The same command run again skips a step when its program still runs (`--help`) and its token files are still there; the skip line says whether its daemon is running (the installer never starts one). A different option runs every step again (they keep what exists). `--start` and `--registrar-seed-examples` never skip their step. To redo one step, remove its line from `install.steps`.
+
+**No typing of database passwords:** add `--generate-passwords` and each database role gets a random password, kept only in the mode-600 DSN files (never typed, shown or logged; `desk_owner` gets none).
 
 ## Step 7. Settings, then services
 

@@ -10,6 +10,7 @@
 #   --approve-sudo        approve the one sudo step (creating /opt/FinnDaemon-<version> and the /opt/FinnDaemon symlink)
 #   --approve-brew        approve `brew install postgresql@17` when no Homebrew PostgreSQL is installed (an installed one is always used)
 #   --manifest PATH       the stack manifest (default share/stack.manifest): component -> repository -> branch
+#   --generate-passwords  opt-in: the database roles get random passwords made here (never typed, shown or logged; desk_owner gets none); default: you type them
 #   --pg-version N  --pg-port N     the Homebrew PostgreSQL major / port (default: the installed one, 5432)
 #   --calendar NAME=EXPR  a job's schedule, repeatable: screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track
 #                         desk-run backup, and the Workstation's personal-label personal-track submissions-poll. Only the calendars you pass are
@@ -20,7 +21,11 @@
 # Environment (tests): INFRA_OPT_ROOT (/opt), INFRA_LAUNCHAGENTS_DIR, INFRA_UNAME_S, PYTHON. Bash 3.2 compatible.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
-DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; CALS=(); MINGB=""; MD_ARGS=(); TTL=""
+# The fingerprint of the command line (without --dry-run, --yes and the approve flags): a step is recorded with it, so it is skipped only when the same command is run
+# again. Another option can change what a step makes (a token for --register-opencode, a watch list, a manifest branch): then every step runs again, as it always did.
+install_fingerprint() { printf '%s\n' "$@" | grep -vxE -e '--dry-run' -e '--yes' -e '--approve-sudo' -e '--approve-brew' | cksum | tr -d '\n' | tr ' ' '-'; }   # cksum is always there (python3 may not be installed yet)
+FP="$(install_fingerprint "$@" 2>/dev/null)" || FP=""   # empty (a tool is missing): no step is ever skipped, the install is unaffected
+DRY=0; YES=0; SUDO_OK=0; BREW_OK=0; BK=""; MF=""; PGV=""; PGP=""; GENPW=0; CALS=(); MINGB=""; MD_ARGS=(); TTL=""
 die() { echo "setup (macOS mode C): $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 note() { echo "   $*"; }
@@ -29,7 +34,7 @@ runok() { echo "+ $*"; [ "$DRY" -eq 1 ] && return 0; "$@"; }   # a step whose fa
 while [ $# -gt 0 ]; do
   case "$1" in
     --mode) [ "${2:-}" = C ] || die "this path is --mode C"; shift ;;
-    --dry-run) DRY=1 ;; --yes) YES=1 ;; --approve-sudo) SUDO_OK=1 ;; --approve-brew) BREW_OK=1 ;;
+    --dry-run) DRY=1 ;; --yes) YES=1 ;; --approve-sudo) SUDO_OK=1 ;; --approve-brew) BREW_OK=1 ;; --generate-passwords) GENPW=1 ;;
     --backup-dir) BK="${2:-}"; shift ;; --manifest) MF="${2:-}"; shift ;;
     --pg-version) PGV="${2:-}"; shift ;; --pg-port) PGP="${2:-}"; shift ;;
     --include) [ "${2:-}" = proxy ] && die "--include proxy is mode A (Server) only"; die "--include is not an option of mode C (every component is always part of it)" ;;
@@ -38,7 +43,7 @@ while [ $# -gt 0 ]; do
     --token-ttl) TTL="${2:-}"; "$HERE/tokenttl.sh" validate "$TTL" || exit 1; [ $# -lt 2 ] || shift ;;
     --predictor-train-calendar|--predictor-score-calendar) die "$1 is the Linux systemd spelling (OnCalendar); on macOS use --calendar predictor-${1#--predictor-}=EXPR with the same job name (predictor-train or predictor-score)" ;;
     -h|--help) sed -n "2,20p" "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --calendar --min-disk-gb --token-ttl; see --help)" ;;
+    *) die "unknown option: $1 (this path accepts: --backup-dir --dry-run --yes --approve-sudo --approve-brew --manifest --pg-version --pg-port --generate-passwords --calendar --min-disk-gb --token-ttl; see --help)" ;;
   esac
   shift
 done
@@ -138,7 +143,7 @@ note "the finndaemon command of this install: $LINK/bin/finndaemon  (add $LINK/b
 note "two clearly named scripts over it: $LINK/bin/finndaemon-server (prints SERVER first: PostgreSQL, EventHub, DataFeeder, NewsFeeder, Screener, Registrar-Hub, Predictor, Desk) and $WS/bin/finndaemon-workstation (prints WORKSTATION first: private EventHub, personal database, Waker, Operator Tools); each: start|stop|status [SERVICE...], check, logs [SERVICE] [-n N]"
 
 step "5. PostgreSQL (Homebrew; never installed without --approve-brew)"
-PGA=(); [ -z "$PGV" ] || PGA+=(--pg-version "$PGV"); [ -z "$PGP" ] || PGA+=(--port "$PGP"); [ "$DRY" -eq 0 ] || PGA+=(--dry-run)
+PGA=(); [ -z "$PGV" ] || PGA+=(--pg-version "$PGV"); [ -z "$PGP" ] || PGA+=(--port "$PGP"); [ "$GENPW" -eq 0 ] || PGA+=(--generate-passwords); [ "$DRY" -eq 0 ] || PGA+=(--dry-run)
 "$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} detect; pgrc=$?
 if [ "$pgrc" -ne 0 ]; then
   if [ "$BREW_OK" = 1 ]; then "$HERE/macos_pg.sh" ${PGA[@]+"${PGA[@]}"} --approve-brew install || die "PostgreSQL could not be installed"
@@ -172,46 +177,84 @@ venv() {   # venv DIR EXTRA: a plain venv for a checkout that ships no install.s
   if [ "$DRY" -eq 0 ] && [ -x "$1/.venv/bin/python" ]; then note "$1/.venv already exists (kept)"; else run "$PY" -m venv "$1/.venv"; fi
   run "$1/.venv/bin/pip" install --quiet -e "$1$2"
 }
+STEPS="$SRV/etc/install.steps"; WSTEPS="$WS/etc/install.steps"; SKIP_HINT=0
+# A step is SKIPPED on a re-run only when all three hold: it finished in an earlier run (a line `NAME FINGERPRINT` of install.steps, the fingerprint being that of this command line), its program still runs
+# (`CLI --help` exits 0) and the token files it made are still there. Whether its daemon is running is only reported: this installer never starts one.
+# To redo a step, remove its line from install.steps (or change an option). Nothing is skipped because a directory merely exists.
+already() {   # already STATEFILE NAME CLI PORT [FILE...]: 0 (and says so) when the step can be skipped
+  local sf="$1" n="$2" cli="$3" port="$4" f up="not running"; shift 4
+  [ -n "$FP" ] && grep -qxF "$n $FP" "$sf" 2>/dev/null || return 1
+  [ -x "$cli" ] && "$cli" --help >/dev/null 2>&1 || return 1
+  for f in "$@"; do [ -e "$f" ] || return 1; done
+  if [ -n "$port" ] && python3 -I -c 'import socket,sys
+s = socket.socket(); s.settimeout(0.5)
+sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)' "$port" 2>/dev/null; then up="running on $port"; fi
+  note "$n: already installed and configured: $([ "$DRY" -eq 1 ] && echo 'would be skipped' || echo skipped) ($up)"
+  if [ "$SKIP_HINT" = 0 ]; then SKIP_HINT=1; note "(to redo a step, remove its line from $sf or $WSTEPS)"; fi
+  return 0
+}
+mark() {   # mark STATEFILE NAME: this step finished (only reached when every command of it succeeded: a failed step stops the install)
+  [ "$DRY" -eq 1 ] || [ -z "$FP" ] && return 0
+  grep -qxF "$2 $FP" "$1" 2>/dev/null && return 0
+  ( umask 077; echo "$2 $FP" >> "$1" ) || die "could not record the step $2 in $1"
+}
 echo "-- EventHub (S4, 8704)"
+if already "$STEPS" eventhub "$L/EventHub/.venv/bin/eventhub" 8704; then :; else
 must "$L/EventHub/install.sh"; run "$L/EventHub/install.sh"
 run "$L/EventHub/setup.sh" --non-interactive --home "$HV/eventhub"
+mark "$STEPS" eventhub; fi
 echo "-- DataFeeder (S2, 8703)"
+if already "$STEPS" datafeeder "$L/DataFeeder/.venv/bin/datafeeder" 8703 "$HV/datafeeder/secrets/agents.token" "$HV/datafeeder/secrets/eventhub-publish.token"; then :; else
 must "$L/DataFeeder/install.sh"; run "$L/DataFeeder/install.sh" --with-postgres
-run "$L/DataFeeder/setup.sh" --non-interactive --home "$HV/datafeeder" --token-name agents --token-file "$HV/datafeeder/secrets/agents.token" --backend postgres --pg-dsn-file "$HV/datafeeder/secrets/pg.dsn"
+run "$L/DataFeeder/setup.sh" --non-interactive --home "$HV/datafeeder" --token-name agents --token-file "$(phys_file "$HV/datafeeder/secrets/agents.token")" --backend postgres --pg-dsn-file "$HV/datafeeder/secrets/pg.dsn"
 mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" datafeeder-publish "$HV/datafeeder/secrets/eventhub-publish.token" publish datafeeder
+mark "$STEPS" datafeeder; fi
 echo "-- NewsFeeder (S3, 8701)"
+if already "$STEPS" newsfeeder "$L/NewsFeeder/.venv/bin/newsfeeder" 8701 "$HV/newsfeeder/secrets/agents.token" "$HV/newsfeeder/secrets/eventhub-publish.token"; then :; else
 must "$L/NewsFeeder/install.sh"; run "$L/NewsFeeder/install.sh" --with-postgres
-run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$HV/newsfeeder/secrets/agents.token" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
+run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$(phys_file "$HV/newsfeeder/secrets/agents.token")" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
 mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
+mark "$STEPS" newsfeeder; fi
 echo "-- EODHD API key (optional; prices and news counts)"
 if [ "$DRY" -eq 1 ]; then note "would ask for it, hidden (Enter skips), for: $HV/datafeeder and $HV/newsfeeder"
 elif [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: $HV/datafeeder and $HV/newsfeeder"
 elif [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked (put the key in <home>/secrets/eodhd.token yourself, mode 600)"   # piped lines are never taken as a key
 else "$HERE/eodhdkey.sh" "$HV/datafeeder" "$HV/newsfeeder" || note "the EODHD key was not stored (above); the install goes on"; fi
 echo "-- Screener (S5, 8705)"
+if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token"; then :; else
 must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
 run "$L/Screener/setup.sh" --home "$HV/screener"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" screener "$HV/screener/secrets/datafeeder.token" ""
 mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" screener "$HV/screener/secrets/newsfeeder.token" ""
+mark "$STEPS" screener; fi
 echo "-- Registrar-Hub (S13, 8707; the Registrar checkout, plane hub)"
+if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token"; then :; else
 venv "$L/Registrar" "[test]"
 run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
 runok env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
+mark "$STEPS" registrar-hub; fi
 echo "-- Predictor (S14, 8708)"
+if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; else
 must "$L/Predictor/pyproject.toml"
 if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/install.sh" --python "$(command -v "$PY" || echo "$PY")"; else venv "$L/Predictor" ""; fi
 run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
+mark "$STEPS" predictor; fi
 echo "-- Desk (S12, intake 8706; run job)"
+if already "$STEPS" desk "$L/Desk/.venv/bin/desk" 8706; then :; else
 venv "$L/Desk" "[test]"
+mark "$STEPS" desk; fi
 echo "-- Analyst and Counsel hosts (optional)"
 DH=("$L/Desk/.venv/bin/desk" "$HV/desk" "$SRV/etc/secrets/desk" "$HV/desk/hosts")
 if [ "$DRY" -eq 1 ]; then note "would ask how the Analyst and the Counsel run (API with your key, or an agent program)"
 elif [ "$YES" -eq 1 ] || { [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; }; then note "not asked (--yes or no terminal); later: $HERE/deskhosts.sh ${DH[*]}"
 else "$HERE/deskhosts.sh" "${DH[@]}" || note "the Analyst and Counsel hosts were not configured (above); the install goes on"; fi
 echo "-- Private EventHub (W6: instance local, 127.0.0.1:8714, own home)"
+if already "$WSTEPS" events-local "$L/EventHub/.venv/bin/eventhub" 8714; then :; else
 run "$L/EventHub/setup.sh" --non-interactive --home "$WV/eventhub-local" --instance local --port 8714
+mark "$WSTEPS" events-local; fi
 echo "-- Analysts, Operator tools (finn) and the Workstation"
+if already "$WSTEPS" analysts "$L/Analysts/.venv/bin/analysts" "" "$WV/analysts/secrets/datafeeder.token" "$WV/analysts/secrets/newsfeeder.token" "$WV/analysts/secrets/eventhub.token" "$WV/analysts/secrets/waker.token" "$WV/analysts/secrets/eventhub-manual.token"; then :; else
 must "$L/Analysts/install.sh"; run "$L/Analysts/install.sh"
 run "$L/Analysts/setup.sh" --non-interactive --home "$WV/analysts"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" analysts "$WV/analysts/secrets/datafeeder.token" ""
@@ -219,6 +262,7 @@ mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" analysts "$WV/ana
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" analysts "$WV/analysts/secrets/eventhub.token" read "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" waker "$WV/analysts/secrets/waker.token" read,ack "" local
 mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" eventhub-manual "$WV/analysts/secrets/eventhub-manual.token" publish manual local
+mark "$WSTEPS" analysts; fi
 echo "-- Analyst and Counsel logins"
 if [ "$DRY" -eq 1 ]; then note "would check the claude and agy logins (read-only)"; else "$HERE/logincheck.sh"; fi
 run install -d -m 750 "$WS/bin"
@@ -230,8 +274,10 @@ echo "-- personal Registrar (W7): code and home; its database registrar_personal
 run install -d -m 750 "$WV/registrar"
 if [ "$DEFER" = 1 ]; then :; elif [ "$DRY" -eq 1 ]; then echo "+ ln -sfn $L/Registrar/.venv/bin/registrar $WS/bin/registrar"; else ln -sfn "$L/Registrar/.venv/bin/registrar" "$WS/bin/registrar" || die "could not link registrar"; fi
 RGP="$L/Registrar/.venv/bin/registrar"
+if already "$WSTEPS" registrar-personal "$RGP" "" "$WV/registrar"; then :; else
 run env REGISTRAR_HOME="$WV/registrar" "$RGP" --role-prefix registrar_personal_ migrate
 runok env REGISTRAR_HOME="$WV/registrar" "$RGP" --role-prefix registrar_personal_ doctor || note "personal Registrar doctor reported problems: read them above"
+mark "$WSTEPS" registrar-personal; fi
 note "personal Registrar database: registrar_personal, roles registrar_personal_owner|app|ro|release|predictor, DSNs in $WS/etc/secrets/registrar/db.env and release.env (read through $WV/registrar/secrets); migrated with registrar --role-prefix registrar_personal_ migrate (owner DSN from db.env), then doctor (not verified against a real PostgreSQL)"
 note "Workstation Scheduler (W11): not built yet (design.md 5.2: to build); nothing to install"
 

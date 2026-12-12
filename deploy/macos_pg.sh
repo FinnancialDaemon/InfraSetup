@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PostgreSQL for the macOS install (mode C): Homebrew postgresql@N, its normal cluster, left untouched. We only create databases and roles in it.
-#   macos_pg.sh [--dry-run] [--approve-brew] [--pg-version N] [--port N] --srv PREFIX [--ws WSPREFIX] --lib CODEDIR [--components "A B ..."] detect | install | roles
+#   macos_pg.sh [--dry-run] [--approve-brew] [--generate-passwords] [--pg-version N] [--port N] --srv PREFIX [--ws WSPREFIX] --lib CODEDIR [--components "A B ..."] detect | install | roles
 #   detect   the Homebrew PostgreSQL formula in use (an installed one wins), or the owner's install steps when there is none (nothing is installed)
 #   install  `brew install postgresql@N` ONLY with --approve-brew; without it the steps are printed and nothing runs
 #   roles    start the server on demand if it is down (pgdemand.sh, no brew services), then per component the project's own scripts/create_pg_role.sql
@@ -16,10 +16,13 @@
 #            `pgport N`: exactly one line, strictly digits, which must match --port on a re-run). `created` ONLY when the name was absent before and present after; present before =
 #            `pre-existing`; a script that failed or made nothing records nothing for it. deploy/uninstall_macos.sh drops only what the receipt says
 #            `created`. The scripts below ALTER an existing role and re-grant on an existing database either way.
+#   --generate-passwords  opt-in: no password prompt at all. Each role gets a random 32-character password made by deploy/pwgen.py, set as a SCRAM verifier
+#            (psql reads the ALTER ROLE from stdin: no password in an argument, a variable of the SQL script, a log or the output) and written to the same
+#            mode-600 DSN files. desk_owner (the DDL owner, yours) gets NO password: set one yourself when you need it. Without the flag nothing changes.
 # Bash 3.2 compatible. Test hooks: INFRA_PG_PASSWORD (a password for the prompts), INFRA_UNAME_S.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-DRY=0; APPROVE=0; PGV=""; PORT="${PGPORT:-5432}"; SRV=""; WS="${FINNDAEMON_WS_PREFIX:-$HOME/FinnDaemon}"; LIB=""; COMPS="datafeeder newsfeeder screener predictor registrar-hub desk registrar-personal"; CMD=""
+DRY=0; GEN=0; APPROVE=0; PGV=""; PORT="${PGPORT:-5432}"; SRV=""; WS="${FINNDAEMON_WS_PREFIX:-$HOME/FinnDaemon}"; LIB=""; COMPS="datafeeder newsfeeder screener predictor registrar-hub desk registrar-personal"; CMD=""
 AFTER_ORIG=""   # set by after_die: the failure of the DBA script, kept when a later error (the receipt lookup) happens while recording what that script made
 IN_AFTER=0      # 1 while receipt_after looks the names up again (a lookup failure then means the receipt state is UNKNOWN, not "nothing recorded")
 die() {
@@ -30,7 +33,7 @@ die() {
 }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dry-run) DRY=1 ;; --approve-brew) APPROVE=1 ;;
+    --dry-run) DRY=1 ;; --approve-brew) APPROVE=1 ;; --generate-passwords) GEN=1 ;;
     --pg-version) PGV="${2:-}"; shift ;; --port) PORT="${2:-}"; shift ;;
     --srv) SRV="${2:-}"; shift ;; --ws) WS="${2:-}"; shift ;; --lib) LIB="${2:-}"; shift ;; --components) COMPS="${2:-}"; shift ;;
     detect|install|roles) CMD="$1" ;;
@@ -210,6 +213,12 @@ receipt_after() {   # look the same names up again and record: absent before and
 after_die() { AFTER_ORIG="$*"; receipt_after; die "$@"; }   # the script failed: still record what it did make (proven), then stop; a failure while recording keeps this message
 ask_pw() {   # ask_pw ROLE DB: the password once more (hidden), proven by connecting; sets PW
   local tries=0 pw=""
+  if [ "$GEN" = 1 ]; then   # --generate-passwords: a random password, set as a SCRAM verifier through psql's stdin, then proven by connecting like a typed one
+    pw="$(python3 "$DEPLOY/pwgen.py" gen)" && [ -n "$pw" ] || { echo "could not generate a password for role $1" >&2; PW=""; return 1; }
+    printf '%s' "$pw" | python3 "$DEPLOY/pwgen.py" alter "$1" | "${PSQLA[@]}" -f - >/dev/null || { echo "could not set the generated password of role $1" >&2; PW=""; return 1; }
+    if PGPASSWORD="$pw" "$PSQL" -X -At -h localhost -p "$PORT" -U "$1" -d "$2" -c 'select 1' >/dev/null 2>&1; then PW="$pw"; return 0; fi
+    echo "the generated password does not connect as role $1" >&2; PW=""; return 1
+  fi
   while [ "$tries" -lt 3 ]; do
     if [ -n "${INFRA_PG_PASSWORD:-}" ]; then pw="$INFRA_PG_PASSWORD"
     else printf 'Type the same password of role %s once more, hidden (it goes into a mode-600 DSN file): ' "$1" >&2; IFS= read -r -s pw </dev/tty; echo >&2; fi
@@ -223,7 +232,7 @@ one_role() {   # one_role COMPONENT PROJECT NAME: role and database NAME (the pr
   local c="$1" proj="$2" n="$3" sec="$SRV/etc/secrets/$1" script="$LIB/$2/scripts/create_pg_role.sql" have=0 pw=()
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the $proj checkout must exist first"
   [ -f "$sec/pg.dsn" ] && have=1
-  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "$proj: psql will ask for a password for the new role '$n' (hidden, typed twice)"
+  [ "$have" = 0 ] && { [ "$GEN" = 1 ] || pw=(-v set_password=1); } && { [ "$GEN" = 1 ] && echo "generated passwords (random, never shown or typed)" || echo "$proj: psql will ask for a password for the new role '$n' (hidden, typed twice)"; }
   receipt_before "role:$n" "database:$n"   # the lookup is the last thing before the psql that may create (R2)
   run "${PSQLA[@]}" -v "role=$n" -v "dbname=$n" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the DBA script failed for $n"
   receipt_after
@@ -241,7 +250,7 @@ hub_roles() {   # the Registrar's five roles in database registrar_hub; db.env, 
   [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && [ -f "$sec/test.env" ] && have=1
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the Registrar checkout must exist first"
   # the seven roles scripts/create_pg_role.sql makes in plain mode (its `rolelist`; tests/test_uninstall_macos.sh compares them with the script)
-  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Registrar-Hub: psql will ask for the passwords of FIVE roles (hidden, each typed twice)"
+  [ "$have" = 0 ] && { [ "$GEN" = 1 ] || pw=(-v set_password=1); } && { [ "$GEN" = 1 ] && echo "generated passwords (random, never shown or typed)" || echo "Registrar-Hub: psql will ask for the passwords of FIVE roles (hidden, each typed twice)"; }
   receipt_before role:registrar_owner role:registrar_app role:registrar_ro role:predictor_app role:registrar_release role:registrar_filer role:registrar_tracker "database:$db"
   run "${PSQLA[@]}" -v "dbname=$db" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the DBA script failed for $db"
   receipt_after
@@ -267,7 +276,7 @@ personal_roles() {   # the personal Registrar: database registrar_personal and f
   local db=registrar_personal pre=registrar_personal sec="$WS/etc/secrets/registrar" script="$LIB/Registrar/scripts/create_pg_role.sql" have=0 pw=() r role var file tmp
   [ -f "$sec/db.env" ] && [ -f "$sec/release.env" ] && have=1
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found: the Registrar checkout must exist first"
-  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "personal Registrar: psql will ask for the passwords of FIVE roles ${pre}_* (hidden, each typed twice), in database $db of the existing cluster on port $PORT"
+  [ "$have" = 0 ] && { [ "$GEN" = 1 ] || pw=(-v set_password=1); } && { [ "$GEN" = 1 ] && echo "generated passwords (random, never shown or typed)" || echo "personal Registrar: psql will ask for the passwords of FIVE roles ${pre}_* (hidden, each typed twice), in database $db of the existing cluster on port $PORT"; }
   receipt_before "role:${pre}_owner" "role:${pre}_app" "role:${pre}_ro" "role:${pre}_release" "role:${pre}_predictor" "database:$db"
   run "${PSQLA[@]}" -v "dbname=$db" -v "role_prefix=$pre" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the DBA script failed for $db"
   receipt_after
@@ -291,7 +300,7 @@ desk_roles() {
   [ -f "$sec/pg_run.dsn" ] && [ -f "$isec/pg_intake.dsn" ] && have=1
   if [ "$have" = 0 ] && { [ -f "$sec/pg_run.dsn" ] || [ -f "$isec/pg_intake.dsn" ]; }; then die "only one of $sec/pg_run.dsn and $isec/pg_intake.dsn exists (an earlier try stopped half way): remove it, then re-run (the passwords are asked again)"; fi
   [ -f "$script" ] || [ "$DRY" -eq 1 ] || die "$script not found"
-  [ "$have" = 0 ] && pw=(-v set_password=1) && echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"
+  [ "$have" = 0 ] && { [ "$GEN" = 1 ] || pw=(-v set_password=1); } && { [ "$GEN" = 1 ] && echo "generated passwords (random, never shown or typed)" || echo "Desk: psql will ask for the passwords of THREE roles (hidden, each typed twice)"; }
   receipt_before role:desk_owner role:desk_intake role:desk_run "database:$db"
   run "${PSQLA[@]}" -v "dbname=$db" "${args[@]}" ${pw[@]+"${pw[@]}"} -f "$script" || after_die "the Desk DBA script failed"
   receipt_after
@@ -302,7 +311,8 @@ desk_roles() {
   if [ "$DRY" -eq 1 ]; then echo "(dry run) then the password of desk_run is asked once more into $sec/pg_run.dsn and desk_intake's into $isec/pg_intake.dsn as DESK_PG_DSN_INTAKE=... (mode 600); pg_owner.dsn is NOT written (the DDL owner's connection stays yours)"; return 0; fi
   ask_pw desk_run "$db" || die "could not confirm the password for desk_run"; mkdsn desk_run --out "$sec/pg_run.dsn:$db"
   ask_pw desk_intake "$db" || die "could not confirm the password for desk_intake"; mkdsn desk_intake --env-out "$isec/pg_intake.dsn:DESK_PG_DSN_INTAKE:$db"
-  echo "Desk: pg_run.dsn and pg_intake.dsn written (mode 600, not shown); pg_owner.dsn is NOT written: make it yourself where you run the Desk's DDL (its password was set in this run; desk_owner is yours)"
+  if [ "$GEN" = 1 ]; then note_own="desk_owner has NO password (--generate-passwords): set one yourself when you need it"; else note_own="its password was set in this run"; fi
+  echo "Desk: pg_run.dsn and pg_intake.dsn written (mode 600, not shown); pg_owner.dsn is NOT written: make it yourself where you run the Desk's DDL ($note_own; desk_owner is yours)"
 }
 for c in $COMPS; do
   case "$c" in

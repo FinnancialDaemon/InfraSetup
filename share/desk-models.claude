@@ -1,0 +1,7 @@
+# Models offered when you choose the `claude` program in deploy/deskhosts.sh (the claude program has no command that lists its models).
+# One per line:  model id | vendor | label.  Edit freely: nothing here is preselected or a default, and the menu always ends with "other: type a model id".
+# Full ids, not the aliases (opus, sonnet), so the model recorded for every thesis stays the same when a newer model appears.
+claude-fable-5-2|anthropic|Fable 5.2
+claude-opus-5-5|anthropic|Opus 5.5
+claude-sonnet-5-5|anthropic|Sonnet 5.5
+claude-haiku-5-5|anthropic|Haiku 5.5

@@ -104,6 +104,29 @@ HOME_KEEP=1 run --yes; rc=$?
 check "re-run succeeds" '[ $rc -eq 0 ]'
 check "re-run keeps the clones" '[ "$(grep -c "already at" "$T/out")" -eq 5 ]'
 
+# 3a. a step that is already installed and configured is skipped (install.steps; DataFeeder, NewsFeeder, EventHub here)
+FDH="$T/home/.findaemon"
+check "the earlier run recorded its finished steps in install.steps" 'grep -q "^datafeeder " "$FDH/install.steps" && grep -q "^newsfeeder " "$FDH/install.steps" && grep -q "^eventhub " "$FDH/install.steps"'
+# what the real component setups leave behind (the stubs only log): their token files
+mkdir -p "$FDH/datafeeder/secrets" "$FDH/newsfeeder/secrets" "$FDH/eventhub/secrets"
+for f in datafeeder/secrets/agents.token newsfeeder/secrets/agents.token eventhub/secrets/eventhub.token datafeeder/secrets/eventhub-publish.token newsfeeder/secrets/eventhub-publish.token; do : > "$FDH/$f"; done
+HOME_KEEP=1 run --yes; rc=$?
+check "re-run: those three steps are skipped (said so, their setup.sh not run), and the others still run" \
+  '[ $rc -eq 0 ] && grep -q "datafeeder: already installed and configured: skipped (not running" "$T/out" && grep -q "eventhub: already installed and configured: skipped" "$T/out" && ! grep -q "^setup.sh .*--home $FDH/datafeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/newsfeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/eventhub " "$LOG" && grep -q "^setup.sh .*--home $T/home/.analysts" "$LOG"'
+printf '#!/bin/sh\n[ "$1" = --help ] && exit 1\necho "newsfeeder $*" >> "$LOG"\n' > "$T/home/FinnancialDaemon/NewsFeeder/.venv/bin/newsfeeder"   # a program that no longer runs (its --help fails)
+HOME_KEEP=1 run --yes; rc=$?
+check "a program that no longer runs: that step is done again, the others stay skipped" '[ $rc -eq 0 ] && grep -q "^setup.sh .*--home $FDH/newsfeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/datafeeder " "$LOG"'
+printf '#!/bin/sh\necho "newsfeeder $*" >> "$LOG"\n' > "$T/home/FinnancialDaemon/NewsFeeder/.venv/bin/newsfeeder"; chmod +x "$T/home/FinnancialDaemon/NewsFeeder/.venv/bin/newsfeeder"
+grep -v "^datafeeder " "$FDH/install.steps" > "$T/steps.new"; cat "$T/steps.new" > "$FDH/install.steps"
+HOME_KEEP=1 run --yes; rc=$?
+check "removing a line from install.steps redoes exactly that step" '[ $rc -eq 0 ] && grep -q "^setup.sh .*--home $FDH/datafeeder " "$LOG" && ! grep -q "^setup.sh .*--home $FDH/eventhub " "$LOG" && grep -q "^datafeeder " "$FDH/install.steps"'
+HOME_KEEP=1 run --yes --dry-run; rc=$?
+check "the dry run says which steps would be skipped and changes nothing (only the read-only --help of each program is run)" '[ $rc -eq 0 ] && grep -q "datafeeder: already installed and configured: would be skipped" "$T/out" && ! grep -qv -- "--help$" "$LOG"'
+HOME_KEEP=1 run --yes --start; rc=$?
+check "--start never skips: a requested start must happen" '! grep -q "already installed and configured" "$T/out"'
+# leave the shared home as the later sections expect it: no step records, none of the token files made by hand above
+rm -f "$FDH/install.steps" "$T/home/.analysts/install.steps" "$FDH/datafeeder/secrets/agents.token" "$FDH/newsfeeder/secrets/agents.token" "$FDH/eventhub/secrets/eventhub.token" "$FDH/datafeeder/secrets/eventhub-publish.token" "$FDH/newsfeeder/secrets/eventhub-publish.token"
+
 # 3b. existing publish token files are never recreated (the consumer token file is EventHub's own setup.sh's business)
 mkdir -p "$T/home/.findaemon/datafeeder/secrets" "$T/home/.findaemon/eventhub/secrets"
 : > "$T/home/.findaemon/datafeeder/secrets/eventhub-publish.token"; : > "$T/home/.findaemon/eventhub/secrets/eventhub.token"
@@ -211,6 +234,17 @@ NF_PICK="all:900" run --yes --contact me@example.com; rc=$?
 check "example sources without the allow flag allow no host" '! grep "^setup.sh .*newsfeeder" "$LOG" | grep -q -- "--allow-source-domains"'
 run --yes --contact me@example.com; rc=$?
 check "no NF_PICK: no source flag at all (nothing is chosen for you)" '! grep "^setup.sh" "$LOG" | grep -q -- "--enable-sources\|--enable-source "'
+
+# 7b. model menus (askmodels.sh): asked only at a terminal, only for a model flag that was not given; never with --yes or --dry-run
+INFRA_PG_PASSWORD=x run --dry-run --postgres existing --pg-host db.example --pg-user fin --skip registrar --skip trading; rc=$?
+check "dry run: the plan says the Analyst and Counsel models would be asked from numbered menus, and nothing is run" \
+  '[ $rc -eq 0 ] && grep -q "would ask which model the Analyst (claude) and the Counsel (agy) use" "$T/out" && ! grep -q "askmodels" "$LOG"'
+INFRA_PG_PASSWORD=x run --yes --postgres existing --pg-host db.example --pg-user fin --skip registrar --skip trading; rc=$?
+check "--yes: the models are not asked and the output says how to give them" 'grep -q -- "--yes: not asked; pass --analyst-model / --counsel-model" "$T/out"'
+INFRA_PG_PASSWORD=x run --dry-run --analyst-model a-model --counsel-model c-model --postgres existing --pg-host db.example --pg-user fin --skip registrar --skip trading; rc=$?
+check "both model flags given: the menus are not offered at all" '[ $rc -eq 0 ] && ! grep -q "would ask which model" "$T/out"'
+INFRA_PG_PASSWORD=x run --dry-run --analyst-model a-model --postgres existing --pg-host db.example --pg-user fin --skip registrar --skip trading; rc=$?
+check "one model flag given: the other is still offered" '[ $rc -eq 0 ] && grep -q "would ask which model" "$T/out"'
 
 # 8. Registrar, the sixth project: PostgreSQL only; five roles by its DBA script with hidden password prompts; db.env (four DSNs), release.env (one), test.env (five), mode 600;
 #    migrate as owner, then doctor; a DataFeeder token made by DataFeeder's own CLI; no daemon

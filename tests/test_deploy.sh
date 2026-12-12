@@ -307,6 +307,28 @@ check "db.env and release.env both present: nothing is touched, nothing asked" '
 check "a fresh non-server install announces FIVE passwords, runs the script with set_password, writes db.env (4), release.env (1), test.env (5)" \
   '[ $rc -eq 0 ] && grep -q "asks for FIVE passwords" "$out" && grep -q "set_password=1" "$out" && [ "$(wc -l < "$T/fresh/secrets/db.env" | tr -d " ")" -eq 4 ] && [ "$(wc -l < "$T/fresh/secrets/release.env" | tr -d " ")" -eq 1 ] && [ "$(wc -l < "$T/fresh/secrets/test.env" | tr -d " ")" -eq 5 ]'
 
+echo "# deploy/ubuntu.sh --generate-passwords: no prompt, random passwords set as SCRAM verifiers through psql's stdin, same DSN files"
+mkdir -p "$T/gbin"; printf '#!/bin/sh\necho "psql $*" >> "%s/gp.calls"\ncase " $* " in *" -f - "*) cat >> "%s/gp.stdin" ;; esac\nexit 0\n' "$T" "$T" > "$T/gbin/psql"; chmod +x "$T/gbin/psql"
+: > "$T/gp.calls"; : > "$T/gp.stdin"
+( PATH="$T/gbin:$PATH"; DRY=0; SERVER=0; GENPW=1; PG_HOST=localhost; PG_PORT=5432; PY="$PY"; PG_DB_RG=regdb; PG_ADMIN=me; FEEDERS_DIR="$T/fd"
+  note() { echo "NOTE $*"; }; die() { echo "$*" >&2; exit 1; }; must_have() { :; }; run() { echo "+ $*"; }
+  . "$D/ubuntu.sh"
+  mkdir -p "$T/gen/secrets"
+  pg_registrar_local "$T/gen/secrets" ) > "$out" 2>&1; rc=$?
+check "generate: the Registrar's five roles get no set_password and no prompt, a generated password each (5 ALTER ROLE verifiers on stdin), the same DSN files" \
+  '[ $rc -eq 0 ] && ! grep -q "set_password" "$out" && grep -q "generates FIVE passwords" "$out" && [ "$(grep -c "^ALTER ROLE" "$T/gp.stdin")" = 5 ] && [ "$(wc -l < "$T/gen/secrets/db.env" | tr -d " ")" -eq 4 ] && [ "$(wc -l < "$T/gen/secrets/release.env" | tr -d " ")" -eq 1 ] && [ "$(wc -l < "$T/gen/secrets/test.env" | tr -d " ")" -eq 5 ] && [ "$(mode "$T/gen/secrets/db.env")" = 600 ] && ! grep -v "^ALTER ROLE .* PASSWORD .SCRAM-SHA-256" "$T/gp.stdin" | grep -q .'
+gpw="$(grep '^REGISTRAR_DSN=' "$T/gen/secrets/db.env" | sed 's#^[^:]*://[^:]*:\([^@]*\)@.*#\1#')"
+check "generate: the password is 32 characters and appears in no output, no psql argument and no psql stdin; the superuser connection is the admin one" \
+  '[ ${#gpw} -eq 32 ] && ! grep -qF -- "$gpw" "$out" "$T/gp.calls" "$T/gp.stdin" && grep -q "psql -X -q -h localhost -p 5432 -U me -d postgres -v ON_ERROR_STOP=1 -f -" "$T/gp.calls" && grep -q "psql -X -At -c select 1" "$T/gp.calls"'
+: > "$T/gp.calls"; : > "$T/gp.stdin"
+( PATH="$T/gbin:$PATH"; DRY=0; SERVER=0; GENPW=1; PG_HOST=localhost; PG_PORT=5432; PY="$PY"; PG_DB_RG=regdb; PG_ADMIN=me; FEEDERS_DIR="$T/fd"
+  note() { echo "NOTE $*"; }; die() { echo "$*" >&2; exit 1; }; must_have() { :; }; run() { echo "+ $*"; }
+  . "$D/ubuntu.sh"
+  mkdir -p "$T/gen2/secrets"; : > "$T/gen2/secrets/db.env"
+  pg_registrar_local "$T/gen2/secrets" ) > "$out" 2>&1; rc=$?
+check "generate: an old install without release.env: no \\password prompt, the release role gets a generated password" \
+  '[ $rc -eq 0 ] && ! grep -q "password registrar_release" "$out" && [ "$(grep -c "^ALTER ROLE \"registrar_release\"" "$T/gp.stdin")" = 1 ] && [ -f "$T/gen2/secrets/release.env" ]'
+
 # ---------------------------------------------------------------------------------------------------------------
 echo "# tokencheck.sh"
 CODE="$T/code"; for e in DataFeeder:datafeeder EventHub:eventhub NewsFeeder:newsfeeder; do
