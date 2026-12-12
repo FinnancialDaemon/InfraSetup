@@ -30,8 +30,11 @@ probe() {   # probe NAME PORT EXE HOME ROUTE METHOD READONLY
   local n="$1" p="$2" exe="$3" home="$4" route="$5" m="$6" ro="$7" c w bad="" bind u="http://127.0.0.1:$2"
   if ! installed "$exe" "$home"; then row SKIP "$n" "not installed"; return; fi
   if [ "$(curl -s -m 5 "$u/v1/health" 2>/dev/null | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("status",""))
-except Exception: print("")')" = ready ]; then row PASS "$n health" "ready on $p"
+try:
+    d=json.load(sys.stdin); w=d.get("status","")
+    if (sys.argv[1] == "registrar-hub" and w == "analysis_not_advice" and d.get("healthy") is True) or (sys.argv[1] == "desk" and w == "ok"): w = "ready"
+    print(w)
+except Exception: print("")' "$n")" = ready ]; then row PASS "$n health" "ready on $p"
   elif [ "$n" = screener ] && curl -s -m 5 "$u/v1/health" 2>/dev/null | grep -Eq '"status": *"no_active_profile"'; then row WARN "$n health" "up on $p, no active profile yet (no ideas until one is activated)"
   else row FAIL "$n health" "not ready on port $p (bin/finndaemon start $n; bin/finndaemon logs $n)"; return; fi
   c="$(code "$m" "$u$route" '{}')"

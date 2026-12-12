@@ -22,7 +22,7 @@ class H(BaseHTTPRequestHandler):
     def send(self, code, body=b""):
         self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
-        if self.path == "/v1/health": return self.send(200, json.dumps({"status": os.environ.get("STUBD_STATUS", "ready")}).encode())
+        if self.path == "/v1/health": return self.send(200, json.dumps(dict({"status": os.environ.get("STUBD_STATUS", "ready")}, **({"healthy": True} if os.environ.get("STUBD_HEALTHY") else {}))).encode())
         if os.environ.get("STUB_BAD_AUTH") == "1": return self.send(200, b"{}")
         self.send(401 if "Authorization" not in self.headers else 200)
     def do_POST(self): self.send(401)

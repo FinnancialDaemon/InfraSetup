@@ -63,7 +63,7 @@ for e in eventhub:8704 newsfeeder:8701 datafeeder:8703 screener:8705 predictor:8
   proj="${e%%:*}"; port="${e##*:}"
   skipped "$proj" && { skp "$proj health (skipped)"; continue; }
   body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/v1/health" 2>/dev/null || true)"
-  if printf '%s' "$body" | grep -Eq '"status": *"ready"'; then ok "$proj on 127.0.0.1:$port is ready"
+  if printf '%s' "$body" | grep -Eq '"status": *"ready"' || { [ "$proj" = registrar-hub ] && printf '%s' "$body" | grep -Eq '"status": *"analysis_not_advice"' && printf '%s' "$body" | grep -Eq '"healthy": *true'; } || { [ "$proj" = desk ] && printf '%s' "$body" | grep -Eq '"status": *"ok"'; }; then ok "$proj on 127.0.0.1:$port is ready"
   elif [ "$proj" = screener ] && printf '%s' "$body" | grep -Eq '"status": *"no_active_profile"'; then ok "screener on 127.0.0.1:$port is up, no active profile yet (it makes no ideas until one is activated)"
   else bad "$proj on 127.0.0.1:$port did not answer ready"; fi
 done

@@ -445,6 +445,18 @@ check "status: the Screener without a profile shows its state, no_active_profile
 SUP check > "$T/out" 2>&1
 check "check: the Screener without a profile is a WARN that says so, not a FAIL" 'grep -Eq "^WARN +screener +up on port .*no active profile" "$T/out" && ! grep -Eq "^FAIL +screener" "$T/out"'
 SUPO stop events data news screener registrar-hub; mv "$T/scr.keep" "$SCR"
+# the daemons' own healthy words: the Registrar-Hub says "analysis_not_advice" (+ healthy: true), the Desk says "ok"; neither word means up for any other service
+RH="$SP/lib/Registrar/.venv/bin/registrar"; DK="$SP/lib/Desk/.venv/bin/desk"; cp "$RH" "$T/rh.keep"; cp "$DK" "$T/dk.keep"
+printf '#!/bin/sh\nSTUBD_STATUS=analysis_not_advice STUBD_HEALTHY=1 exec python3 %s/stubs/stubd.py "$0" "$@"\n' "$HERE" > "$RH"; printf '#!/bin/sh\nSTUBD_STATUS=ok exec python3 %s/stubs/stubd.py "$0" "$@"\n' "$HERE" > "$DK"
+SUPO start events data news registrar-hub predictor desk; rc=$?
+check "the Registrar-Hub (analysis_not_advice + healthy) and the Desk (ok) are started and left loaded, as up" '[ $rc -eq 0 ] && grep -q "^registrar-hub: started" "$T/out" && grep -q "^desk: started" "$T/out" && ! grep -q "did not become healthy" "$T/out" && [ -e "$LD_STATE/finndaemon.registrar-hub" ] && [ -e "$LD_STATE/finndaemon.desk" ]'
+SUPO status; rc=$?
+check "status shows them as ready" 'grep -q "^registrar-hub  *running  *ready" "$T/out" && grep -q "^desk  *running  *ready" "$T/out"'
+SUPO stop events data news registrar-hub predictor desk
+printf '#!/bin/sh\nSTUBD_STATUS=analysis_not_advice STUBD_HEALTHY=1 exec python3 %s/stubs/stubd.py "$0" "$@"\n' "$HERE" > "$SP/lib/DataFeeder/.venv/bin/datafeeder"
+FINNDAEMON_WAIT_S=3 SUPO start events data; rc=$?
+check "analysis_not_advice is NOT up for a service that is not the Registrar-Hub (data: FAIL, unloaded)" '[ $rc -ne 0 ] && grep -q "^data: FAIL did not become healthy" "$T/out"'
+SUPO stop data events; mv "$T/rh.keep" "$RH"; mv "$T/dk.keep" "$DK"; printf '#!/bin/sh\nexec python3 %s/stubs/stubd.py "$0" "$@"\n' "$HERE" > "$SP/lib/DataFeeder/.venv/bin/datafeeder"
 SUP bogus > "$T/out" 2>&1; rc=$?
 check "an unknown command or service is refused with the list" '[ $rc -ne 0 ]; SUP start nonsense > "$T/out" 2>&1; [ $? -ne 0 ] && grep -q "unknown service" "$T/out"'
 check "the supervisor uses no -9, no brew services, no sudo, no systemctl" '! grep -v "^ *#" "$ROOT/deploy/supervisor.sh" | grep -E "kill -9|brew services|(^|[ ;(])sudo |systemctl" | grep -vq "never"'

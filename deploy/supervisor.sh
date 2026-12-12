@@ -67,8 +67,12 @@ pid_of() { head -n 1 "$(pidfile "$1")" 2>/dev/null; }
 health() {   # the "status" word of /v1/health (public), or "-"
   local p; p="$(port_of "$1")"; [ -n "$p" ] || { echo "-"; return; }
   curl -s -m 4 "http://127.0.0.1:$p/v1/health" 2>/dev/null | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("status","-"))
-except Exception: print("-")' 2>/dev/null || echo "-"
+try:
+    d=json.load(sys.stdin); w=d.get("status","-")
+    # each daemon says "up" in its own word: the Registrar-Hub is always "analysis_not_advice" (its health body adds healthy: true), the Desk says "ok"
+    if (sys.argv[1] == "registrar-hub" and w == "analysis_not_advice" and d.get("healthy") is True) or (sys.argv[1] == "desk" and w == "ok"): w = "ready"
+    print(w)
+except Exception: print("-")' "$1" 2>/dev/null || echo "-"
 }
 loaded() { launchctl print "$DOM/$(label "$1")" >/dev/null 2>&1; }
 port_owner() { have lsof && lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 { print $1 " pid " $2 }'; }
