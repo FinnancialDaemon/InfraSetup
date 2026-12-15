@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Offline tests for bin/finndaemon (workstation mode, with stubbed `trading` and `curl`; nothing is started). Run: bash tests/test_finndaemon.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 F="$HERE/../bin/finndaemon"
 T="$(mktemp -d "${TMPDIR:-/tmp}/findtest.XXXXXX")"; trap 'rm -rf "$T"' EXIT
@@ -323,6 +325,31 @@ out="$(WAKER_UNIT=1 sv --dry-run start 2>&1)"
 check "server mode, waker unit installed (--include analysts): start all still starts it" 'echo "$out" | grep -q "systemctl start finndaemon-waker"'
 check "the Server target does not want the waker (design.md S8); the waker unit joins it only when installed" \
   '! grep -q "^Wants=.*finndaemon-waker" "$HERE/../deploy/systemd/finndaemon.target" && grep -q "^WantedBy=finndaemon.target" "$HERE/../deploy/systemd/finndaemon-waker.service"'
+
+if [ -d /proc ] && command -v python3 >/dev/null 2>&1; then
+  check "Linux zombie (state Z) in pidfile is treated as down by supervisor.sh" 'python3 - "$T" "$HERE/../deploy/supervisor.sh" <<\PY
+import os, subprocess, sys
+from pathlib import Path
+t, sup = Path(sys.argv[1]) / "zsup", sys.argv[2]
+(t / "lib/EventHub/.venv/bin").mkdir(parents=True)
+ev = t / "lib/EventHub/.venv/bin/eventhub"
+ev.write_text("#!/bin/sh\nexit 0\n"); ev.chmod(0o755)
+(t / "var/eventhub").mkdir(parents=True)
+(t / "var/run").mkdir(parents=True)
+stub = t / "bin"; stub.mkdir()
+for c in ("curl", "launchctl"):
+    p = stub / c; p.write_text("#!/bin/sh\nexit 1\n"); p.chmod(0o755)
+z = subprocess.Popen([sys.executable, "-c", "pass"])
+try:
+    os.waitid(os.P_PID, z.pid, os.WEXITED | os.WNOWAIT)
+    (t / "var/run/events.pid").write_text(f"{z.pid}\n")
+    env = {**os.environ, "PATH": str(stub) + ":" + os.environ.get("PATH", "")}
+    r = subprocess.run(["bash", sup, "--prefix", str(t), "status", "events"], capture_output=True, text=True, env=env)
+    assert r.returncode != 0 and "down" in r.stdout, (r.returncode, r.stdout, r.stderr)
+finally:
+    z.wait()
+PY'
+fi
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

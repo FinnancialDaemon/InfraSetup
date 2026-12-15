@@ -86,13 +86,14 @@ default_version() {   # a RUNNING server's major wins; else macOS: the highest i
   if [ "$UNAME" = Darwin ]; then
     v="$(brew_versions | sort -rn | head -n 1)"
     [ -n "$v" ] && { printf '%s' "$v"; return 0; }
+  else
+    for d in "$PGETC"/*/main; do
+      [ -d "$d" ] || continue
+      v="$(basename "$(dirname "$d")")"
+      case "$v" in ''|*[!0-9]*) continue ;; esac
+      { [ -z "$best" ] || [ "$v" -gt "$best" ]; } && best="$v"
+    done
   fi
-  for d in "$PGETC"/*/main; do
-    [ -d "$d" ] || continue
-    v="$(basename "$(dirname "$d")")"
-    case "$v" in ''|*[!0-9]*) continue ;; esac
-    { [ -z "$best" ] || [ "$v" -gt "$best" ]; } && best="$v"
-  done
   printf '%s' "${best:-16}"
 }
 [ -n "$PGV" ] || PGV="$(default_version)"

@@ -4,10 +4,14 @@
 # Everything is stubbed: throwaway git repos whose scripts only log their arguments, a stub sudo, a temporary HOME. No network, no root,
 # no real data. Run:  bash tests/test_install_profiles.sh   (and /bin/bash tests/test_install_profiles.sh)
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 SETUP="$ROOT/setup.sh"
-T="$(mktemp -d "${TMPDIR:-/tmp}/ipt.XXXXXX")"; T="$(cd "$T" && pwd -P)"
+# the sandbox must NOT live under /home (e.g. a TMPDIR inside the user's home): the server path refuses a
+# feeders-dir under /home because the systemd units run with ProtectHome=yes, so pin the sandbox to /tmp
+T="$(mktemp -d /tmp/ipt.XXXXXX)"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "${T:?}"' EXIT
 export LOG="$T/log" CALLS="$T/calls"
 pass=0; fail=0
@@ -41,6 +45,7 @@ for n in DataFeeder NewsFeeder EventHub Analysts Registrar agentic_trading; do m
 mkdir -p "$T/bin"
 printf '#!/bin/sh\necho "sudo $*" >> "$CALLS"\nexit 0\n' > "$T/bin/sudo"
 for c in apt-get systemctl useradd add-apt-repository gpg; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$c" > "$T/bin/$c"; done
+for c in dpkg dpkg-query; do printf '#!/bin/sh\nexit 1\n' > "$T/bin/$c"; done
 printf '#!/bin/sh\nexec python3 "$@"\n' > "$T/bin/python3.12"
 chmod +x "$T/bin/"*
 printf 'ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' > "$T/os-release"
@@ -134,7 +139,7 @@ check "workstation run: Analysts private tokens came from the LOCAL hub instance
 check "workstation run: no feeder was set up and no feeder or Server-hub token was created" '! grep -q "^datafeeder \|^newsfeeder " "$LOG" && ! grep -q "DataFeeder/setup.sh\|NewsFeeder/setup.sh" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var" "$LOG"'
 check "workstation run: the private hub got no consumer token for trading" '! grep -q "tokens create trading" "$LOG"'
 check "workstation run: nothing started without --start" '! grep -q -- "--start" "$LOG"'
-check "workstation run: the verification stage ran and passed on the token files (mode 600)" 'grep -q "Verification" "$T/out" && grep -q "PASS.*private hub token files" "$T/out" && ! grep -q "FAIL" "$T/out"'
+check "workstation run: the verification stage ran and passed on the token files (mode 600)" 'grep -q "Verification" "$T/out" && grep -q "PASS.*private hub token files" "$T/out" && ! grep -qE "^[[:space:]]*FAIL[[:space:]:]" "$T/out"'
 check "workstation run: no secret-looking text in the output" '! grep -q "stub-not-a-token" "$T/out"'
 run --profile workstation --yes --start; rc=$?
 check "workstation --start: the private hub is started by its own setup.sh on its instance" '[ $rc -eq 0 ] && grep -q "^setup.sh --non-interactive --home $T/home/FinnDaemon/var/eventhub-local --instance local --port 8714 --start$" "$LOG"'
@@ -163,7 +168,7 @@ check "full run: the public hub (default home) and the private hub (local, 8714)
 check "full run: the feeders' publish tokens come from the PUBLIC hub, the Analysts' hub tokens from the LOCAL one" \
   'grep -q "tokens create datafeeder-publish --scopes publish --source datafeeder" "$LOG" && grep -q "instance local tokens create waker --scopes read,ack" "$LOG" && ! grep -q "eventhub --home $T/opt/FinnDaemon-$VER/var/eventhub.* tokens create waker" "$LOG"'
 check "full run: the Analysts get their DataFeeder and NewsFeeder read tokens from the real feeders (loopback)" 'grep -q "tokens create analysts .*--file $T/home/FinnDaemon/etc/secrets/analysts/datafeeder.token" "$LOG" && grep -q "tokens create analysts .*--file $T/home/FinnDaemon/etc/secrets/analysts/newsfeeder.token" "$LOG"'
-check "full run: the verification stage passed" 'grep -q "PASS.*private hub token files" "$T/out" && ! grep -q "FAIL" "$T/out"'
+check "full run: the verification stage passed" 'grep -q "PASS.*private hub token files" "$T/out" && ! grep -qE "^[[:space:]]*FAIL[[:space:]:]" "$T/out"'
 check "full run: no private token file is shared with the public hub's secrets folder" '[ ! -e "$T/opt/FinnDaemon-$VER/var/eventhub/secrets/waker.token" ]'
 
 echo "# the two meanings of profile are documented and kept apart"

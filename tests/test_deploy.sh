@@ -6,6 +6,8 @@
 # systemd templates' text, the rendered units, the plan/dry-run output. What is STUBBED (this runs on macOS or any dev box, no root):
 # sudo, apt-get, systemctl, curl, psql, pg_dump, pytest and the projects' own scripts. `systemd-analyze verify` runs only where it exists.
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 D="$ROOT/deploy"
@@ -179,6 +181,19 @@ chmod 644 "$H/datafeeder/secrets/pg.dsn"; sleep 1
 PATH="$T/bin:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
 check "a DSN file that is not mode 600 is refused (backup fails, no secret printed)" '[ $rc -ne 0 ] && grep -q "mode 600" "$out" && ! grep -q "S3cr3t" "$out"'
 chmod 600 "$H/datafeeder/secrets/pg.dsn"
+
+# paths with spaces in --home and --backup-dir (dry run, SQLite + stubbed pg_dump, manifest verification)
+HSP="$T/home with space"; BKSP="$T/backup with space"
+mkdb "$HSP/eventhub/instances/default/events.db" events
+mkdir -p "$HSP/datafeeder/secrets"
+( umask 077; printf 'postgresql://datafeeder:%s@localhost:5432/datafeeder\n' "S3cr3t%21pw-Zq9" > "$HSP/datafeeder/secrets/pg.dsn" )
+bash "$D/backup.sh" --home "$HSP" --backup-dir "$BKSP" --dry-run > "$out" 2>&1; rc=$?
+check "backup dry run handles spaces in --home and --backup-dir" \
+  '[ $rc -eq 0 ] && grep -qF "sqlite  $HSP/eventhub/instances/default/events.db" "$out" && grep -q "pg_dump datafeeder" "$out" && [ ! -e "$BKSP" ]'
+PATH="$T/bin:$PATH" bash "$D/backup.sh" --home "$HSP" --backup-dir "$BKSP" > "$out" 2>&1; rc=$?
+SNAPSP="$(ls -d "$BKSP"/2*Z 2>/dev/null | tail -n 1)"
+check "backup run handles spaces in --home and --backup-dir (SQLite, pg_dump, manifest)" \
+  '[ $rc -eq 0 ] && [ -n "$SNAPSP" ] && [ -f "$SNAPSP/sqlite/eventhub__instances__default__events.db" ] && [ -f "$SNAPSP/postgres/datafeeder.dump" ] && ( cd "$SNAPSP" && { sha256sum -c MANIFEST.sha256 2>/dev/null || shasum -a 256 -c MANIFEST.sha256; } >/dev/null )'
 
 echo "# backup.sh with the Registrar (db.env, whole-database pg_dump as registrar_owner FIRST, filings archive)"
 mkdir -p "$H/registrar/secrets" "$H/registrar/filings"
@@ -485,6 +500,10 @@ printf '#!/bin/sh\nexec python3 "$@"\n' > "$S/bin/python3.12"
 # passes with or without the owner's real daemons listening (the real ports are never asked)
 printf '#!/bin/sh\necho "{\\"status\\": \\"ready\\"}"\n' > "$S/bin/curl"
 chmod +x "$S/bin/"*
+mkdir -p "$S/cleanbin"
+for c in dpkg dpkg-query; do printf '#!/bin/sh\nexit 1\n' > "$S/cleanbin/$c"; done
+chmod +x "$S/cleanbin/"*
+PATH="$S/cleanbin:$PATH"
 export STUB_ROOT="$S/root"
 sr() {  # sr ARGS...: a server-path run with every stub; HOME is a temp dir; stdin closed
   : > "$CALLS"; : > "$LOG"

@@ -3,6 +3,8 @@
 # bin/trading that only record their arguments, and a temporary HOME. Run with:  bash tests/test_setup.sh
 # (try it with /bin/bash too: macOS ships bash 3.2 and setup.sh must keep working there).
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETUP="$HERE/../setup.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/infratest.XXXXXX")"; T="$(cd "$T" && pwd -P)"

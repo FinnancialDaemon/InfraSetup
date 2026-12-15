@@ -2,6 +2,8 @@
 # Offline tests for deploy/profile.py (bin/finndaemon profile): the CLIs of the feeders and Analysts are stubs that print what the
 # real ones print and log every call. Nothing real is read or changed. Run: bash tests/test_profile.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 F="$HERE/../bin/finndaemon"
 T="$(mktemp -d "${TMPDIR:-/tmp}/proftest.XXXXXX")"; trap 'rm -rf "$T"' EXIT

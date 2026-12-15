@@ -5,6 +5,8 @@
 # NOT built (PROPOSAL in the design): sysop-exec, approve/deny/pending. No network, no sudo, no model call, no real credential.
 # Run: bash tests/test_operator.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 OPD="$ROOT/deploy/operator"
@@ -253,6 +255,8 @@ srv --profile workstation --yes --dry-run --include operator; rc=$?
 check "--include operator is for the server profile only" '[ $rc -ne 0 ]'
 srv --remove-systemd --yes --dry-run $SF --approve-sudo; rc=$?
 check "removal never deletes the sudoers file or the user (only unit files are removed)" '[ $rc -eq 0 ] && ! grep -q "rm -f .*sudoers" "$T/out"'
+check "no __pycache__ or .pyc files tracked in git and .gitignore ignores them" \
+  '[ -z "$(git -C "$ROOT" ls-files -- "*__pycache__*" "*.pyc")" ] && [ -f "$ROOT/.gitignore" ] && grep -qxF "__pycache__/" "$ROOT/.gitignore" && grep -qxF "*.pyc" "$ROOT/.gitignore"'
 
 echo
 echo "passed $pass, failed $fail"

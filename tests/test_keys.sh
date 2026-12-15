@@ -2,6 +2,8 @@
 # Offline tests of deploy/eodhdkey.sh and deploy/logincheck.sh, and of where the two installer paths call them.
 # No network, no real claude/agy, temporary folders only. Run:  bash tests/test_keys.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 KEY="$ROOT/deploy/eodhdkey.sh"; LOGIN="$ROOT/deploy/logincheck.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/keytest.XXXXXX")"; T="$(cd "$T" && pwd -P)"

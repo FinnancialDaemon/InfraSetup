@@ -2,6 +2,8 @@
 # Offline tests of deploy/deskhosts.sh against the REAL Desk settings code (the sibling Desk checkout, FINND_REPOS to move it). No model, no network.
 # Run:  bash tests/test_deskhosts.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 DSRC="${FINND_REPOS:-$ROOT/..}/Desk/src"; PY="$(command -v python3.12 || true)"
 [ -d "$DSRC/desk" ] && [ -n "$PY" ] || { echo "SKIP: needs the Desk checkout and python3.12"; exit 0; }

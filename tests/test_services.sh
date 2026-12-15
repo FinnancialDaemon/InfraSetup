@@ -3,6 +3,8 @@
 # (--include hub|desk|proxy, calendars, the Proxy networks), deploy/backup.sh, deploy/verify.sh and bin/finndaemon.
 # No network, no sudo, no systemd, no installs, no real finndaemon state. Run: bash tests/test_services.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 D="$ROOT/deploy"

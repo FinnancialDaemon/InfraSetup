@@ -50,11 +50,16 @@ SNAP="$BACKUP_DIR/$STAMP"; PART="$SNAP.partial"
 if [ -e "$SNAP" ] || [ -e "$PART" ]; then die "$SNAP already exists; nothing was overwritten (wait a second and retry)"; fi
 
 # what to back up: SQLite files (never inside secrets/) and the feeders' Postgres DSN files
-DBS="$(find "$HOME_DIR" -maxdepth 5 -type f \( -name events.db -o -name market.db -o -name news.db -o -name analysts.db -o -name '*-auth.db' \) \
-  -not -path '*/secrets/*' 2>/dev/null | sort)"
-DSNS=""
+DBS=()
+while IFS= read -r _f; do
+  [ -n "$_f" ] && DBS+=("$_f")
+done <<EOF
+$(find "$HOME_DIR" -maxdepth 5 -type f \( -name events.db -o -name market.db -o -name news.db -o -name analysts.db -o -name '*-auth.db' \) \
+  -not -path '*/secrets/*' 2>/dev/null | sort)
+EOF
+DSNS=()
 for p in datafeeder newsfeeder screener; do   # screener: its own least-privilege role, from <home>/screener/secrets/pg.dsn (no secret is copied)
-  [ -f "$HOME_DIR/$p/secrets/pg.dsn" ] && DSNS="$DSNS $HOME_DIR/$p/secrets/pg.dsn"
+  [ -f "$HOME_DIR/$p/secrets/pg.dsn" ] && DSNS+=("$HOME_DIR/$p/secrets/pg.dsn")
 done
 RGVAR=REGISTRAR_OWNER_DSN
 # Registrar-Hub (S13, append-only shared record, its own database registrar_hub): dumped as registrar_owner like the Registrar, FIRST
@@ -66,8 +71,8 @@ if [ -f "$RGENV" ] && ! grep -q "^$RGVAR=" "$RGENV"; then die "$RGENV has no $RG
 [ -f "$RGENV" ] || RGENV=""
 RGFILES="$HOME_DIR/registrar/filings"
 # Desk (S12): its database `desk`, dumped with its owner DSN (secrets/pg_owner.dsn, mode 600). The Desk's LLM credential, outbox and receipts are never copied.
-DKDSN=""; [ -f "$HOME_DIR/desk/secrets/pg_owner.dsn" ] && DKDSN="$HOME_DIR/desk/secrets/pg_owner.dsn" && DSNS="$DSNS $DKDSN"
-[ -n "$DBS$DSNS$RGENV$HBENV" ] || die "no database found under $HOME_DIR"
+DKDSN=""; [ -f "$HOME_DIR/desk/secrets/pg_owner.dsn" ] && DKDSN="$HOME_DIR/desk/secrets/pg_owner.dsn" && DSNS+=("$DKDSN")
+[ "${#DBS[@]}${#DSNS[@]}$RGENV$HBENV" != "00" ] || die "no database found under $HOME_DIR"
 
 echo "backup: snapshot $SNAP"
 if [ "$DRY" -eq 1 ]; then
@@ -75,8 +80,8 @@ if [ "$DRY" -eq 1 ]; then
   [ -n "$RGENV" ] && echo "  pg_dump $("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$RGENV")   (Registrar, FIRST; whole database, registrar_owner; connection from $RGENV, not shown)"
   [ -n "$HBENV" ] && echo "  pg_dump $("$PY" "$HERE/pgrun.py" --var "$RGVAR" --print-dbname "$HBENV")   (Registrar-Hub, FIRST; whole database, registrar_owner; connection from $HBENV, not shown)"
   [ -n "$RGENV" ] && [ -d "$RGFILES" ] && echo "  files   $RGFILES   (Registrar filings archive)"
-  for f in $DBS; do echo "  sqlite  $f"; done
-  for d in $DSNS; do echo "  pg_dump $("$PY" "$HERE/pgrun.py" --print-dbname "$d")   (connection from $d, not shown)"; done
+  if [ "${#DBS[@]}" -gt 0 ]; then for f in "${DBS[@]}"; do echo "  sqlite  $f"; done; fi
+  if [ "${#DSNS[@]}" -gt 0 ]; then for d in "${DSNS[@]}"; do echo "  pg_dump $("$PY" "$HERE/pgrun.py" --print-dbname "$d")   (connection from $d, not shown)"; done; fi
   [ -n "$OFFBOX_CMD" ] && echo "  then the off-box command (not shown)"
   exit 0
 fi
@@ -118,18 +123,20 @@ if [ -n "$RGENV" ]; then
   fi
 fi
 n=0
-for f in $DBS; do
-  rel="${f#"$HOME_DIR"/}"
-  # a readable flat name: eventhub__instances__default__events.db
-  flat="$(printf '%s' "$rel" | sed 's#/#__#g')"
-  "$PY" "$HERE/sqlite_backup.py" "$f" "$PART/sqlite/$flat" || die "SQLite backup failed for $rel (the partial snapshot $PART was kept)"
-  echo "backup: sqlite ok  $rel"
-  n=$((n + 1))
-done
-if [ -n "$DSNS" ]; then
+if [ "${#DBS[@]}" -gt 0 ]; then
+  for f in "${DBS[@]}"; do
+    rel="${f#"$HOME_DIR"/}"
+    # a readable flat name: eventhub__instances__default__events.db
+    flat="$(printf '%s' "$rel" | sed 's#/#__#g')"
+    "$PY" "$HERE/sqlite_backup.py" "$f" "$PART/sqlite/$flat" || die "SQLite backup failed for $rel (the partial snapshot $PART was kept)"
+    echo "backup: sqlite ok  $rel"
+    n=$((n + 1))
+  done
+fi
+if [ "${#DSNS[@]}" -gt 0 ]; then
   command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found but a PostgreSQL backend is configured (apt install postgresql-client-16)"
   [ -d "$PART/postgres" ] || mkdir -m 700 "$PART/postgres"
-  for d in $DSNS; do
+  for d in "${DSNS[@]}"; do
     name="$("$PY" "$HERE/pgrun.py" --print-dbname "$d")"
     "$PY" "$HERE/pgrun.py" --pg-env "$d" -- pg_dump --format=custom --no-password --file "$PART/postgres/$name.dump" \
       || die "pg_dump failed for database $name (the partial snapshot $PART was kept)"

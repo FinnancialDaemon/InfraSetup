@@ -86,7 +86,7 @@ If a repository has no `.venv/bin/pytest`: `./install.sh --with-tests` in DataFe
 cd ~/FinnancialDaemon
 for r in DataFeeder NewsFeeder EventHub Analysts; do (cd $r && echo "== $r" && .venv/bin/pytest -q | tail -3); done
 (cd Registrar && set -a && . ~/.registrar/secrets/test.env && set +a && .venv/bin/pytest -q | tail -3)
-(cd InfraSetup && for t in tests/test_*.sh; do echo "== $t"; bash $t | tail -1; done)
+(cd InfraSetup && for t in tests/test_*.sh; do case "$t" in *macos*) continue ;; esac; echo "== $t"; bash "$t" | tail -1; done)
 (cd ~/agentic_trading && bin/trading test | tail -3)
 (cd ~/agentic_trading && .venv/bin/python -m pytest -q research/auction_flow | tail -3)
 ```

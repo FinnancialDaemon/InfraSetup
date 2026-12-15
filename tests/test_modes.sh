@@ -6,6 +6,8 @@
 # stub install/chown/useradd/systemctl/... that refuse every path outside the temp dir. No real sudo, no real /opt, no network.
 # Run:  bash tests/test_modes.sh   (and /bin/bash tests/test_modes.sh)
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 SETUP="$ROOT/setup.sh"

@@ -219,12 +219,13 @@ proj_bin()  { case "$1" in events) echo eventhub ;; data) echo datafeeder ;; new
 proj_env()  { case "$1" in events) echo EVENTHUB_INSTANCE ;; data) echo DATAFEEDER_INSTANCE ;; news) echo NEWSFEEDER_INSTANCE ;; screener) echo SCREENER_INSTANCE ;; esac; }
 svc_run()   { if [ "$MODE" = server ]; then sudo -n -u "$RG_USER" "$@"; else "$@"; fi; }
 
+not_zombie() { local s; [ -r "/proc/$1/stat" ] || return 0; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 0; s="${s##*) }"; [ "${s%% *}" != Z ]; }
 running_instance() {   # the instance whose daemon is alive (pid file <home>/<proj>/instances/NAME/run/<proj>.pid), or nothing
   local proj pf pid; proj="$(proj_bin "$1")"
   for pf in "$DATA_HOME/$proj"/instances/*/run/"$proj".pid; do
     [ -f "$pf" ] || continue
     pid="$(cat "$pf" 2>/dev/null)"; case "$pid" in ''|*[!0-9]*) continue ;; esac
-    kill -0 "$pid" 2>/dev/null || continue
+    { kill -0 "$pid" 2>/dev/null && not_zombie "$pid"; } || continue
     ps -p "$pid" -o command= 2>/dev/null | grep -q "$proj" || continue
     basename "$(dirname "$(dirname "$pf")")"; return 0
   done

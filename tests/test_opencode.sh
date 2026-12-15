@@ -3,6 +3,8 @@
 # No network, no installs, no sudo: PATH stubs record every call and the tests assert the record. Run with:
 #   bash tests/test_opencode.sh        (try /bin/bash too: macOS ships bash 3.2)
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 BOOT="$ROOT/bootstrap.sh"

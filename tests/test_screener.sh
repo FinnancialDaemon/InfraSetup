@@ -3,6 +3,8 @@
 # the systemd templates (in Screener/deploy/systemd and their copies in deploy/systemd), backup.sh and bin/finndaemon.
 # No network, no sudo, no systemd, no installs. Run: bash tests/test_screener.sh
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 SC="${SCREENER_DIR:-$ROOT/../Screener}"

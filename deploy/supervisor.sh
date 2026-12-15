@@ -62,7 +62,8 @@ installed() { case "$1" in postgres) return 0 ;; esac; [ -x "$(exe_of "$1")" ] &
 pidfile() { echo "$RUN/$1.pid"; }
 logfile() { echo "$LOGD/$1.log"; }
 label() { echo "finndaemon.$1"; }
-pid_alive() { local f p; f="$(pidfile "$1")"; [ -f "$f" ] || return 1; p="$(head -n 1 "$f" 2>/dev/null)"; case "$p" in ''|*[!0-9]*) return 1 ;; esac; kill -0 "$p" 2>/dev/null; }
+not_zombie() { local s; [ -r "/proc/$1/stat" ] || return 0; s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 0; s="${s##*) }"; [ "${s%% *}" != Z ]; }
+pid_alive() { local f p; f="$(pidfile "$1")"; [ -f "$f" ] || return 1; p="$(head -n 1 "$f" 2>/dev/null)"; case "$p" in ''|*[!0-9]*) return 1 ;; esac; kill -0 "$p" 2>/dev/null && not_zombie "$p"; }
 pid_of() { head -n 1 "$(pidfile "$1")" 2>/dev/null; }
 health() {   # the "status" word of /v1/health (public), or "-"
   local p; p="$(port_of "$1")"; [ -n "$p" ] || { echo "-"; return; }

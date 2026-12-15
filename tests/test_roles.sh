@@ -4,6 +4,8 @@
 # which is a STUB here (it only records its arguments). No real daemon, sudo, launchctl or systemctl is touched.
 # Run:  bash tests/test_roles.sh   (and /bin/bash tests/test_roles.sh)
 set -u
+umask 022
+unset FINNDAEMON_HOME FINDAEMON_HOME
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/roletest.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "${T:?}"' EXIT
