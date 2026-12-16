@@ -73,7 +73,14 @@ INFRA_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 # PostgreSQL on demand: its own helper, before any other parsing; `pg` may follow the global flags (--dry-run, --mode X, --instance X)
 # macOS modes B and C: `doctor` (read-only preflight) and, with --prefix PREFIX (or FINNDAEMON_PREFIX), the user-level supervisor of deploy/supervisor.sh
 DEPLOY_DIR="$INFRA_DIR/deploy"; [ -d "$DEPLOY_DIR" ] || DEPLOY_DIR="$INFRA_DIR/share/libexec"   # an installed prefix keeps its helpers in share/libexec
-case "${1:-}" in doctor) shift; exec "$DEPLOY_DIR/macos_preflight.sh" "$@" ;; esac
+case "${1:-}" in
+  doctor) shift
+    case "${INFRA_UNAME_S:-$(uname -s)}" in
+      Darwin) exec "$DEPLOY_DIR/macos_preflight.sh" "$@" ;;
+      Linux)  exec "$DEPLOY_DIR/linux_preflight.sh" "$@" ;;
+      *)      echo "finndaemon: doctor: unsupported OS ($(uname -s)): only macOS and Linux" >&2; exit 2 ;;
+    esac ;;
+esac
 SUP_ON=0; SUP_ARGS=(); SUP_SKIP=0
 for _a in "$@"; do
   if [ "$SUP_SKIP" = 1 ]; then SUP_SKIP=0; SUP_ARGS+=("$_a"); continue; fi
