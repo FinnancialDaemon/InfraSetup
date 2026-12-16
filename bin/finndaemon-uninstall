@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# finndaemon-uninstall: the uninstaller of the macOS mode C install. A thin entry over deploy/uninstall_macos.sh of THIS InfraSetup clone (it is never
-# installed into a prefix: it deletes the prefixes). DRY RUN BY DEFAULT. Usage and every option: finndaemon-uninstall --help
+# finndaemon-uninstall: the uninstaller of the mode C install. A thin uname-gate over
+# deploy/uninstall_macos.sh (Darwin) or deploy/uninstall_linux.sh (Linux) of THIS
+# InfraSetup clone (it is never installed into a prefix: it deletes the prefixes).
+# DRY RUN BY DEFAULT. Usage and every option: finndaemon-uninstall --help
 # Bash 3.2 compatible.
 SELF="$0"; N=0
 while [ -L "$SELF" ]; do
@@ -9,4 +11,8 @@ while [ -L "$SELF" ]; do
   case "$L" in /*) SELF="$L" ;; *) SELF="$(dirname "$SELF")/$L" ;; esac
 done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)" || exit 1
-exec "$HERE/../deploy/uninstall_macos.sh" "$@"
+case "${INFRA_UNAME_S:-$(uname -s)}" in
+  Darwin) exec "$HERE/../deploy/uninstall_macos.sh" "$@" ;;
+  Linux)  exec "$HERE/../deploy/uninstall_linux.sh" "$@" ;;
+  *)      echo "finndaemon-uninstall: unsupported OS ($(uname -s)): only macOS and Linux" >&2; exit 2 ;;
+esac
