@@ -180,7 +180,14 @@ echo "systemctl $*" >> "$CALLS"
 exit 0
 E2
 printf '#!/bin/sh\necho 3.12\n' > "$T/bin/python3.12"
-printf '#!/bin/sh\necho v1.2.3\n' > "$T/bin/git"; chmod +x "$T/bin/git"
+# git: pass through to the real git; the preflight only needs a version line
+RGIT="$(command -v git)"; [ -n "$RGIT" ] || RGIT=/usr/bin/git
+cat > "$T/bin/git" <<GIT
+#!/bin/sh
+case "\$1" in --version|version) echo "git version 2.43.0"; exit 0 ;; esac
+exec "$RGIT" "\$@"
+GIT
+chmod +x "$T/bin/git"
 chmod +x "$T/bin/"*
 
 # the host stub: stubs first on PATH; temp HOME, /opt; Linux
@@ -308,6 +315,108 @@ check "generate: the same DSN files exist at mode 600" \
 check "generate: the password is in no output, no psql argument list and no psql stdin" \
   '! grep -rqF -- "$PW" "$T/out" "$CALLS" "$T/stdin_log" 2>/dev/null'
 check "generate: desk_owner has no password (not in stdin)" '! grep -q "desk_owner" "$T/stdin_log" 2>/dev/null'
+
+echo "# linux_c.sh: mode C dry-run mutates nothing"
+fresh
+STUB_EXEC=0 inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "dry run: exit 0" '[ $rc -eq 0 ]'
+check "dry run: no prefix, no link, no home, no sudo, no apt" \
+  '[ ! -d "$SRV" ] && [ ! -L "$LINK" ] && [ ! -d "$WS" ] && ! grep -q "^sudo" "$CALLS" && ! grep -q "^apt-get" "$CALLS"'
+check "dry run: the stack manifest table is printed" \
+  'grep -q "stack manifest" "$T/out" && grep -q "DataFeeder" "$T/out"'
+check "dry run: linux_supervisor.sh planned as share/libexec/supervisor.sh" \
+  'grep -q "linux_supervisor.sh" "$T/out" && grep -q "share/libexec/supervisor.sh" "$T/out"'
+check "dry run: systemd-user rendering is mentioned (or pidfile fallback)" \
+  'grep -q "systemd-user" "$T/out" || grep -q "pidfile supervisor" "$T/out"'
+check "dry run: the symlink and both prefixes are planned" \
+  'grep -q "ln -sfn" "$T/out" && grep -q "$SRV" "$T/out" && grep -q "$WS" "$T/out"'
+check "dry run: the systemd --user link lines are shown" \
+  'grep -q "systemctl --user link" "$T/out"'
+
+echo "# linux_c.sh: mode C stubbed run, systemd present"
+# systemctl stub: --user show-environment exits 0 (systemd present)
+# submissions-poll needs no PostgreSQL (so --postgres no is fine)
+fresh
+STUB_EXEC=1 inst --mode C --yes --approve-sudo --postgres no --backup-dir "$BK" --manifest "$MF" --calendar 'submissions-poll=*-*-* 08:15:00'
+rc=$?
+check "stubbed mode C: exit 0" '[ $rc -eq 0 ]'
+check "the Server prefix has all subdirs" \
+  'for d in bin lib share etc var etc/secrets var/run var/log share/systemd-user share/libexec; do [ -d "$SRV/$d" ] || { echo "missing $SRV/$d"; exit 1; }; done'
+check "the Workstation prefix has all subdirs" \
+  'for d in bin lib share etc var etc/secrets var/run var/log share/systemd-user share/libexec; do [ -d "$WS/$d" ] || { echo "missing $WS/$d"; exit 1; }; done'
+check "linux_supervisor.sh installed as share/libexec/supervisor.sh in both" \
+  '[ -x "$SRV/share/libexec/supervisor.sh" ] && [ -x "$WS/share/libexec/supervisor.sh" ]'
+check "the symlink /opt/FinnDaemon -> versioned prefix" \
+  '[ -L "$LINK" ] && [ "$(readlink "$LINK")" = "$SRV" ]'
+check "code checked out under the Server prefix only" \
+  '[ -d "$SRV/lib/DataFeeder" ] && [ -d "$SRV/lib/EventHub" ] && [ ! -e "$WS/lib/DataFeeder" ] && [ ! -e "$WS/lib/EventHub" ]'
+check "finndaemon-server in Server bin, finndaemon-workstation in Workstation bin" \
+  '[ -x "$SRV/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ]'
+check "etc/secrets is 700 in both prefixes" \
+  '[ "$(mode_of "$SRV/etc/secrets")" = 700 ] && [ "$(mode_of "$WS/etc/secrets")" = 700 ]'
+check "component secrets subdirs exist" \
+  'for d in datafeeder registrar-hub desk desk-intake; do [ -d "$SRV/etc/secrets/$d" ] || { echo "missing $d"; exit 1; }; done'
+check "component homes link to etc/secrets" \
+  '[ "$(readlink "$SRV/var/datafeeder/secrets")" = "../../etc/secrets/datafeeder" ] && [ "$(readlink "$WS/var/registrar/secrets")" = "../../etc/secrets/registrar" ]'
+check "systemd: Server units rendered into share/systemd-user" \
+  'ls "$SRV/share/systemd-user"/finndaemon-eventhub.service >/dev/null 2>&1'
+check "systemd: only --calendar timers rendered (submissions-poll present)" \
+  '[ -f "$WS/share/systemd-user/finndaemon-submissions-poll.timer" ] && [ ! -f "$WS/share/systemd-user/finndaemon-personal-track.timer" ] && [ ! -f "$WS/share/systemd-user/finndaemon-personal-label.timer" ]'
+check "systemd: timer holds exactly the owner's calendar" \
+  'grep -Fx "OnCalendar=*-*-* 08:15:00" "$WS/share/systemd-user/finndaemon-submissions-poll.timer"'
+check "systemd: units linked with systemctl --user (not started)" \
+  'grep -q "systemctl --user link" "$T/out"'
+check "systemd: timers enabled with --now, loginctl enable-linger is printed not run" \
+  'grep -q "systemctl --user enable --now finndaemon-submissions-poll.timer" "$T/out" && ! grep -q "^+ loginctl\|loginctl enable-linger" "$CALLS"'
+check "deskhosts not invoked under --yes --postgres no (section is skipped)" \
+  '! grep -q "deskhosts" "$CALLS"'
+
+echo "# linux_c.sh: mode C stubbed run, systemd absent (WSL2 default)"
+# systemctl --user show-environment exits 1: no user systemd manager
+printf '#!/bin/sh\necho "systemctl $*" >> "%s"\ncase "$1 $2" in *"--user show-environment"*) exit 1 ;; esac; exit 0\n' "$CALLS" > "$T/bin/systemctl"
+chmod +x "$T/bin/systemctl"
+fresh
+STUB_EXEC=1 inst --mode C --yes --approve-sudo --postgres no --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "without systemd: pidfile supervisor installed and fallback named" \
+  '[ $rc -eq 0 ] && [ -x "$SRV/share/libexec/supervisor.sh" ] && grep -q "pidfile supervisor" "$T/out"'
+check "without systemd: no systemctl --user link commands run" \
+  '! grep -q "^+ systemctl --user link" "$T/out" && ! grep -q "systemctl --user link" "$CALLS"'
+
+echo "# linux_c.sh: supervisor health words"
+# extract the health logic from linux_supervisor.sh and test with mock JSON
+check "health: Desk 'ok' -> ready" \
+  'echo "{\"status\":\"ok\"}" | python3 -c '\''import sys,json
+d=json.load(sys.stdin); w=d.get("status","-")
+if sys.argv[1]=="desk" and w=="ok": w="ready"
+print(w)'\'' desk | grep -qx ready'
+check "health: Registrar-Hub analysis_not_advice+healthy -> ready" \
+  'echo "{\"status\":\"analysis_not_advice\",\"healthy\":true}" | python3 -c '\''import sys,json
+d=json.load(sys.stdin); w=d.get("status","-")
+if sys.argv[1]=="registrar-hub" and w=="analysis_not_advice" and d.get("healthy") is True: w="ready"
+print(w)'\'' registrar-hub | grep -qx ready'
+check "health: Screener no_active_profile stays (not ready, it is WARN)" \
+  'echo "{\"status\":\"no_active_profile\"}" | python3 -c '\''import sys,json
+d=json.load(sys.stdin); w=d.get("status","-")
+if sys.argv[1]=="registrar-hub" and w=="analysis_not_advice" and d.get("healthy") is True: w="ready"
+if sys.argv[1]=="desk" and w=="ok": w="ready"
+print(w)'\'' screener | grep -qx no_active_profile'
+
+echo "# linux_c.sh: deskhosts skipped under --dry-run"
+fresh
+STUB_EXEC=1 inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "dry run: deskhosts.sh NOT called" \
+  '! grep -q "deskhosts" "$CALLS" 2>/dev/null'
+
+echo "# linux_c.sh: dry-run mutates nothing (no files created)"
+fresh
+STUB_EXEC=1 inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "dry run: no prefix dir created" '[ ! -d "$SRV" ]'
+check "dry run: no symlink created" '[ ! -e "$LINK" ]'
+check "dry run: no Workstation home created" '[ ! -d "$WS" ]'
 
 echo "# summary"
 echo "=== $pass passed, $fail failed ==="

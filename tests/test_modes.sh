@@ -23,7 +23,7 @@ VER="$(head -n 1 "$ROOT/share/VERSION" 2>/dev/null)"
 OPT="$T/opt"; P="$OPT/FinnDaemon-$VER"; LINK="$OPT/FinnDaemon"; HM="$T/home"; WS="$HM/FinnDaemon"; BK="$T/backups"
 
 mk() {  # a stub repo whose scripts only log their arguments
-  local d="$T/src/$1"; mkdir -p "$d/bin" "$d/.venv/bin" "$d/scripts"; git -C "$d" init -q
+  local d="$T/src/$1"; mkdir -p "$d/bin" "$d/.venv/bin" "$d/scripts"; git -C "$d" init -q -b main
   printf '#!/bin/sh\necho "install.sh $*" >> "$LOG"\ncase "$0" in */Proxy/*) if [ "${FAIL_PROXY:-0}" = 1 ]; then exit 1; fi ;; esac\n' > "$d/install.sh"
   printf '#!/bin/sh\necho "setup.sh $*" >> "$LOG"\n' > "$d/setup.sh"
   printf '#!/bin/sh\necho "trading $*" >> "$LOG"\n' > "$d/bin/trading"
@@ -44,6 +44,9 @@ E
   git -C "$d" add -A; git -C "$d" -c user.email=t@t -c user.name=t commit -qm init
 }
 for n in DataFeeder NewsFeeder EventHub Analysts Registrar Screener Desk Proxy Predictor; do mk "$n"; done
+# the stack manifest the test hands to mode C: same components, local repos, branch "main"
+MF="$T/stack.manifest"; : > "$MF"
+for n in DataFeeder NewsFeeder EventHub Analysts Registrar Screener Desk Proxy Predictor; do printf '%s %s %s\n' "$n" "$T/src/$n" main >> "$MF"; done
 mkdir -p "$T/bin"
 # sudo: always logged; with STUB_EXEC=1 the command runs as the current user (the stubs below keep it inside $STUB_T)
 cat > "$T/bin/sudo" <<'E'
@@ -220,7 +223,7 @@ check "mode B: units are user-level: share/systemd-user with systemctl --user li
 
 echo "# mode C (full): server part in /opt/FinnDaemon-<version>, Workstation part in \$HOME/FinnDaemon, one sudo, no dedicated users"
 fresh
-lin --mode C --yes --dry-run --backup-dir "$BK"; rc=$?
+lin --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"; rc=$?
 check "mode C dry run succeeds and runs nothing" '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ]'
 check "mode C: both prefixes are planned, the Server part owned by the installing user (chown), the symlink made" \
   'grep -q "prefix: $P" "$T/out" && grep -q "prefix: $WS" "$T/out" && grep -Eq "sudo install -d -o $(id -un) -g $(id -gn) $P" "$T/out" && grep -q "ln -sfn $P $LINK" "$T/out"'
@@ -228,7 +231,7 @@ check "mode C: exactly one sudo step group (the prefix) and no dedicated users, 
   '[ "$(grep -Ec "^ +[0-9]+\. sudo " "$T/out")" -le 3 ] && ! grep -q "useradd" "$T/out" && grep -qi "not enforced" "$T/out"'
 check "mode C: the Server and Workstation databases never share a role (R2), said so" 'grep -qi "never share a.*role" "$T/out"'
 check "mode C on Linux: user units (systemctl --user link from share/), linger printed" 'grep -q "systemctl --user link" "$T/out" && grep -q "loginctl enable-linger" "$T/out" && ! grep -q "systemctl link " "$T/out"'
-STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"; rc=$?
+STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK" --manifest "$MF"; rc=$?
 check "mode C stubbed run: the prefix is owned by the user (no ownership split), the only sudo calls are the prefix and its link" \
   '[ $rc -eq 0 ] && [ ! -e "$T/violations" ] && [ -d "$P/etc/secrets" ] && [ -d "$WS/var/analysts" ] && ! grep -q "useradd\|usermod" "$CALLS" && [ "$(grep -c "^sudo " "$CALLS")" -le 4 ]'
 
@@ -530,7 +533,7 @@ check "installing a new prefix beside a live older one links no unit or sudoers 
   '[ $rc -eq 0 ] && ! grep -q "^sudo systemctl link\|^sudo systemctl start\|^sudo systemctl enable" "$CALLS" && [ "$(readlink "$LINK")" = "$OPT/FinnDaemon-1.9" ] && grep -q "upgrade" "$T/out"'
 
 echo "# review round: mode C user units link through the symlink"
-fresh; lin --mode C --yes --dry-run --backup-dir "$BK"
+fresh; lin --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
 check "mode C: systemctl --user link names the /opt/FinnDaemon symlink, not the versioned prefix" 'grep -q "systemctl --user link $LINK/share/systemd-user/" "$T/out" && ! grep -q "systemctl --user link $P/" "$T/out"'
 
 echo "# review round: remove leaves no predictor leak"
@@ -573,7 +576,7 @@ check "bin/server-operator reads FINNDAEMON_HOME and writes its action log under
 
 echo "# v2.1 build 2026-12-08: personal database in mode C (Linux): registrar_personal, role prefix, no second cluster"
 fresh
-INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-port 5433 --pg-user me --pg-admin-user me; rc=$?
+INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF" --postgres existing --pg-host localhost --pg-port 5433 --pg-user me --pg-admin-user me; rc=$?
 check "mode C: the Registrar role script runs ONCE on the existing server (the port given) with -v dbname=registrar_personal -v role_prefix=registrar_personal" \
   '[ $rc -eq 0 ] && grep -q "^+ psql .*-p 5433 .*-v dbname=registrar_personal -v role_prefix=registrar_personal -v set_password=1 -f .*Registrar/scripts/create_pg_role.sql" "$T/out"'
 check "mode C: no _test database for the personal one, no plain-name database, the personal migrate and doctor carry --role-prefix registrar_personal_ (prefix before the command), exactly with the personal home and binary, migrate before doctor" \
@@ -684,7 +687,7 @@ fresh; STUB_EXEC=1 lin --mode A --yes --approve-sudo --postgres no --backup-dir 
 check "mode A: finndaemon-server in <prefix>/bin, no workstation script, nothing in \$HOME/FinnDaemon, and share/libexec/pgdemand.sh (finndaemon pg ...)" '[ -x "$P/share/libexec/pgdemand.sh" ] && [ -x "$P/bin/finndaemon-server" ] && [ ! -e "$P/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-workstation" ]'
 fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
 check "mode B: finndaemon-workstation in \$HOME/FinnDaemon/bin, no server script, and share/libexec/pgdemand.sh for its PostgreSQL calls" '[ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
-fresh; STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"
+fresh; STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK" --manifest "$MF"
 check "mode C: finndaemon-server in the Server prefix bin and finndaemon-workstation in the Workstation prefix bin" '[ -x "$P/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ]'
 check "every installed prefix carries share/libexec/pgdemand.sh (finndaemon pg start|stop|status, which the two scripts call for PostgreSQL) in modes C" '[ -x "$P/share/libexec/pgdemand.sh" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
 
@@ -733,23 +736,12 @@ check "--calendar personal-track with --postgres no is refused (the Registrar is
 lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'submissions-poll=*-*-* 19:30:00'; rc=$?
 check "submissions-poll needs no database: accepted with --postgres unset" '[ $rc -eq 0 ]'
 
-fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
-check "mode B: finndaemon-workstation in \$HOME/FinnDaemon/bin, no server script, and share/libexec/pgdemand.sh for its PostgreSQL calls" '[ -x "$WS/bin/finndaemon-workstation" ] && [ ! -e "$WS/bin/finndaemon-server" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
-fresh; STUB_EXEC=1 lin --mode C --yes --approve-sudo --postgres no --backup-dir "$BK"
-check "mode C: finndaemon-server in the Server prefix bin and finndaemon-workstation in the Workstation prefix bin" '[ -x "$P/bin/finndaemon-server" ] && [ -x "$WS/bin/finndaemon-workstation" ]'
-check "every installed prefix carries share/libexec/pgdemand.sh (finndaemon pg start|stop|status, which the two scripts call for PostgreSQL) in modes C" '[ -x "$P/share/libexec/pgdemand.sh" ] && [ -x "$WS/share/libexec/pgdemand.sh" ]'
-
-echo "# v2.1 build: --calendar for the Workstation jobs on Linux (systemd --user timers; no default schedule)"
-fresh
-INFRA_PG_PASSWORD=x lin --mode B --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-user me --pg-admin-user me --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
-check "mode B dry run: a user service and timer per given job, kept in the Workstation prefix, linked with systemctl --user, the timers enabled" \
-  '[ $rc -eq 0 ] && for k in finndaemon-personal-label.service finndaemon-personal-label.timer finndaemon-submissions-poll.service finndaemon-submissions-poll.timer; do grep -q "install -m 644 .* $WS/share/systemd-user/$k" "$T/out" || exit 1; grep -q "systemctl --user link $WS/share/systemd-user/$k" "$T/out" || exit 1; done && grep -q "systemctl --user enable --now finndaemon-personal-label.timer" "$T/out" && ! grep -q "finndaemon-personal-track" "$T/out"'
 fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK" --calendar 'personal-label=Mon..Fri *-*-* 19:00:00' --calendar 'personal-track=*-*-* 19:30:00' --calendar 'submissions-poll=*-*-* 08:15:00'; rc=$?
 U="$WS/share/systemd-user"
 check "units hold no secret and the timers are linked and enabled by the user manager only" '! grep -q "postgresql://\|token" "$U"/finndaemon-personal-* "$U"/finndaemon-submissions-poll.* && grep -q "^systemctl --user enable --now finndaemon-submissions-poll.timer" "$CALLS" && ! grep -q "^sudo" "$CALLS"'
 fresh; STUB_EXEC=1 lin --mode B --yes --backup-dir "$BK"
 check "without --calendar no Workstation job unit exists" '[ ! -e "$WS/share/systemd-user/finndaemon-personal-label.timer" ] && ! grep -q "personal-label" "$CALLS"'
-fresh; INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --postgres existing --pg-host localhost --pg-user me --pg-admin-user me --calendar 'personal-track=*-*-* 19:30:00'; rc=$?
+fresh; INFRA_PG_PASSWORD=x lin --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF" --postgres existing --pg-host localhost --pg-user me --pg-admin-user me --calendar 'personal-track=*-*-* 19:30:00'; rc=$?
 check "mode C: the units live in the Workstation prefix and reach the code through the Server symlink (an upgrade flip switches them)" '[ $rc -eq 0 ] && grep -q "install -m 644 .* $WS/share/systemd-user/finndaemon-personal-track.timer" "$T/out"'
 lin --mode B --yes --dry-run --backup-dir "$BK" --calendar 'screener-run=*-*-* 19:30:00'; rc=$?
 check "a Server job name is refused on Linux and the Workstation job names are listed" '[ $rc -ne 0 ] && grep -q "personal-label" "$T/out" && grep -q "screener-run" "$T/out"'
