@@ -682,8 +682,8 @@ check "check: a token file that is not mode 600 is a WARN naming the file, never
 chmod 600 "$H/.analysts/secrets/waker.token"; chk check
 check "check: all tokens 600 is PASS" 'grep -q "^PASS  token-modes" "$T/cout"'
 printf 'S7_ANALYST_MODEL=\nS7_COUNSEL_MODEL=cm\nS7_ANALYST_BUDGET_USD=\nS7_TIMEOUT_S=900\n' > "$H/.analysts/config/launchers.env"; chk check
-check "check: launchers.env politics keys: unset ones are WARN rows 'unset (needs your decision)', set ones PASS (value not shown)" \
-  'grep -q "^WARN  S7_ANALYST_MODEL .*unset" "$T/cout" && grep -q "^WARN  S7_ANALYST_BUDGET_USD .*unset" "$T/cout" && grep -q "^PASS  S7_COUNSEL_MODEL" "$T/cout" && ! grep -q "cm$" "$T/cout"'
+check "check: launchers.env politics keys: unset ones are WARN rows 'unset (needs your decision)', set ones PASS; budget empty is PASS 'unlimited'" \
+  'grep -q "^WARN  S7_ANALYST_MODEL .*unset" "$T/cout" && grep -q "^PASS  S7_ANALYST_BUDGET_USD .*(unlimited\|empty)" "$T/cout" && grep -q "^PASS  S7_COUNSEL_MODEL" "$T/cout" && ! grep -q "cm$" "$T/cout"'
 check "check: Analysts MCP restart hint is a row" 'grep -qi "restart.*claude\|claude.*restart" "$T/cout"'
 mkdir -p "$H/FinnancialDaemon/DataFeeder"; printf '*.sh text eol=lf\n' > "$H/FinnancialDaemon/DataFeeder/.gitattributes"; mkdir -p "$H/FinnancialDaemon/NewsFeeder"; chk check
 check "check: .gitattributes missing in a checkout is a WARN naming the repo, a present one is not named" 'grep -q "^WARN  gitattributes .*NewsFeeder" "$T/cout" && ! grep "^WARN  gitattributes" "$T/cout" | grep -q "DataFeeder"'

@@ -318,10 +318,13 @@ row_tokens() {
 row_politics() {
   local f="$AN_HOME/config/launchers.env" k v
   if [ ! -f "$f" ]; then row SKIP politics "no $f (setup.sh installs the launchers)"; return; fi
-  for k in S7_ANALYST_MODEL S7_COUNSEL_MODEL S7_ANALYST_BUDGET_USD S7_TIMEOUT_S; do
+  for k in S7_ANALYST_MODEL S7_COUNSEL_MODEL S7_TIMEOUT_S; do
     v="$(sed -n "s/^$k=//p" "$f" | tail -n 1 | tr -d "\"' ")"
     if [ -n "$v" ]; then row PASS "$k" "set (value not shown)"; else row WARN "$k" "unset (needs your decision: edit $f; the launcher refuses to run until set)"; fi
   done
+  v="$(sed -n 's/^S7_ANALYST_BUDGET_USD=//p' "$f" | tail -n 1 | tr -d "\"' ")"
+  if [ -n "$v" ]; then row PASS S7_ANALYST_BUDGET_USD "set (value not shown)"
+  else row PASS S7_ANALYST_BUDGET_USD "empty (unlimited: no cap on a wake)"; fi
 }
 row_gitattributes() {
   local p miss="" any=0

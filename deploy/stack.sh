@@ -104,15 +104,18 @@ keep_existing_env() {   # keep_existing_env ENV EXAMPLE: the file exists: never 
   note "what a fresh render would differ in:"
   diff -u "$env" "$WORK/launchers.env.new" | sed 1,2d || true
 }
-report_politics_keys() {   # which politics keys are still unset in the file (names only, never a value)
+report_politics_keys() {   # which politics keys are unset in the file (names only, never a value)
   local f="$1" k v unset=""
   [ -f "$f" ] || return 0
-  for k in $POLITICS_KEYS; do
+  for k in S7_ANALYST_MODEL S7_COUNSEL_MODEL S7_TIMEOUT_S; do
     v="$(sed -n "s/^$k=//p" "$f" | tail -n 1 | tr -d "\"' ")"
     [ -n "$v" ] || unset="$unset $k"
   done
   if [ -n "$unset" ]; then note "politics keys UNSET in $f (yours to decide, the launcher refuses to run without them):$unset"
   else note "politics keys set in $f (values not shown)"; fi
+  v="$(sed -n 's/^S7_ANALYST_BUDGET_USD=//p' "$f" | tail -n 1 | tr -d "\"' ")"
+  if [ -n "$v" ]; then note "S7_ANALYST_BUDGET_USD set (value not shown) in $f"
+  else note "S7_ANALYST_BUDGET_USD empty in $f (unlimited: no cap on a wake)"; fi
 }
 install_launchers() {
   step "Analysts launchers -> $AN_HOME/bin (config: $AN_HOME/config/launchers.env)"
