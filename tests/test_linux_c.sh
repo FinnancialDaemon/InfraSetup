@@ -146,13 +146,13 @@ cat > "$T/bin/pg_isready" <<'E2'
 echo "pg_isready $*" >> "$CALLS"
 [ -e "$STUB_T/pgup" ]
 E2
-# lsof: stub for port checking (PORTS env var)
+# lsof: stub for port checking (PORTS_DOWN env: space-separated busy ports)
 cat > "$T/bin/lsof" <<'E2'
 #!/bin/sh
 echo "lsof $*" >> "$CALLS"
 p=""
-for a in "$@"; do case "$a" in -n;; *) p="$a";; esac; done
-case " $PORTS_DOWN " in *"$p"*) printf 'COMMAND PID USER FD TYPE\npython 4242 me 5u IPv4\n';; *) ;; esac
+for a in "$@"; do case "$a" in -iTCP:*) p="${a#-iTCP:}";; esac; done
+[ -n "$p" ] && case " $PORTS_DOWN " in *" $p "*) printf 'COMMAND PID USER FD TYPE\npython 4242 me 5u IPv4\n' ;; esac
 E2
 # curl: stub for health checks
 cat > "$T/bin/curl" <<'E2'
@@ -216,8 +216,7 @@ check "preflight runs, exits 0 when only WARN rows exist" '[ $rc -eq 0 ] && grep
 check "it checks python3.12, git, curl, postgresql, pg-reachable, sudo and disk" \
   'for k in python3\.12 git curl postgresql pg-reachable sudo disk; do grep -q "^[A-Z]* *$k " "$T/out" || exit 1; done'
 check "a busy port is a WARN naming the process; a free one PASSes" \
-  'grep -q "^WARN  port-38704.*python pid 4242" "$T/out" && grep -q "^PASS  port-38714 .*free" "$T/out"' || \
-  'PORTS_DOWN=38704 host bash "$ROOT/deploy/linux_preflight.sh" --mode C --backup-dir "$BK" > "$T/out" 2>&1; grep -q "^WARN  port-38704" "$T/out" && grep -q "^PASS  port-38714" "$T/out"'
+  'PORTS_DOWN="8704" host bash "$ROOT/deploy/linux_preflight.sh" --mode C --backup-dir "$BK" > "$T/out" 2>&1; grep -q "^WARN  port-8704.*python pid 4242" "$T/out" && grep -q "^PASS  port-8714 .*free" "$T/out"'
 check "read-only: no sudo, no apt-get, no install" '! grep -q "^sudo\|apt-get install\|^systemctl " "$T/out" 2>/dev/null'
 check "missing python3.12 is a FAIL (exit 1)" \
   'host env PYTHON="$T/bin/nonexistent" bash "$ROOT/deploy/linux_preflight.sh" --mode C --backup-dir "$BK" > "$T/out" 2>&1; [ $? -eq 1 ] && grep -q "^FAIL  python3.12" "$T/out"'
@@ -229,18 +228,18 @@ check "it REPORTS existing live installs and prints the migration plan without t
   'for k in "~/.finn" "~/.analysts" "~/.registrar" "~/.eventhub-local" "~/.findaemon"; do grep -q "FOUND .*$k" "$T/out" || exit 1; done; grep -q "old-home migration plan" "$T/out" && [ -d "$HM/.finn" ] && [ ! -e "$WS" ]'
 
 echo "# linux_pg.sh detect: no PostgreSQL installed"
-fresh; DPKG_INSTALLED="" STUB_T="$T" touch "$T/pg_objects"
+fresh; touch "$T/pg_objects"; export DPKG_INSTALLED=""
 host bash "$ROOT/deploy/linux_pg.sh" detect > "$T/out" 2>&1; rc=$?
 check "no postgresql-N package: exit 1 and the owner's apt steps are printed" \
   '[ $rc -ne 0 ] && grep -q "apt-get install" "$T/out" && ! grep -q "^apt-get install" "$CALLS"'
 
 echo "# linux_pg.sh detect: postgresql-17 installed"
-fresh; DPKG_INSTALLED="postgresql-17 postgresql-client-17" STUB_T="$T" touch "$T/pg_objects"
+fresh; touch "$T/pg_objects"; export DPKG_INSTALLED="postgresql-17 postgresql-client-17"
 host bash "$ROOT/deploy/linux_pg.sh" detect > "$T/out" 2>&1; rc=$?
 check "postgresql-17 installed: exit 0 and names the version" '[ $rc -eq 0 ] && grep -q "postgresql-17" "$T/out"'
 
 echo "# linux_pg.sh install"
-fresh; DPKG_INSTALLED="" STUB_T="$T" touch "$T/pg_objects"
+fresh; export DPKG_INSTALLED=""; touch "$T/pg_objects"
 host bash "$ROOT/deploy/linux_pg.sh" install > "$T/out" 2>&1; rc=$?
 check "install without --approve-sudo prints the steps and runs nothing" \
   '[ $rc -ne 0 ] && grep -q "not installed: --approve-sudo was not given" "$T/out" && ! grep -q "^apt-get install" "$CALLS"'
@@ -249,13 +248,13 @@ host bash "$ROOT/deploy/linux_pg.sh" --approve-sudo install > "$T/out" 2>&1; rc=
 check "install --approve-sudo runs apt-get install postgresql-17 postgresql-client-17" \
   '[ $rc -eq 0 ] && grep -q "^apt-get install postgresql-17 postgresql-client-17$" "$CALLS"'
 # with postgresql-16 installed, --approve-sudo uses the installed version
-fresh; DPKG_INSTALLED="postgresql-16 postgresql-client-16" STUB_T="$T" touch "$T/pg_objects"
+fresh; export DPKG_INSTALLED="postgresql-16 postgresql-client-16"; touch "$T/pg_objects"
 host bash "$ROOT/deploy/linux_pg.sh" --approve-sudo --pg-version 17 install > "$T/out" 2>&1; rc=$?
 check "with postgresql-16 installed, --approve-sudo installs nothing and uses the installed version" \
   '[ $rc -eq 0 ] && grep -q "already installed" "$T/out" && ! grep -q "^apt-get install" "$CALLS"'
 
 echo "# linux_pg.sh roles: dry run, DSN files, receipt format 2"
-fresh; DPKG_INSTALLED="postgresql-17 postgresql-client-17" STUB_T="$T" touch "$T/pg_objects"
+fresh; export DPKG_INSTALLED="postgresql-17 postgresql-client-17"; touch "$T/pg_objects"
 rm -f "$T/pgup"   # postgres down
 mkdir -p "$SRV/etc/secrets/"{datafeeder,newsfeeder,screener,predictor,registrar-hub,desk,desk-intake} "$WS/etc/secrets/registrar"
 chmod -R 700 "$SRV/etc" "$WS/etc/secrets"
@@ -268,7 +267,7 @@ E2
 chmod 600 "$SRV/etc/secrets/desk-intake/pg_intake.dsn"
 host bash "$ROOT/deploy/linux_pg.sh" --dry-run --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles > "$T/out" 2>&1; rc=$?
 check "roles --dry-run lists every psql call and runs none; no DSN file written" \
-  '[ $rc -eq 0 ] && grep -q "^+ psql .*psql.*-d postgres" "$T/out" && ! grep -q "^psql" "$CALLS" && [ ! -e "$SRV/etc/secrets/datafeeder/pg.dsn" ]'
+  '[ $rc -eq 0 ] && grep -q "^+ psql .*-d postgres" "$T/out" && ! grep -q "^psql" "$CALLS" && [ ! -e "$SRV/etc/secrets/datafeeder/pg.dsn" ]'
 check "receipt is not written in dry run" '[ ! -e "$SRV/etc/install.receipt" ]'
 
 # real run
@@ -276,7 +275,7 @@ rm -f "$SRV/etc/install.receipt" "$SRV/etc/secrets/datafeeder/pg.dsn"
 : > "$CALLS"
 host bash "$ROOT/deploy/linux_pg.sh" --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; rc=$?
 check "roles: PostgreSQL started on demand with pg_ctlcluster (no apt), then the project script runs as the postgres superuser" \
-  '[ $rc -eq 0 ] && grep -q "^pg_ctlcluster .* start" "$CALLS" && ! grep -q "^apt-get" "$CALLS" && grep -q "psql .*postgres.*-d postgres" "$CALLS" || grep -q "sudo.*psql" "$CALLS"'
+  '[ $rc -eq 0 ] && grep -q "^pg_ctlcluster .* start" "$CALLS" && ! grep -q "^apt-get" "$CALLS" && { grep -q "psql .*postgres.*-d postgres" "$CALLS" || grep -q "sudo.*psql" "$CALLS"; }'
 check "each project role: role and database named like the component" \
   'grep -q "role=datafeeder -v dbname=datafeeder" "$CALLS" || grep -q "rolname = .datafeeder." "$CALLS"'
 check "DSN files written to etc/secrets/<component>/ at mode 600" \
@@ -294,7 +293,7 @@ check "a re-run keeps an existing DSN and re-asserts (no new 'created')" \
   'cp "$R" "$T/r.before"; host bash "$ROOT/deploy/linux_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; cmp -s "$T/r.before" "$R" && grep -q "kept" "$T/out"'
 
 echo "# linux_pg.sh --generate-passwords"
-fresh; DPKG_INSTALLED="postgresql-17 postgresql-client-17" STUB_T="$T"; touch "$T/pg_objects"; rm -f "$T/pgup"
+fresh; export DPKG_INSTALLED="postgresql-17 postgresql-client-17"; touch "$T/pg_objects"; rm -f "$T/pgup"
 mkdir -p "$SRV/etc/secrets/"{datafeeder,newsfeeder,screener,predictor,registrar-hub,desk,desk-intake} "$WS/etc/secrets/registrar"
 chmod -R 700 "$SRV/etc" "$WS/etc/secrets"
 for c in DataFeeder NewsFeeder Screener Predictor Registrar Desk; do mkdir -p "$SRV/lib/$c/scripts"; echo "-- stub" > "$SRV/lib/$c/scripts/create_pg_role.sql"; done
@@ -308,7 +307,7 @@ check "generate: the same DSN files exist at mode 600" \
   'for f in datafeeder/pg.dsn datafeeder/pg-test.dsn newsfeeder/pg.dsn screener/pg.dsn predictor/pg.dsn registrar-hub/db.env registrar-hub/release.env registrar-hub/test.env desk/pg_run.dsn desk-intake/pg_intake.dsn; do [ -f "$SRV/etc/secrets/$f" ] && [ "$(mode_of "$SRV/etc/secrets/$f")" = 600 ] || { echo "$f"; exit 1; }; done; [ -f "$WS/etc/secrets/registrar/db.env" ] && [ "$(mode_of "$WS/etc/secrets/registrar/db.env")" = 600 ]'
 check "generate: the password is in no output, no psql argument list and no psql stdin" \
   '! grep -rqF -- "$PW" "$T/out" "$CALLS" "$T/stdin_log" 2>/dev/null'
-check "generate: desk_owner has no password (not in stdin)" '[ ! -s "$T/stdin_log" ] || grep -q "desk_owner" "$T/stdin_log"'
+check "generate: desk_owner has no password (not in stdin)" '! grep -q "desk_owner" "$T/stdin_log" 2>/dev/null'
 
 echo "# summary"
 echo "=== $pass passed, $fail failed ==="

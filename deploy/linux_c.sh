@@ -53,8 +53,9 @@ printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || die "share/VERSIO
 SRV="$OPT/FinnDaemon-$VER"; LINK="$OPT/FinnDaemon"; WS="$HOME/FinnDaemon"
 UN="${INFRA_UNAME_S:-$(uname -s)}"; [ "$UN" = Linux ] || die "mode C on Linux only (this is $UN)"
 PY="${PYTHON:-python3.12}"
+[ -n "$MF" ] || MF="$ROOT/share/stack.manifest"
+[ -f "$MF" ] || die "--manifest $MF: file not found"
 MF_ARGS=(); [ -z "$MF" ] || MF_ARGS=(--manifest "$MF")
-[ -n "$MF" ] || [ -f "$MF" ] || die "--manifest $MF: file not found"
 python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$BK" 2>/dev/null | read -r BK_R; BK="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$BK")"
 bkp="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]).casefold())' "$BK" 2>/dev/null || echo "$BK")"
 for pfx in "$SRV" "$WS" "$LINK"; do
