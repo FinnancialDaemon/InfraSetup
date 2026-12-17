@@ -146,6 +146,7 @@ echo "/nonexistent/partial.db"
 exit 1
 EOS
 chmod +x "$T/binfailfind/find"
+sleep 1   # snapshot names have one-second resolution
 _n0="$(ls -d "$BK"/2*Z 2>/dev/null | wc -l | tr -d ' ')"
 PATH="$T/binfailfind:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
 check "a failing find is refused (non-zero, message, no new snapshot, no .partial)" \
