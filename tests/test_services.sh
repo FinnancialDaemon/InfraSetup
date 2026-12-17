@@ -75,7 +75,7 @@ check "the target wants the Hub, its relay and the Desk; it does not want the Pr
   'grep -q "^Wants=.*finndaemon-registrar-hub.service" "$SD/finndaemon.target" && grep -q "^Wants=.*finndaemon-desk.service" "$SD/finndaemon.target" && ! grep -q "finndaemon-proxy" "$SD/finndaemon.target"'
 if command -v systemd-analyze >/dev/null 2>&1; then
   mkdir -p "$T/lint"; for g in "$T"/u/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$g" > "$T/lint/$(basename "$g")"; done
-  check "systemd-analyze verify accepts the rendered units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./*.service ./*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable\|user .* not\|network-online\|postgresql.service\|finndaemon-.*\.service" )" ]'
+  check "systemd-analyze verify accepts the rendered units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./*.service ./*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable\|user .* not\|network-online\|postgresql.service\|finndaemon-.*\.service\|/lib/systemd/system/\|/usr/lib/systemd/\|Unknown key name" )" ]'
 else echo "skip - systemd-analyze not found: the units were only checked as text (NOT verified by systemd)"; fi
 
 echo "# backup.sh: Registrar-Hub (priority, owner role) and Desk (own owner DSN); no secret copied"

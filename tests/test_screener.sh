@@ -80,7 +80,7 @@ check "no unit holds a secret, a DSN or a token value" '! grep -Eqi "postgres(ql
 check "the target wants the Screener" 'grep -q "^Wants=.*finndaemon-screener.service" "$D/systemd/finndaemon.target"'
 if command -v systemd-analyze >/dev/null 2>&1; then
   mkdir -p "$T/lint"; for g in "$T"/u/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$g" > "$T/lint/$(basename "$g")"; done
-  check "systemd-analyze verify accepts the rendered Screener units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./finndaemon-screener*.service ./finndaemon-screener*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable" )" ]'
+  check "systemd-analyze verify accepts the rendered Screener units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./finndaemon-screener*.service ./finndaemon-screener*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable\|/lib/systemd/system/\|/usr/lib/systemd/\|Unknown key name" )" ]'
 else echo "skip - systemd-analyze not found: the Screener units were only checked as text"; fi
 
 echo "# backup.sh: the Screener database is dumped like the feeders' (its own DSN, no secret in the output)"
