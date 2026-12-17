@@ -161,7 +161,7 @@ unin() {   # every run gets its own snapshot name; a test may set STUB_DATE
   STUB_DATE="${STUB_DATE:-$(printf '20300101T%02d%02d%02dZ' $((UNSEQ / 3600)) $((UNSEQ / 60 % 60)) $((UNSEQ % 60)))}" host bash "$UD/uninstall_linux.sh" "$@" </dev/null >"$T/out" 2>&1
 }
 tree() { ( cd "$T" && find opt home -not -path '*/var/run/*' 2>/dev/null | sort; ls -l "$LINK" 2>/dev/null; ls -l "$SDU"/finndaemon.* "$SDU"/finndaemon-* 2>/dev/null ) | shasum -a 256 | cut -d' ' -f1; }
-mutating_calls() { grep -v "^systemctl --user is-active\|^systemctl --user show\|^psql .*select 1" "$CALLS" | grep -q .; }
+mutating_calls() { grep -v "^systemctl --user is-active\|^systemctl --user show\|^psql .*select 1\|^lsof " "$CALLS" | grep -q .; }
 sleeper() {   # sleeper NAME: a process of the fake install (pid file in the Server prefix); the pid is also in $SLEEPERS
   local pid; pid="$(python3 -c 'import subprocess,sys; print(subprocess.Popen(["python3","-c","import time; time.sleep(300)",sys.argv[1]+"/lib/daemon"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True).pid)' "$SRV")"; echo "$pid" >> "$SLEEPERS"; echo "$pid" > "$SRV/var/run/$1.pid" 2>/dev/null || true; echo "$pid"
 }
@@ -225,6 +225,34 @@ for pair in "$SRV/backup" "$WS/sub/dir" "$LINK/backup"; do
   unin --backup-dir "$pair" --yes; rc=$?
   check "--backup-dir inside a prefix or the link is refused, executes nothing: $(echo "$pair" | sed "s#$T#T#")" '[ $rc -eq 2 ] && grep -q "lies inside" "$T/out" && [ "$(tree)" = "$before" ] && ! mutating_calls'
 done
+
+echo "# bin/finndaemon-uninstall dispatch (Linux uname-gate)"
+# helper: run the wrapper through the stub host (INFRA_UNAME_S=Linux by default)
+unind() {
+  UNSEQ=$((UNSEQ + 1))
+  STUB_DATE="${STUB_DATE:-$(printf '20300101T%02d%02d%02dZ' $((UNSEQ / 3600)) $((UNSEQ / 60 % 60)) $((UNSEQ % 60)))}" host bash "$ROOT/bin/finndaemon-uninstall" "$@" </dev/null >"$T/out" 2>&1
+}
+
+# Test 1: wrapper under INFRA_UNAME_S=Linux dispatches to deploy/uninstall_linux.sh
+fresh; pid1="$(sleeper data)"; before="$(tree)"; : > "$CALLS"
+unind --backup-dir "$BK"; rc=$?
+check "wrapper (INFRA_UNAME_S=Linux) dispatches to deploy/uninstall_linux.sh: exit 0, dry-run output appears" '[ $rc -eq 0 ] && grep -q "DRY RUN" "$T/out" && grep -q "dry run: nothing was changed" "$T/out"'
+check "dispatch dry run: tree unchanged, process alive, backup dir not created, nothing mutated" '[ "$(tree)" = "$before" ] && alive "$pid1" && [ ! -e "$BK" ] && ! mutating_calls'
+
+# Test 2: the wrapper follows a symlinked entry point
+ln -s "$ROOT/bin/finndaemon-uninstall" "$T/entry-link"
+bash "$T/entry-link" --help > "$T/out" 2>&1; rc=$?
+check "the entry follows a symlink to the clone (--help prints usage with DRY RUN BY DEFAULT)" '[ $rc -eq 0 ] && grep -q "DRY RUN BY DEFAULT" "$T/out"'
+
+# Test 3: unsupported OS exits 2 with the message and runs nothing
+: > "$CALLS"
+env INFRA_UNAME_S=SunOS bash "$ROOT/bin/finndaemon-uninstall" --backup-dir "$BK" > "$T/out" 2>&1; rc=$?
+check "INFRA_UNAME_S=SunOS: exit 2, 'unsupported OS' message names SunOS, nothing runs" '[ $rc -eq 2 ] && grep -q "unsupported OS" "$T/out" && grep -q "SunOS" "$T/out" && ! grep -q . "$CALLS"'
+
+# Test 4: --help through the wrapper mentions the Linux script's flags
+bash "$ROOT/bin/finndaemon-uninstall" --help > "$T/out" 2>&1; rc=$?
+check "wrapper --help (Linux) mentions --backup-dir, --drop-databases, --receipt (proves the Linux script was exec'd, not the macOS one)" \
+  '[ $rc -eq 0 ] && grep -q "DRY RUN BY DEFAULT" "$T/out" && grep -q -- "--backup-dir" "$T/out" && grep -q -- "--drop-databases" "$T/out" && grep -q -- "--receipt" "$T/out"'
 
 echo "# dry run (the default): every step is a + line, nothing runs"
 fresh; pid1="$(sleeper data)"; before="$(tree)"; : > "$CALLS"
