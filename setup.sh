@@ -281,6 +281,7 @@ if [ "$_mc" = 0 ] && [ "$_other" = 0 ] && [ "$(uname_s)" = Darwin ] && [ -x "$(d
   if [ "$_pf" = 1 ] && [ "$_cal" = 1 ] && [ "$_hm" = 0 ]; then exec "$(dirname "$0")/deploy/macos_c.sh" "${_na[@]}"; fi
 fi
 if [ "$_mc" = 1 ] && [ "$_other" = 0 ] && [ "$(uname_s)" = Darwin ] && [ -x "$(dirname "$0")/deploy/macos_c.sh" ]; then exec "$(dirname "$0")/deploy/macos_c.sh" "$@"; fi
+if [ "$_mc" = 1 ] && [ "$_other" = 0 ] && [ "$(uname_s)" = Linux ] && [ -x "$(dirname "$0")/deploy/linux_c.sh" ]; then exec "$(dirname "$0")/deploy/linux_c.sh" "$@"; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --feeders-dir) need "$@"; FEEDERS_DIR="$2"; FEEDERS_SET=1; shift ;;
