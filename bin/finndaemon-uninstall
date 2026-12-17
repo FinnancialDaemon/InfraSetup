@@ -11,8 +11,9 @@ while [ -L "$SELF" ]; do
   case "$L" in /*) SELF="$L" ;; *) SELF="$(dirname "$SELF")/$L" ;; esac
 done
 HERE="$(cd "$(dirname "$SELF")" && pwd -P)" || exit 1
-case "${INFRA_UNAME_S:-$(uname -s)}" in
+_OS="${INFRA_UNAME_S:-$(uname -s)}"
+case "$_OS" in
   Darwin) exec "$HERE/../deploy/uninstall_macos.sh" "$@" ;;
   Linux)  exec "$HERE/../deploy/uninstall_linux.sh" "$@" ;;
-  *)      echo "finndaemon-uninstall: unsupported OS ($(uname -s)): only macOS and Linux" >&2; exit 2 ;;
+  *)      echo "finndaemon-uninstall: unsupported OS ($_OS): only macOS and Linux" >&2; exit 2 ;;
 esac
