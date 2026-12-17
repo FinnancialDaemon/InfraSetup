@@ -138,6 +138,19 @@ sleep 1
 bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
 check "a second run adds a second snapshot and keeps the first" '[ $rc -eq 0 ] && [ "$(ls -d "$BK"/2*Z | wc -l | tr -d " ")" -eq 3 ] && [ -d "$SNAP" ]'
 
+# failure: find itself fails mid-stream -> refuse a partial database list
+mkdir -p "$T/binfailfind"
+cat > "$T/binfailfind/find" <<'EOS'
+#!/bin/sh
+echo "/nonexistent/partial.db"
+exit 1
+EOS
+chmod +x "$T/binfailfind/find"
+_n0="$(ls -d "$BK"/2*Z 2>/dev/null | wc -l | tr -d ' ')"
+PATH="$T/binfailfind:$PATH" bash "$D/backup.sh" --home "$H" --backup-dir "$BK" > "$out" 2>&1; rc=$?
+check "a failing find is refused (non-zero, message, no new snapshot, no .partial)" \
+  '[ $rc -ne 0 ] && grep -q "find failed" "$out" && [ "$(ls -d "$BK"/2*Z 2>/dev/null | wc -l | tr -d '"'"' '"'"')" -eq "$_n0" ] && [ -z "$(ls -d "$BK"/*.partial 2>/dev/null)" ]'
+
 # failure: a corrupt database -> non-zero, the partial snapshot is kept and named .partial, old ones stay
 cp "$H/newsfeeder/instances/default/news.db" "$T/news.db.good"
 head -c 100 /dev/urandom > "$H/newsfeeder/instances/default/news.db"; rm -f "$H/newsfeeder/instances/default/news.db-wal" "$H/newsfeeder/instances/default/news.db-shm"
