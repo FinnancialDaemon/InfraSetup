@@ -51,11 +51,15 @@ if [ -e "$SNAP" ] || [ -e "$PART" ]; then die "$SNAP already exists; nothing was
 
 # what to back up: SQLite files (never inside secrets/) and the feeders' Postgres DSN files
 DBS=()
+# the find status must not be lost: a partial listing must never be backed
+# up as if complete (pipefail makes the pipeline fail when find fails)
+_FLIST="$(find "$HOME_DIR" -maxdepth 5 -type f \( -name events.db -o -name market.db -o -name news.db -o -name analysts.db -o -name '*-auth.db' \) \
+  -not -path '*/secrets/*' 2>/dev/null | sort)" \
+  || die "find failed under $HOME_DIR: refusing a partial database list"
 while IFS= read -r _f; do
   [ -n "$_f" ] && DBS+=("$_f")
 done <<EOF
-$(find "$HOME_DIR" -maxdepth 5 -type f \( -name events.db -o -name market.db -o -name news.db -o -name analysts.db -o -name '*-auth.db' \) \
-  -not -path '*/secrets/*' 2>/dev/null | sort)
+$_FLIST
 EOF
 DSNS=()
 for p in datafeeder newsfeeder screener; do   # screener: its own least-privilege role, from <home>/screener/secrets/pg.dsn (no secret is copied)
