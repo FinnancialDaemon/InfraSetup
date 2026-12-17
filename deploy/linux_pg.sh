@@ -8,8 +8,9 @@
 #            install steps when there is none (nothing is installed)
 #   install  `sudo apt-get install postgresql-17 postgresql-client-17` ONLY with
 #            --approve-sudo; without it the steps are printed and nothing runs
-#   roles    start the cluster on demand (sudo pg_ctlcluster N main start if down),
-#            then per component the project's own scripts/create_pg_role.sql as
+#   roles    start the cluster on demand (sudo pg_ctlcluster N main start if down;
+#            --approve-sudo required when not root, otherwise the command is
+#            printed and the script dies), then per component the project's own scripts/create_pg_role.sql as
 #            the postgres superuser. Passwords at psql's hidden prompt, written
 #            to etc/secrets/<component>/ (mode 600, never overwritten).
 #            Components: datafeeder newsfeeder screener predictor registrar-hub desk
@@ -82,15 +83,22 @@ if [ -z "$PG_INSTALLED" ]; then
   if [ "$DRY" -eq 1 ]; then echo "(dry run) once PostgreSQL is installed the roles below would be made"; else die "no PostgreSQL to make roles in"; fi
 fi
 # start the cluster on demand if it is down (pg_ctlcluster directly; never
-# enables at boot). When not root the operator is told it needs sudo, but the
-# call itself is logged without the sudo wrapper so it is auditable in CALLS.
+# enables at boot). When not root on Linux, sudo pg_ctlcluster is used only
+# with --approve-sudo; without it the exact sudo command is printed as an
+# instruction and the script dies (fail-closed: it never runs sudo unapproved).
 WAS_UP=0
 if command -v pg_isready >/dev/null 2>&1; then pg_isready -q -h localhost -p "$PORT" 2>/dev/null && WAS_UP=1; fi
 if [ "$WAS_UP" = 0 ] && [ "$DRY" -eq 0 ]; then
   if [ "$UNAME_S" = Linux ] && [ "$(id -u)" != 0 ]; then
-    echo "   needs sudo (administrator rights): pg_ctlcluster $USED main start"
+    if [ "$APPROVE" = 1 ]; then
+      run sudo pg_ctlcluster "$USED" main start || die "PostgreSQL did not start"
+    else
+      echo "   needs sudo (administrator rights): sudo pg_ctlcluster $USED main start"
+      die "PostgreSQL is down: start it with the sudo command above, then re-run (or pass --approve-sudo)"
+    fi
+  else
+    run pg_ctlcluster "$USED" main start || die "PostgreSQL did not start"
   fi
-  run pg_ctlcluster "$USED" main start || die "PostgreSQL did not start"
   if [ "$DRY" = 0 ]; then
     i=0
     while [ "$i" -lt "${PGDEMAND_WAIT_S:-30}" ]; do
