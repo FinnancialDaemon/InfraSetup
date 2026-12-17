@@ -277,12 +277,22 @@ check "roles --dry-run lists every psql call and runs none; no DSN file written"
   '[ $rc -eq 0 ] && grep -q "^+ psql .*-d postgres" "$T/out" && ! grep -q "^psql" "$CALLS" && [ ! -e "$SRV/etc/secrets/datafeeder/pg.dsn" ]'
 check "receipt is not written in dry run" '[ ! -e "$SRV/etc/install.receipt" ]'
 
-# real run
-rm -f "$SRV/etc/install.receipt" "$SRV/etc/secrets/datafeeder/pg.dsn"
+# fail-closed: without --approve-sudo and cluster down on Linux (non-root),
+# it prints the exact sudo instruction and dies without calling sudo
+echo "# linux_pg.sh roles: fail-closed without --approve-sudo (cluster down, non-root)"
+rm -f "$SRV/etc/install.receipt" "$SRV/etc/secrets/datafeeder/pg.dsn" "$T/pgup"
 : > "$CALLS"
 host bash "$ROOT/deploy/linux_pg.sh" --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; rc=$?
-check "roles: PostgreSQL started on demand with pg_ctlcluster (no apt), then the project script runs as the postgres superuser" \
-  '[ $rc -eq 0 ] && grep -q "^pg_ctlcluster .* start" "$CALLS" && ! grep -q "^apt-get" "$CALLS" && { grep -q "psql .*postgres.*-d postgres" "$CALLS" || grep -q "sudo.*psql" "$CALLS"; }'
+check "roles without --approve-sudo, cluster down: fails closed (rc!=0), prints 'sudo pg_ctlcluster 17 main start', never calls sudo" \
+  '[ $rc -ne 0 ] && grep -q "sudo pg_ctlcluster 17 main start" "$T/out" && ! grep -q "sudo pg_ctlcluster" "$CALLS"'
+
+# with --approve-sudo and cluster down: starts via sudo pg_ctlcluster, then runs the DBA script
+echo "# linux_pg.sh roles: with --approve-sudo (cluster down, non-root)"
+rm -f "$SRV/etc/install.receipt" "$SRV/etc/secrets/datafeeder/pg.dsn" "$T/pgup"
+: > "$CALLS"; : > "$T/stdin_log"
+STUB_EXEC=1 host bash "$ROOT/deploy/linux_pg.sh" --approve-sudo --srv "$SRV" --ws "$WS" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; rc=$?
+check "roles with --approve-sudo, cluster down: sudo pg_ctlcluster in CALLS, rc=0, then psql as postgres superuser" \
+  '[ $rc -eq 0 ] && grep -q "^sudo pg_ctlcluster .* start" "$CALLS" && ! grep -q "^apt-get" "$CALLS" && { grep -q "psql .*postgres.*-d postgres" "$CALLS" || grep -q "sudo.*psql" "$CALLS"; }'
 check "each project role: role and database named like the component" \
   'grep -q "role=datafeeder -v dbname=datafeeder" "$CALLS" || grep -q "rolname = .datafeeder." "$CALLS"'
 check "DSN files written to etc/secrets/<component>/ at mode 600" \
@@ -297,7 +307,7 @@ check "the receipt file exists, mode 600, with the format-2 marker and a pgport 
 check "the receipt records created roles and databases" \
   'grep -q "^role datafeeder created" "$R" && grep -q "^database datafeeder created" "$R" && grep -q "^database datafeeder_test created" "$R"'
 check "a re-run keeps an existing DSN and re-asserts (no new 'created')" \
-  'cp "$R" "$T/r.before"; host bash "$ROOT/deploy/linux_pg.sh" --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; cmp -s "$T/r.before" "$R" && grep -q "kept" "$T/out"'
+  'cp "$R" "$T/r.before"; host bash "$ROOT/deploy/linux_pg.sh" --approve-sudo --srv "$SRV" --lib "$SRV/lib" --components datafeeder roles > "$T/out" 2>&1; cmp -s "$T/r.before" "$R" && grep -q "kept" "$T/out"'
 
 echo "# linux_pg.sh --generate-passwords"
 fresh; export DPKG_INSTALLED="postgresql-17 postgresql-client-17"; touch "$T/pg_objects"; rm -f "$T/pgup"
@@ -307,7 +317,7 @@ for c in DataFeeder NewsFeeder Screener Predictor Registrar Desk; do mkdir -p "$
 mkdir -p "$SRV/share/libexec"; cp "$ROOT/deploy/desk_create_pg_roles.sql" "$SRV/share/libexec/desk_create_pg_roles.sql" 2>/dev/null || echo "-- stub" > "$SRV/share/libexec/desk_create_pg_roles.sql"
 echo "DESK_PG_DSN_INTAKE=postgresql://u:p@localhost/d" > "$SRV/etc/secrets/desk-intake/pg_intake.dsn"; chmod 600 "$SRV/etc/secrets/desk-intake/pg_intake.dsn"
 : > "$T/calls"; : > "$T/stdin_log"
-host bash "$ROOT/deploy/linux_pg.sh" --generate-passwords --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles < /dev/null > "$T/out" 2>&1; rc=$?
+STUB_EXEC=1 host bash "$ROOT/deploy/linux_pg.sh" --generate-passwords --approve-sudo --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles < /dev/null > "$T/out" 2>&1; rc=$?
 check "generate: roles run with no password prompt, SCRAM verifiers through stdin (pwgen)" \
   '[ $rc -eq 0 ] && ! grep -q "set_password" "$CALLS" && grep -q "generated passwords" "$T/out"'
 check "generate: the same DSN files exist at mode 600" \
@@ -333,6 +343,15 @@ check "dry run: the symlink and both prefixes are planned" \
   'grep -q "ln -sfn" "$T/out" && grep -q "$SRV" "$T/out" && grep -q "$WS" "$T/out"'
 check "dry run: the systemd --user link lines are shown" \
   'grep -q "systemctl --user link" "$T/out"'
+
+echo "# linux_c.sh: mode C dry-run with --approve-sudo forwards the flag to step 7"
+fresh
+DPKG_INSTALLED="postgresql-17 postgresql-client-17" STUB_EXEC=0 \
+  inst --mode C --yes --dry-run --approve-sudo --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "setup.sh --mode C --approve-sudo dry run: exit 0" '[ $rc -eq 0 ]'
+check "setup.sh --mode C --approve-sudo dry run: step 7 echoes --approve-sudo in the linux_pg.sh roles command" \
+  'grep -q "linux_pg.sh.*--approve-sudo.*roles" "$T/out"'
 
 echo "# linux_c.sh: mode C stubbed run, systemd present"
 # systemctl stub: --user show-environment exits 0 (systemd present)

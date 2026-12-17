@@ -216,6 +216,8 @@ if [ "$PG_MODE" != no ]; then
   [ -n "$PGP" ] && PGA2+=(--port "$PGP")
   [ "$GENPW" -eq 0 ] || PGA2+=(--generate-passwords)
   [ "$DRY" -eq 0 ] || PGA2+=(--dry-run)
+  [ "$SUDO_OK" = 1 ] && PGA2+=(--approve-sudo)
+  echo "+ $HERE/linux_pg.sh ${PGA2[*]:-} --srv $SRV --ws $WS --lib $SRV/lib roles"
   "$HERE/linux_pg.sh" ${PGA2[@]+"${PGA2[@]}"} --srv "$SRV" --ws "$WS" --lib "$SRV/lib" roles || die "the PostgreSQL step failed (above)"
 else
   note "step 7 skipped (PostgreSQL is off: no roles or DSNs)"
