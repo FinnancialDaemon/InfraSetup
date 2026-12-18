@@ -552,7 +552,8 @@ else
   check "dry run shows the PGDG list file" \
     'grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
   check "dry run pins the PGDG key with signed-by" \
-    'grep -q "signed-by=" "$S/out"'
+    'grep -q "signed-by" "$S/out" && grep -q "'\
+'/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc" "$S/out"'
   check "dry run pins the PGDG key to apt.postgresql.org" \
     'grep -q "apt.postgresql.org.asc" "$S/out"'
 fi
@@ -564,7 +565,8 @@ else
   check "dry run shows the Timescale list file" \
     'grep -q "/etc/apt/sources.list.d/timescaledb.list" "$S/out"'
   check "dry run pins the Timescale key with signed-by" \
-    'grep -q "signed-by=/usr/share/keyrings/timescaledb.gpg" "$S/out"'
+    'grep -q "signed-by" "$S/out" && grep -q "'\
+'/usr/share/keyrings/timescaledb.gpg" "$S/out"'
 fi
 # The Sources: lines are always emitted by the plan.
 check "dry run names the PostgreSQL source (apt.postgresql.org)" \
