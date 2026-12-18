@@ -540,31 +540,36 @@ check "dry run shows every apt step" 'grep -q "sudo apt-get update" "$S/out" && 
 # path assertions apply. The security-relevant parts (signed-by key handling,
 # the Sources: lines) are asserted where the repo step is planned, and
 # listen_addresses localhost plus shared_preload_libraries are asserted always.
+# PGDG expectations are keyed off its own host file; Timescale off its own.
 if [ -f /etc/apt/sources.list.d/pgdg.list ]; then
-  check "dry run does not re-add the PGDG key file (host already has it)" \
+  check "dry run does not re-add the PGDG key file (host has pgdg.list)" \
     '! grep -q "apt.postgresql.org.asc" "$S/out"'
-  check "dry run does not re-add the PGDG list file (host already has it)" \
+  check "dry run does not re-add the PGDG list file (host has pgdg.list)" \
     '! grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
-  check "dry run does not re-add the Timescale repo (host already has PGDG)" \
-    '! grep -q "timescaledb.list" "$S/out"'
 else
   check "dry run shows the PGDG apt key file" \
     'grep -q "apt.postgresql.org.asc" "$S/out"'
   check "dry run shows the PGDG list file" \
     'grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
-  check "dry run shows the Timescale list file" \
-    'grep -q "timescaledb.list" "$S/out"'
   check "dry run pins the PGDG key with signed-by" \
     'grep -q "signed-by=" "$S/out"'
   check "dry run pins the PGDG key to apt.postgresql.org" \
     'grep -q "apt.postgresql.org.asc" "$S/out"'
+fi
+if [ -f /etc/apt/sources.list.d/timescaledb.list ]; then
+  check "dry run does not re-add the Timescale list file (host has timescaledb.list)" \
+    '! grep -q "timescaledb.list" "$S/out"'
+else
+  check "dry run shows the Timescale list file" \
+    'grep -q "timescaledb.list" "$S/out"'
   check "dry run pins the Timescale key with signed-by" \
     'grep -q "signed-by=/usr/share/keyrings/timescaledb.gpg" "$S/out"'
-  check "dry run names the PostgreSQL source (apt.postgresql.org)" \
-    'grep -q "Sources: apt.postgresql.org" "$S/out"'
-  check "dry run names the Timescale source (packagecloud.io/timescale)" \
-    'grep -q "packagecloud.io/timescale" "$S/out"'
 fi
+# The Sources: lines are always emitted by the plan.
+check "dry run names the PostgreSQL source (apt.postgresql.org)" \
+  'grep -q "Sources: apt.postgresql.org" "$S/out"'
+check "dry run names the Timescale source (packagecloud.io/timescale)" \
+  'grep -q "packagecloud.io/timescale" "$S/out"'
 check "listen_addresses is localhost" \
   'grep -q "listen_addresses = .localhost." "$S/out"'
 check "shared_preload_libraries is set" \
