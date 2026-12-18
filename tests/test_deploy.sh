@@ -557,12 +557,12 @@ else
     'grep -q "apt.postgresql.org.asc" "$S/out"'
 fi
 if [ -f /etc/apt/sources.list.d/timescaledb.list ]; then
-  check "dry run does not re-add the Timescale list file " \
-    "(host has timescaledb.list)" \
-    '! grep -q "timescaledb.list" "$S/out"'
+  check "dry run does not re-add the Timescale list file \
+    (host has timescaledb.list)" \
+    '! grep -q "/etc/apt/sources.list.d/timescaledb.list" "$S/out"'
 else
   check "dry run shows the Timescale list file" \
-    'grep -q "timescaledb.list" "$S/out"'
+    'grep -q "/etc/apt/sources.list.d/timescaledb.list" "$S/out"'
   check "dry run pins the Timescale key with signed-by" \
     'grep -q "signed-by=/usr/share/keyrings/timescaledb.gpg" "$S/out"'
 fi
