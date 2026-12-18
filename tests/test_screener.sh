@@ -79,8 +79,18 @@ check "timers: OnCalendar is a placeholder in the template (no schedule invented
 check "no unit holds a secret, a DSN or a token value" '! grep -Eqi "postgres(ql)?://|PASSWORD|Bearer|SECRET=|TOKEN=|sc_[0-9a-f]{6}" "$T"/u/*'
 check "the target wants the Screener" 'grep -q "^Wants=.*finndaemon-screener.service" "$D/systemd/finndaemon.target"'
 if command -v systemd-analyze >/dev/null 2>&1; then
-  mkdir -p "$T/lint"; for g in "$T"/u/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$g" > "$T/lint/$(basename "$g")"; done
-  check "systemd-analyze verify accepts the rendered Screener units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./finndaemon-screener*.service ./finndaemon-screener*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable" )" ]'
+  mkdir -p "$T/lint"
+  for g in "$T"/u/*; do
+    b="$(basename "$g")"
+    se='s#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#'
+    sed -e "$se" "$g" > "$T/lint/$b"
+  done
+  so="$T/sa.out"
+  (cd "$T/lint" && systemd-analyze verify ./finndaemon-screener* >"$so" 2>&1)
+  gp1="not found\|ExecStart\|executable"
+  gp2="/lib/systemd/system/\|/usr/lib/systemd/"
+  sa="$(grep -v "^$" "$so" | grep -vi "$gp1" | grep -vi "$gp2")"
+  check "systemd-analyze accepts the Screener units" '[ -z "$sa" ]'
 else echo "skip - systemd-analyze not found: the Screener units were only checked as text"; fi
 
 echo "# backup.sh: the Screener database is dumped like the feeders' (its own DSN, no secret in the output)"

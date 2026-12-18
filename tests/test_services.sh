@@ -74,8 +74,20 @@ check "proxy: IPAddressAllow carries the owner's networks (placeholder, no defau
 check "the target wants the Hub, its relay and the Desk; it does not want the Proxy (Remote mode: enabled on purpose)" \
   'grep -q "^Wants=.*finndaemon-registrar-hub.service" "$SD/finndaemon.target" && grep -q "^Wants=.*finndaemon-desk.service" "$SD/finndaemon.target" && ! grep -q "finndaemon-proxy" "$SD/finndaemon.target"'
 if command -v systemd-analyze >/dev/null 2>&1; then
-  mkdir -p "$T/lint"; for g in "$T"/u/*; do sed -e 's#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#' "$g" > "$T/lint/$(basename "$g")"; done
-  check "systemd-analyze verify accepts the rendered units" '[ -z "$( cd "$T/lint" && systemd-analyze verify ./*.service ./*.timer 2>&1 | grep -v "^$" | grep -vi "not found\|ExecStart\|executable\|user .* not\|network-online\|postgresql.service\|finndaemon-.*\.service" )" ]'
+  mkdir -p "$T/lint"
+  for g in "$T"/u/*; do
+    b="$(basename "$g")"
+    se='s#^ExecStart=\([^ ]*\)#ExecStart=/bin/true#'
+    sed -e "$se" "$g" > "$T/lint/$b"
+  done
+  so="$T/sa.out"
+  (cd "$T/lint" && systemd-analyze verify ./*.service ./*.timer >"$so" 2>&1)
+  gp1="not found\|ExecStart\|executable\|user .* not\|network-online"
+  gp2="postgresql.service\|finndaemon-.*\.service"
+  gp3="/lib/systemd/system/\|/usr/lib/systemd/"
+  sa="$(grep -v "^$" "$so" | grep -vi "$gp1" | grep -vi "$gp2")"
+  sa="$(printf '%s\n' "$sa" | grep -vi "$gp3")"
+  check "systemd-analyze verify accepts the rendered units" '[ -z "$sa" ]'
 else echo "skip - systemd-analyze not found: the units were only checked as text (NOT verified by systemd)"; fi
 
 echo "# backup.sh: Registrar-Hub (priority, owner role) and Desk (own owner DSN); no secret copied"

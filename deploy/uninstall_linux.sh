@@ -487,7 +487,12 @@ elif [ "$DROPDB" -eq 1 ]; then
   dbs="$(created_names database)"; roles="$(created_names role)"
   drop_one() {   # drop_one database|role NAME
     local k="$1" n="$2" pre sql ex
-    case "$n" in ''|*[!a-z0-9_]*) fail "refusing to drop '$n': unexpected characters"; return ;; postgres|template0|template1|"$ADMIN") fail "refusing to drop '$n': a system or administrator name"; return ;; esac
+    case "$n" in
+      ''|*[!a-z0-9_]*)
+        fail "refusing to drop '$n': unexpected characters"; return ;;
+      postgres|template0|template1|"$ADMIN"|"$(id -un)")
+        fail "refusing to drop '$n': a system or administrator name"; return ;;
+    esac
     if [ "$k" = database ]; then pre=" $pre_db "; sql="DROP DATABASE IF EXISTS \"$n\""; else pre=" $pre_role "; sql="DROP ROLE IF EXISTS \"$n\""; fi
     case "$(echo "$pre" | tr '\n' ' ')" in *" $n "*) echo "   $k $n: pre-existing: NEVER dropped"; return ;; esac
     echo "+ psql -X -h localhost -p $PGPORTN -U $ADMIN -d postgres -c '$sql'"

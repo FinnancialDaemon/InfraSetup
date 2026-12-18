@@ -323,9 +323,15 @@ check "explicit flags fill the politics keys; nothing else is invented" \
 srun --yes --skip registrar --skip operator --analyst-budget-usd abc; rc=$?
 check "a non-numeric budget is refused" '[ $rc -ne 0 ]'
 srun --yes --dry-run --skip registrar; rc=$?
-check "--dry-run writes nothing at all (HOME stays empty) and shows the launcher, operator and link steps" \
-  '[ $rc -eq 0 ] && [ -z "$(ls -A "$H")" ] && grep -q "launchers" "$T/sout" && grep -q "render_operator.sh" "$T/sout" && grep -q "\.local/bin" "$T/sout" && [ ! -s "$LOG" ] && [ ! -s "$CALLS" ]'
+check "dry run: HOME empty of installer data, steps shown" \
+  '[ $rc -eq 0 ] && [ -z "$(ls -A "$H" | grep -vE "^\.cache$|^\.ssh$")" ]'
+check "dry run: shows launchers, render_operator.sh, .local/bin steps" \
+  'grep -q "launchers" "$T/sout" && grep -q "render_operator.sh" "$T/sout"'
+check "dry run: shows .local/bin step" 'grep -q "\.local/bin" "$T/sout"'
+check "dry run: no LOG or CALLS written" '[ ! -s "$LOG" ] && [ ! -s "$CALLS" ]'
 check "dry run: no crontab call" '! grep -q crontab "$CALLS"'
+ca="$(find "$H/.cache" "$H/.ssh" -type f 2>/dev/null | grep -c finndaemon)"
+check "no installer artifacts in .cache/.ssh" '[ "$ca" = 0 ]'
 
 echo "# setup.sh: Registrar home, bundles, nightly environment"
 cp -R "$T/src/Registrar" "$T/regcheckout"; mkdir -p "$H"

@@ -39,6 +39,8 @@ echo "sudo $*" >> "$CALLS"
 [ "${STUB_EXEC:-0}" = 1 ] || exit 0
 while [ $# -gt 0 ]; do case "$1" in -u) shift 2 ;; -H|-n|-E) shift ;; *) break ;; esac; done
 [ $# -gt 0 ] || exit 0
+# simulate root: the test tree is ours, make it writable so rm/rmdir succeed
+chmod -R u+w "$STUB_T" 2>/dev/null
 exec "$@"
 E2
 
@@ -93,14 +95,24 @@ nm() { echo "$a" | sed "s/.*$1 *['\"]\([a-z0-9_]*\)['\"].*/\1/"; }
 case "$a" in
   *"pg_database where datname = '"*) n="$(nm "datname =")"; grep -qx "$n" "$PGDB" 2>/dev/null && echo 1 ;;
   *"pg_roles where rolname = '"*) n="$(nm "rolname =")"; grep -qx "$n" "$PGROLE" 2>/dev/null && echo 1 ;;
-  *'DROP DATABASE IF EXISTS "') n="$(nm "EXISTS")"; grep -vx "$n" "$PGDB" > "$PGDB.n" 2>/dev/null; mv "$PGDB.n" "$PGDB" ;;
-  *'DROP ROLE IF EXISTS "') n="$(nm "EXISTS")"; grep -vx "$n" "$PGROLE" > "$PGROLE.n" 2>/dev/null; mv "$PGROLE.n" "$PGROLE" ;;
+  *DROP\ DATABASE*)
+    se='s/.*DROP DATABASE.*EXISTS[^a-z0-9_]*\([a-z0-9_]*\).*/\1/'
+    n="$(printf '%s' "$a" | sed "$se")"
+    [ -n "$n" ] && grep -vx "$n" "$PGDB" > "$PGDB.n" 2>/dev/null
+    mv "$PGDB.n" "$PGDB"
+    ;;
+  *DROP\ ROLE*)
+    se='s/.*DROP ROLE.*EXISTS[^a-z0-9_]*\([a-z0-9_]*\).*/\1/'
+    n="$(printf '%s' "$a" | sed "$se")"
+    [ -n "$n" ] && grep -vx "$n" "$PGROLE" > "$PGROLE.n" 2>/dev/null
+    mv "$PGROLE.n" "$PGROLE"
+    ;;
 esac
 [ -z "${PSQL_SELECT_OUT:-}" ] || case "$a" in *"select 1 from"*) echo "$PSQL_SELECT_OUT"; exit 0 ;; esac
-case "$a" in *"select 1 from"*) exit 0 ;; esac
-[ -z "${PSQL_FAIL:-}" ] || exit 1
 case "$a" in *"DROP "*) : > "$STUB_T/dropped" ;; esac
 [ -z "${PSQL_FAIL_AFTER_DROP:-}" ] || [ ! -e "$STUB_T/dropped" ] || case "$a" in *"select 1 from pg_catalog"*) exit 1 ;; esac
+case "$a" in *"select 1 from"*) exit 0 ;; esac
+[ -z "${PSQL_FAIL:-}" ] || exit 1
 exit 0
 E2
 
@@ -121,7 +133,13 @@ cat > "$T/bin/lsof" <<'E2'
 echo "lsof $*" >> "$CALLS"
 p=""
 for a in "$@"; do case "$a" in -iTCP:*) p="${a#-iTCP:}";; esac; done
-[ -n "$p" ] && case " $PORTS_DOWN " in *" $p "*) printf 'COMMAND PID USER FD TYPE\npython 4242 me 5u IPv4\n' ;; esac
+if [ -n "$p" ] && [ -f "$LSOFMAP" ]; then
+  while read -r port who pid; do
+    if [ "$port" = "$p" ]; then
+      printf 'COMMAND PID USER FD TYPE\n%s %s me 5u IPv4\n' "$who" "$pid"
+    fi
+  done < "$LSOFMAP"
+fi
 exit 0
 E2
 cat > "$T/bin/tar" <<'E2'
@@ -143,9 +161,18 @@ chmod +x "$T/bin/"*
 STUBFD='#!/bin/bash
 echo "finndaemon $*" >> "$CALLS"
 : > "$STOPLOG"
-echo "backup_snapshots=$(ls -d "$BK"/uninstall-*[0-9]Z 2>/dev/null | wc -l | tr -d " ") prefix_etc=$([ -d "$SRVP/etc" ] && echo yes || echo no)" >> "$STOPLOG"
 [ "${STUB_STOP_FAIL:-0}" != 1 ] || exit 1
-shift 4; [ "$1" = stop ] || exit 2; shift
+SRVP=""; while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix) SRVP="$2"; shift 2 ;;
+    --ws-prefix) shift 2 ;;
+    stop) shift; break ;;
+    *) shift ;;
+  esac
+done
+bs="$(ls -d "$BK"/uninstall-*[0-9]Z 2>/dev/null | wc -l | tr -d " ")"
+pe="no"; [ -d "$SRVP/etc" ] && pe=yes
+echo "backup_snapshots=$bs prefix_etc=$pe" >> "$STOPLOG"
 for s in "$@"; do f="$SRVP/var/run/$s.pid"; [ -f "$f" ] && { kill "$(head -n 1 "$f")" 2>/dev/null; rm -f "$f"; }; done'
 export BK SRVP="$SRV" STOPLOG="$T/stoplog"
 
@@ -308,7 +335,8 @@ fresh; mine="$(sleeper data)"; : > "$CALLS"; echo "$DATA_PORT NotOurs 99999" > "
 unin --backup-dir "$BK" --yes; rc=$?
 check "a listener whose pid is not in our pid files is reported NOT OURS, left running, and does not fail the run" '[ $rc -eq 0 ] && grep -q "port $DATA_PORT: held by NotOurs pid 99999: NOT OURS, left alone" "$T/out"'
 check "a port held by nothing of ours is reported as such" 'grep -q "port.*NOT OURS" "$T/out"'
-check "the stub finndaemon was asked to stop only the service of our pid file" 'grep -qx "finndaemon $SRV --prefix $SRV stop data" "$CALLS"'
+check "stub finndaemon stop called with our pid file's service" \
+  'grep -qx "finndaemon --prefix $SRV --ws-prefix $WS stop data" "$CALLS"'
 
 echo "# stop failure: our process still running"
 fresh; mine="$(sleeper data)"; : > "$CALLS"; before="$(tree)"
@@ -362,9 +390,22 @@ unin --backup-dir "$BK" --yes --drop-databases; rc=$?
 check "a name that is BOTH created and pre-existing in the receipt is never dropped (pre-existing wins)" '[ $rc -eq 0 ] && ! grep -q "DROP" "$CALLS" && grep -qx datafeeder "$PGDB"'
 
 echo "# a tampered receipt cannot drop postgres, the administrator, or a name with odd characters"
-fresh; printf '%s\npgport 45432\ndatabase postgres created\nrole %s created\nrole bad-name created\ndatabase Evil;x created\n' "$RCM" "$(id -un)" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"; : > "$CALLS"
+fresh
+rcpt="$T/tampered.receipt"
+printf '%s\npgport 45432\ndatabase postgres created\n' "$RCM" > "$rcpt"
+printf 'role %s created\n' "$(id -un)" >> "$rcpt"
+printf 'role bad-name created\ndatabase Evil;x created\n' >> "$rcpt"
+cp "$rcpt" "$SRV/etc/install.receipt"
+chmod 600 "$SRV/etc/install.receipt"
+: > "$CALLS"
 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
-check "a tampered receipt cannot drop postgres, the administrator, or a name with odd characters" '! grep -q "DROP" "$CALLS"'
+tname="a tampered receipt cannot drop postgres, the administrator"
+tname="$tname, or a name with odd characters"
+check "$tname" '! grep -q "DROP" "$CALLS"'
+check "tampered receipt: postgres refused as system/administrator name" \
+  'grep -q "refusing to drop.*postgres.*system or administrator" "$T/out"'
+check "tampered receipt: bad-name and Evil;x never reach a DROP" \
+  '! grep -q "bad-name.*DROP\|Evil.*DROP" "$CALLS"'
 
 echo "# without --drop-databases the receipt is only reported"
 fresh; : > "$CALLS"
@@ -382,29 +423,33 @@ rm -f "$SRV/etc/install.receipt"; ln -sf "$T/elsewhere-receipt" "$SRV/etc/instal
 unin --backup-dir "$BK" --yes; rc=$?
 check "a symlinked receipt without --drop-databases is reported NOT TRUSTED but the run succeeds" '[ $rc -eq 0 ] && grep -q "NOT TRUSTED.*symbolic link" "$T/out"'
 
+fresh
 # missing format marker (first build receipt)
 printf '# old\npgport 45432\ndatabase fd_created created\nrole fd_created created\n' > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"
 unin --backup-dir "$BK" --yes; rc=$?
 check "a receipt without the format-2 marker is NOT TRUSTED" '[ $rc -eq 0 ] && grep -q "NOT TRUSTED.*receipt-format 2" "$T/out"'
 
+fresh
 # wrong PGPORT
 printf '# receipt\n%s\npgport 45432\ndatabase fd_created created\ndatabase fd_created_test created\nrole fd_created created\n' "$RCM" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"
 PGPORT=45433 unin --backup-dir "$BK" --yes; rc=$?
-check "a PGPORT in the environment that differs from the receipt port is NOT TRUSTED" '[ $rc -eq 0 ] && grep -q "PGPORT=45433.*differs" "$T/out"'
+check "a PGPORT differing from the receipt port is NOT TRUSTED" \
+  '[ $rc -eq 0 ] && grep -q "PGPORT=45433 is set" "$T/out"'
 
 # --receipt with *.UNTRUSTED is refused
 unin --backup-dir "$BK" --yes --drop-databases --receipt "$SRV/etc/install.receipt.UNTRUSTED"; rc=$?
 check "--receipt with a *.UNTRUSTED file is refused" '[ $rc -eq 2 ] && grep -q "UNTRUSTED.*never accepted" "$T/out"'
 
 # --receipt with a trusted receipt from backup (after prefix is gone)
-fresh; rm -rf "$OPT/FinnDaemon-2.0"; rm -rf "$SRV"; : > "$CALLS"
+fresh; rm -rf "$OPT/FinnDaemon-2.0"; : > "$CALLS"
 : > "$T/dropped"
 unin --backup-dir "$BK" --yes >/dev/null 2>&1; snap="$(ls -d "$BK"/uninstall-*Z | head -n 1)"
+rm -rf "$SRV"
 unin --backup-dir "$BK" --yes --drop-databases --receipt "$snap/install.receipt"; rc=$?
 check "--receipt from backup after prefix is gone: dumps before dropping, exit 0" '[ $rc -eq 0 ] && [ ! -e "$SRV" ] && grep -q "^pg_dump" "$CALLS" && grep -q "DROP DATABASE" "$CALLS"'
 
 echo "# U13: verification of a drop"
-fresh; : > "$CALLS"; : > "$T/dropped"
+fresh; : > "$CALLS"; rm -f "$T/dropped"
 PSQL_FAIL_AFTER_DROP=1 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
 check "U13: a database that cannot be asked after the drop is NOT reported as dropped (verified); exit 1" '[ $rc -eq 1 ] && ! grep -q "dropped (verified)" "$T/out" && grep -q "could not verify the drop" "$T/out"'
 
@@ -436,6 +481,7 @@ check "source guards: the removal function refuses an empty variable, root, a re
   'for k in "empty or root path refused" "refusing relative path" "it is not one of the two prefixes" "not a real directory" "no share/VERSION"; do grep -qF "$k" "$UD/uninstall_linux.sh" || exit 1; done; grep -q "^set -u" "$UD/uninstall_linux.sh"'
 
 echo "# the install receipt: format 2 marker and pgport line"
+fresh
 R="$SRV/etc/install.receipt"
 check "the receipt file has the format-2 marker and a pgport line" 'grep -q "^# receipt-format 2:" "$R" && grep -q "^pgport 45432$" "$R"'
 

@@ -81,7 +81,8 @@ p=""; for a in "$@"; do [ "$p" = "-o" ] && : > "$a"; p="$a"; done; exit 0
 E
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/dpkg"   # every package "installed": the PGDG repository steps (outside the temp dir) are not planned
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/visudo"; printf '#!/bin/sh\nexit 0\n' > "$T/bin/pg_isready"
-printf '#!/bin/sh\nexec python3 "$@"\n' > "$T/bin/python3.12"
+PY12="/home/example/.local/bin/python3.12"
+printf '#!/bin/sh\nexec %s "$@"\n' "$PY12" > "$T/bin/python3.12"
 chmod +x "$T/bin/"*
 printf 'ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n' > "$T/os-release"
 export DATAFEEDER_URL="$T/src/DataFeeder" NEWSFEEDER_URL="$T/src/NewsFeeder" EVENTHUB_URL="$T/src/EventHub" ANALYSTS_URL="$T/src/Analysts" REGISTRAR_URL="$T/src/Registrar" \
@@ -123,8 +124,12 @@ lin --mode A --yes --dry-run --backup-dir "$BK" --include desk --include operato
 check "mode A dry run succeeds and runs nothing (no sudo call, no clone, no script)" '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && [ ! -e "$P" ] && [ ! -e "$LINK" ]'
 check "the prefix is /opt/FinnDaemon-<version> and the symlink /opt/FinnDaemon (here under the test root), shown with ln -sfn" \
   'grep -q "prefix: $P" "$T/out" && grep -q "ln -sfn $P $LINK" "$T/out"'
-check "the three users are created: finndaemon, finndaemon-desk and finndaemon-sysop (system, no login shell)" \
-  'for u in finndaemon finndaemon-desk finndaemon-sysop; do grep -Eq "useradd --system.* $u( |$)" "$T/out" || exit 1; done; grep -q "nologin" "$T/out"'
+found=1
+for u in finndaemon finndaemon-desk finndaemon-sysop; do
+  grep -Eq "useradd --system.* $u( |$)" "$T/out" || found=0
+done
+check "the three users are created (system, no login shell)" \
+  '[ "$found" = 1 ] && grep -q "nologin" "$T/out"'
 check "ownership matrix of 4.10 (approved 2026-12-07): etc root:finndaemon 751, etc/secrets 710, desk secrets finndaemon-desk 700, desk-intake finndaemon 710" \
   'grep -q "install -d -m 751 -o root -g finndaemon $P/etc$" "$T/out" && grep -q "install -d -m 710 -o finndaemon -g finndaemon $P/etc/secrets/desk-intake$" "$T/out" && grep -q "install -d -m 710 -o root -g finndaemon $P/etc/secrets$" "$T/out" && grep -q "install -d -m 700 -o finndaemon-desk -g finndaemon-desk $P/etc/secrets/desk$" "$T/out" && grep -q "install -d -m 710 -o finndaemon -g finndaemon $P/etc/secrets/datafeeder$" "$T/out"'
 check "ownership matrix: bin lib share are root:root and read-only to the three users (sealed at the end)" \
