@@ -557,7 +557,8 @@ else
     'grep -q "apt.postgresql.org.asc" "$S/out"'
 fi
 if [ -f /etc/apt/sources.list.d/timescaledb.list ]; then
-  check "dry run does not re-add the Timescale list file (host has timescaledb.list)" \
+  check "dry run does not re-add the Timescale list file \
+  (host has timescaledb.list)" \
     '! grep -q "timescaledb.list" "$S/out"'
 else
   check "dry run shows the Timescale list file" \
