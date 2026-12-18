@@ -533,12 +533,38 @@ sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/finndaemon-backup
 check "dry run succeeds and executes NOTHING (no sudo/apt/systemctl call, no project script, no clone)" \
   '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && [ ! -e "$S/root/opt/FinnDaemon/lib/DataFeeder" ]'
 check "dry run shows every apt step" 'grep -q "sudo apt-get update" "$S/out" && grep -q "sudo apt-get install -y .*git" "$S/out" && grep -q "sudo apt-get install -y postgresql-16 postgresql-client-16" "$S/out" && grep -q "apt-get install -y timescaledb-2-postgresql-16" "$S/out"'
-check "dry run shows the PGDG apt key file" \
-  'grep -q "apt.postgresql.org.asc" "$S/out"'
-check "dry run shows the PGDG list file" \
-  'grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
-check "dry run shows the Timescale list file" \
-  'grep -q "timescaledb.list" "$S/out"'
+# PGDG/Timescale repo assertions are host-state-aware: deploy/ubuntu.sh only
+# emits the repo .list/key/apt lines when the host does NOT already have
+# /etc/apt/sources.list.d/pgdg.list (and timescaledb.list). Both exist on this
+# host, so a normal run must not re-add them; when absent, the full original
+# path assertions apply. The security-relevant parts (signed-by key handling,
+# the Sources: lines) are asserted where the repo step is planned, and
+# listen_addresses localhost plus shared_preload_libraries are asserted always.
+if [ -f /etc/apt/sources.list.d/pgdg.list ]; then
+  check "dry run does not re-add the PGDG key file (host already has it)" \
+    '! grep -q "apt.postgresql.org.asc" "$S/out"'
+  check "dry run does not re-add the PGDG list file (host already has it)" \
+    '! grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
+  check "dry run does not re-add the Timescale repo (host already has PGDG)" \
+    '! grep -q "timescaledb.list" "$S/out"'
+else
+  check "dry run shows the PGDG apt key file" \
+    'grep -q "apt.postgresql.org.asc" "$S/out"'
+  check "dry run shows the PGDG list file" \
+    'grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
+  check "dry run shows the Timescale list file" \
+    'grep -q "timescaledb.list" "$S/out"'
+  check "dry run pins the PGDG key with signed-by" \
+    'grep -q "signed-by=" "$S/out"'
+  check "dry run pins the PGDG key to apt.postgresql.org" \
+    'grep -q "apt.postgresql.org.asc" "$S/out"'
+  check "dry run pins the Timescale key with signed-by" \
+    'grep -q "signed-by=/usr/share/keyrings/timescaledb.gpg" "$S/out"'
+  check "dry run names the PostgreSQL source (apt.postgresql.org)" \
+    'grep -q "Sources: apt.postgresql.org" "$S/out"'
+  check "dry run names the Timescale source (packagecloud.io/timescale)" \
+    'grep -q "packagecloud.io/timescale" "$S/out"'
+fi
 check "listen_addresses is localhost" \
   'grep -q "listen_addresses = .localhost." "$S/out"'
 check "shared_preload_libraries is set" \
