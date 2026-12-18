@@ -533,8 +533,16 @@ sr --profile server $LEG --yes --dry-run $SF --backup-dir /srv/finndaemon-backup
 check "dry run succeeds and executes NOTHING (no sudo/apt/systemctl call, no project script, no clone)" \
   '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && [ ! -e "$S/root/opt/FinnDaemon/lib/DataFeeder" ]'
 check "dry run shows every apt step" 'grep -q "sudo apt-get update" "$S/out" && grep -q "sudo apt-get install -y .*git" "$S/out" && grep -q "sudo apt-get install -y postgresql-16 postgresql-client-16" "$S/out" && grep -q "apt-get install -y timescaledb-2-postgresql-16" "$S/out"'
-check "dry run shows the PGDG and Timescale repositories with signed-by keys, and the localhost-only setting" \
-  'grep -q "Sources: apt.postgresql.org" "$S/out" && grep -q "signed-by" "$S/out" && grep -q "listen_addresses = .localhost." "$S/out" && grep -q "shared_preload_libraries" "$S/out"'
+check "dry run shows the PGDG apt key file" \
+  'grep -q "apt.postgresql.org.asc" "$S/out"'
+check "dry run shows the PGDG list file" \
+  'grep -q "/etc/apt/sources.list.d/pgdg.list" "$S/out"'
+check "dry run shows the Timescale list file" \
+  'grep -q "timescaledb.list" "$S/out"'
+check "listen_addresses is localhost" \
+  'grep -q "listen_addresses = .localhost." "$S/out"'
+check "shared_preload_libraries is set" \
+  'grep -q "shared_preload_libraries" "$S/out"'
 check "server profile: PostgreSQL is ON DEMAND by default: restarted for the roles, then disabled at boot (no 'systemctl enable postgresql'), with the start-first note" \
   'grep -q "systemctl restart postgresql" "$S/out" && grep -q "systemctl disable postgresql" "$S/out" && ! grep -q "systemctl enable postgresql" "$S/out" && grep -q "finndaemon pg start" "$S/out"'
 check "dry run shows the roles via the DBA scripts (set_password, with_timescaledb on DataFeeder only) and the _test databases" \

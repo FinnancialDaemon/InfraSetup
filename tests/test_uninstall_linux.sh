@@ -95,8 +95,18 @@ nm() { echo "$a" | sed "s/.*$1 *['\"]\([a-z0-9_]*\)['\"].*/\1/"; }
 case "$a" in
   *"pg_database where datname = '"*) n="$(nm "datname =")"; grep -qx "$n" "$PGDB" 2>/dev/null && echo 1 ;;
   *"pg_roles where rolname = '"*) n="$(nm "rolname =")"; grep -qx "$n" "$PGROLE" 2>/dev/null && echo 1 ;;
-  *DROP\ DATABASE*) n="$(printf '%s' "$a" | sed 's/.*DROP DATABASE.*EXISTS[^a-z0-9_]*\([a-z0-9_]*\).*/\1/')"; [ -n "$n" ] && grep -vx "$n" "$PGDB" > "$PGDB.n" 2>/dev/null && mv "$PGDB.n" "$PGDB" ;;
-  *DROP\ ROLE*) n="$(printf '%s' "$a" | sed 's/.*DROP ROLE.*EXISTS[^a-z0-9_]*\([a-z0-9_]*\).*/\1/')"; [ -n "$n" ] && grep -vx "$n" "$PGROLE" > "$PGROLE.n" 2>/dev/null && mv "$PGROLE.n" "$PGROLE" ;;
+  *DROP\ DATABASE*)
+    se='s/.*DROP DATABASE.*EXISTS[^a-z0-9_]*\([a-z0-9_]*\).*/\1/'
+    n="$(printf '%s' "$a" | sed "$se")"
+    [ -n "$n" ] && grep -vx "$n" "$PGDB" > "$PGDB.n" 2>/dev/null
+    mv "$PGDB.n" "$PGDB"
+    ;;
+  *DROP\ ROLE*)
+    se='s/.*DROP ROLE.*EXISTS[^a-z0-9_]*\([a-z0-9_]*\).*/\1/'
+    n="$(printf '%s' "$a" | sed "$se")"
+    [ -n "$n" ] && grep -vx "$n" "$PGROLE" > "$PGROLE.n" 2>/dev/null
+    mv "$PGROLE.n" "$PGROLE"
+    ;;
 esac
 [ -z "${PSQL_SELECT_OUT:-}" ] || case "$a" in *"select 1 from"*) echo "$PSQL_SELECT_OUT"; exit 0 ;; esac
 case "$a" in *"DROP "*) : > "$STUB_T/dropped" ;; esac
@@ -125,7 +135,9 @@ p=""
 for a in "$@"; do case "$a" in -iTCP:*) p="${a#-iTCP:}";; esac; done
 if [ -n "$p" ] && [ -f "$LSOFMAP" ]; then
   while read -r port who pid; do
-    [ "$port" = "$p" ] && printf 'COMMAND PID USER FD TYPE\n%s %s me 5u IPv4\n' "$who" "$pid"
+    if [ "$port" = "$p" ]; then
+      printf 'COMMAND PID USER FD TYPE\n%s %s me 5u IPv4\n' "$who" "$pid"
+    fi
   done < "$LSOFMAP"
 fi
 exit 0
@@ -150,8 +162,17 @@ STUBFD='#!/bin/bash
 echo "finndaemon $*" >> "$CALLS"
 : > "$STOPLOG"
 [ "${STUB_STOP_FAIL:-0}" != 1 ] || exit 1
-SRVP=""; while [ $# -gt 0 ]; do case "$1" in --prefix) SRVP="$2"; shift 2 ;; --ws-prefix) shift 2 ;; stop) shift; break ;; *) shift ;; esac; done
-echo "backup_snapshots=$(ls -d "$BK"/uninstall-*[0-9]Z 2>/dev/null | wc -l | tr -d " ") prefix_etc=$([ -d "$SRVP/etc" ] && echo yes || echo no)" >> "$STOPLOG"
+SRVP=""; while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix) SRVP="$2"; shift 2 ;;
+    --ws-prefix) shift 2 ;;
+    stop) shift; break ;;
+    *) shift ;;
+  esac
+done
+bs="$(ls -d "$BK"/uninstall-*[0-9]Z 2>/dev/null | wc -l | tr -d " ")"
+pe="no"; [ -d "$SRVP/etc" ] && pe=yes
+echo "backup_snapshots=$bs prefix_etc=$pe" >> "$STOPLOG"
 for s in "$@"; do f="$SRVP/var/run/$s.pid"; [ -f "$f" ] && { kill "$(head -n 1 "$f")" 2>/dev/null; rm -f "$f"; }; done'
 export BK SRVP="$SRV" STOPLOG="$T/stoplog"
 
@@ -314,7 +335,8 @@ fresh; mine="$(sleeper data)"; : > "$CALLS"; echo "$DATA_PORT NotOurs 99999" > "
 unin --backup-dir "$BK" --yes; rc=$?
 check "a listener whose pid is not in our pid files is reported NOT OURS, left running, and does not fail the run" '[ $rc -eq 0 ] && grep -q "port $DATA_PORT: held by NotOurs pid 99999: NOT OURS, left alone" "$T/out"'
 check "a port held by nothing of ours is reported as such" 'grep -q "port.*NOT OURS" "$T/out"'
-check "the stub finndaemon was asked to stop only the service of our pid file" 'grep -qx "finndaemon --prefix $SRV --ws-prefix $WS stop data" "$CALLS"'
+check "stub finndaemon stop called with our pid file's service" \
+  'grep -qx "finndaemon --prefix $SRV --ws-prefix $WS stop data" "$CALLS"'
 
 echo "# stop failure: our process still running"
 fresh; mine="$(sleeper data)"; : > "$CALLS"; before="$(tree)"
@@ -367,10 +389,23 @@ fresh; printf '%s\npgport 45432\ndatabase datafeeder created\ndatabase datafeede
 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
 check "a name that is BOTH created and pre-existing in the receipt is never dropped (pre-existing wins)" '[ $rc -eq 0 ] && ! grep -q "DROP" "$CALLS" && grep -qx datafeeder "$PGDB"'
 
-echo "# a tampered receipt cannot drop postgres, or a name with odd characters"
-fresh; printf '%s\npgport 45432\ndatabase postgres created\nrole bad-name created\ndatabase Evil;x created\n' "$RCM" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"; : > "$CALLS"
+echo "# a tampered receipt cannot drop postgres, the administrator, or a name with odd characters"
+fresh
+rcpt="$T/tampered.receipt"
+printf '%s\npgport 45432\ndatabase postgres created\n' "$RCM" > "$rcpt"
+printf 'role %s created\n' "$(id -un)" >> "$rcpt"
+printf 'role bad-name created\ndatabase Evil;x created\n' >> "$rcpt"
+cp "$rcpt" "$SRV/etc/install.receipt"
+chmod 600 "$SRV/etc/install.receipt"
+: > "$CALLS"
 unin --backup-dir "$BK" --yes --drop-databases; rc=$?
-check "a tampered receipt cannot drop postgres, or a name with odd characters" '! grep -q "DROP" "$CALLS"'
+tname="a tampered receipt cannot drop postgres, the administrator"
+tname="$tname, or a name with odd characters"
+check "$tname" '! grep -q "DROP" "$CALLS"'
+check "tampered receipt: postgres refused as system/administrator name" \
+  'grep -q "refusing to drop.*postgres.*system or administrator" "$T/out"'
+check "tampered receipt: bad-name and Evil;x never reach a DROP" \
+  '! grep -q "bad-name.*DROP\|Evil.*DROP" "$CALLS"'
 
 echo "# without --drop-databases the receipt is only reported"
 fresh; : > "$CALLS"
@@ -398,7 +433,8 @@ fresh
 # wrong PGPORT
 printf '# receipt\n%s\npgport 45432\ndatabase fd_created created\ndatabase fd_created_test created\nrole fd_created created\n' "$RCM" > "$SRV/etc/install.receipt"; chmod 600 "$SRV/etc/install.receipt"
 PGPORT=45433 unin --backup-dir "$BK" --yes; rc=$?
-check "a PGPORT in the environment that differs from the receipt port is NOT TRUSTED" '[ $rc -eq 0 ] && grep -q "PGPORT=45433 is set" "$T/out"'
+check "a PGPORT differing from the receipt port is NOT TRUSTED" \
+  '[ $rc -eq 0 ] && grep -q "PGPORT=45433 is set" "$T/out"'
 
 # --receipt with *.UNTRUSTED is refused
 unin --backup-dir "$BK" --yes --drop-databases --receipt "$SRV/etc/install.receipt.UNTRUSTED"; rc=$?
