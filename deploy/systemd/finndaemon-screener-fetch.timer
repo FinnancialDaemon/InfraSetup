@@ -1,0 +1,10 @@
+[Unit]
+Description=FinnancialDaemon Screener ticker-fetch schedule (default D73, 2026-12-20)
+
+[Timer]
+# Owner-approved default; override with --screener-fetch-calendar EXPR ("none" = no timer).
+OnCalendar=@SCREENER_FETCH_CALENDAR@
+Persistent=false
+
+[Install]
+WantedBy=timers.target

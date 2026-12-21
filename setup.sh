@@ -140,8 +140,11 @@ Ubuntu WSL 24.04 (docs/wsl_ubuntu24.md) and the Ubuntu server (22.04/24.04; see 
                         WARNING: the command shows in the process list while this script runs. The folder etc/secrets/backup (700) is always made and the
                         installer NEVER creates offbox.cmd without this flag: you can write that file yourself, it is the default of FINNDAEMON_OFFBOX_CMD_FILE
   --scan-calendar EXPR  systemd OnCalendar for `analysts waker scan` (no default; empty = no scan timer)
-  --screener-run-calendar EXPR | --screener-grade-calendar EXPR | --screener-drop-calendar EXPR
-                        systemd OnCalendar of the Screener's run, grade and drop jobs (no defaults: no calendar, no timer; needs --include screener)
+  --screener-run-calendar EXPR | --screener-grade-calendar EXPR | --screener-drop-calendar EXPR | --screener-fetch-calendar EXPR
+                        systemd OnCalendar of the Screener's run, grade, drop and ticker-fetch jobs. Defaults (D73, 2026-12-20):
+                        run "Mon..Fri 17:30 America/New_York", grade "Mon..Fri 17:45 America/New_York",
+                        drop "Mon..Fri *-*-* *:0/30 America/New_York", fetch "hourly". Pass an empty EXPR ("") to skip a timer.
+                        On hosts without systemd the same four jobs are installed as cron lines (see deploy/stack.sh).
   --predictor-train-calendar EXPR | --predictor-score-calendar EXPR
                         systemd OnCalendar of the Predictor's train and score jobs (Linux, no defaults: no calendar, no timer; needs --include predictor;
                         on macOS use --calendar predictor-train=EXPR / predictor-score=EXPR in mode C)
@@ -205,7 +208,8 @@ FEEDER_INSTANCE=""; FI="default"; FI_FLAG=(); OPERATE=0; USE_FD=0; NO_CHECK=0; O
 GROUP_UNIVERSE=""; RG_HOME_OPT=""; RG_HOME=""; DF_SYMBOLS=""; HIST_DAYS=3300; BENCH="SPY"; SEED_EX=0; FIRST_RUN=0
 DF_PORT=8703; HIST_DOMAIN="cdn-api.cboe.com"; HIST_PROVIDER="cboe"; HIST_INTERVAL=86400
 SKIP_DF=0; SKIP_NF=0; SKIP_EH=0; SKIP_TR=0; SKIP_AN=0; SKIP_RG=0; SKIP_SC=1   # the Screener is opt-in: --include screener
-SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""; PR_TRAIN_CAL=""; PR_SCORE_CAL=""; WS_CALS=""; MIN_DISK_GB=""; HAVE_MD=0; PG_PERSONAL=0; TOKEN_TTL=""
+SC_RUN_CAL=""; SC_GRADE_CAL=""; SC_DROP_CAL=""; SC_FETCH_CAL=""; SC_CAL_GIVEN=""
+PR_TRAIN_CAL=""; PR_SCORE_CAL=""; WS_CALS=""; MIN_DISK_GB=""; HAVE_MD=0; PG_PERSONAL=0; TOKEN_TTL=""
 SKIP_S11=1; SYSOP_USER="finndaemon-sysop"   # the Server Operator (S11) is opt-in: --include operator (inactive until the owner supplies a credential and a budget)
 SKIP_HB=1; SKIP_DK=1; SKIP_PX=1   # Registrar-Hub, Desk and Proxy are opt-in: --include hub|desk|proxy
 HB_ING_CAL=""; HB_TRK_CAL=""; DK_RUN_CAL=""; PX_NETS=""; PG_DB_HB="registrar_hub"; DESK_USER="finndaemon-desk"
@@ -321,9 +325,10 @@ while [ $# -gt 0 ]; do
     --scan-calendar) need "$@"; SCAN_CAL="$2"; shift ;;
     --token-ttl) need "$@"; TOKEN_TTL="$2"; "$DEPLOY_DIR/tokenttl.sh" validate "$TOKEN_TTL" || exit 2; shift ;;
     --token-check-days) need "$@"; TOKEN_DAYS="$2"; shift ;;
-    --screener-run-calendar) need "$@"; SC_RUN_CAL="$2"; shift ;;
-    --screener-grade-calendar) need "$@"; SC_GRADE_CAL="$2"; shift ;;
-    --screener-drop-calendar) need "$@"; SC_DROP_CAL="$2"; shift ;;
+    --screener-run-calendar) need "$@"; SC_RUN_CAL="$2"; SC_CAL_GIVEN="$SC_CAL_GIVEN run"; shift ;;
+    --screener-grade-calendar) need "$@"; SC_GRADE_CAL="$2"; SC_CAL_GIVEN="$SC_CAL_GIVEN grade"; shift ;;
+    --screener-drop-calendar) need "$@"; SC_DROP_CAL="$2"; SC_CAL_GIVEN="$SC_CAL_GIVEN drop"; shift ;;
+    --screener-fetch-calendar) need "$@"; SC_FETCH_CAL="$2"; SC_CAL_GIVEN="$SC_CAL_GIVEN fetch"; shift ;;
     --pg-db-screener) need "$@"; PG_DB_SC="$2"; shift ;;
     --predictor-train-calendar) need "$@"; PR_TRAIN_CAL="$2"; shift ;;
     --predictor-score-calendar) need "$@"; PR_SCORE_CAL="$2"; shift ;;
@@ -447,6 +452,12 @@ if [ -n "$DAILY_CRON" ]; then
     || die "--daily-cron takes a crontab time spec: five fields (MIN HOUR DOM MON DOW; digits and * / , - only) or @daily, @weekly...; got '$DAILY_CRON'"
 fi
 [ "$SKIP_AN" -eq 1 ] || [ -z "$AN_HOME_OPT" ] || [ "$SERVER" = 0 ] || die "--analysts-home is not for the server path (its data is under the data home)"
+# D73 (2026-12-20): the Screener job schedules have owner-approved defaults (DECISIONS.md 73) applied
+# only when the owner did not pass the flag; the literal "none" installs no timer for that job.
+SC_RUN_CAL="${SC_RUN_CAL:-Mon..Fri 17:30 America/New_York}"
+SC_GRADE_CAL="${SC_GRADE_CAL:-Mon..Fri 17:45 America/New_York}"
+SC_DROP_CAL="${SC_DROP_CAL:-Mon..Fri *-*-* *:0/30 America/New_York}"
+SC_FETCH_CAL="${SC_FETCH_CAL:-hourly}"
 # the server profile is a bundle the person chose by name; each piece is still shown in the plan and asked about before sudo
 if [ "$PROFILE" = server ]; then
   SERVER=1; SYSTEMD=1; VERIFY_END=1; START=1; TSDB=1; REGMCP=0
@@ -466,7 +477,7 @@ if [ "$PROFILE" = server ]; then
     case " $INCLUDES " in *" $p "*) ;; *) case "$p" in analysts) SKIP_AN=1 ;; registrar) SKIP_RG=1 ;; trading) SKIP_TR=1 ;; esac ;; esac
   done
   [ "$SKIP_RG" = 0 ] || IP_RG_WHY="not part of the Server profile (a Workstation component, W7); --include registrar adds it"
-  [ "$SKIP_SC" = 1 ] && [ -n "$SC_RUN_CAL$SC_GRADE_CAL$SC_DROP_CAL" ] && die "--screener-*-calendar needs --include screener"
+  [ "$SKIP_SC" = 1 ] && [ -n "$SC_CAL_GIVEN" ] && die "--screener-*-calendar needs --include screener"
   [ "$SKIP_AN" = 1 ] && [ -n "$SCAN_CAL" ] && die "--scan-calendar requests the Analysts' daily scan: the Analysts are a Workstation component, not in the Server profile (add --include analysts)"
 fi
 [ "$PROFILE" = server ] || case " $INCLUDES " in *" hub "*|*" desk "*|*" proxy "*|*" operator "*|*" predictor "*) die "--include hub, desk, proxy, operator and predictor are for --mode A (--profile server) only (Server components)" ;; esac
@@ -541,8 +552,8 @@ case "$HIST_DAYS" in ''|*[!0-9]*) die "--history-days takes a number of days" ;;
 DF_SYMBOLS="$(printf '%s' "$DF_SYMBOLS" | tr -s ' ' | sed 's/^ //; s/ $//')"
 for v in $DF_SYMBOLS "$BENCH"; do printf '%s' "$v" | grep -qE '^[A-Z0-9^_][A-Z0-9.^_-]{0,14}$' || die "--symbols/--benchmark: a ticker (letters, digits, . ^ -); got '$v'"; done
 [ -z "$FEEDER_INSTANCE" ] || printf '%s' "$FEEDER_INSTANCE" | grep -qE '^[a-z][a-z0-9_-]{0,19}$' || die "--feeder-instance: a lowercase letter, then letters, digits, - or _ (at most 20)"
-for v in "$BACKUP_CAL" "$SCAN_CAL" "$SC_RUN_CAL" "$SC_GRADE_CAL" "$SC_DROP_CAL" "$HB_ING_CAL" "$HB_TRK_CAL" "$DK_RUN_CAL" "$PR_TRAIN_CAL" "$PR_SCORE_CAL"; do
-  [ -z "$v" ] || printf '%s' "$v" | grep -qE '^[-A-Za-z0-9 :*,./~]*$' || die "calendar expressions: letters, digits, space and : * , . / ~ - only"
+for v in "$BACKUP_CAL" "$SCAN_CAL" "$SC_RUN_CAL" "$SC_GRADE_CAL" "$SC_DROP_CAL" "$SC_FETCH_CAL" "$HB_ING_CAL" "$HB_TRK_CAL" "$DK_RUN_CAL" "$PR_TRAIN_CAL" "$PR_SCORE_CAL"; do
+  [ -z "$v" ] || [ "$v" = none ] || printf '%s' "$v" | grep -qE '^[-A-Za-z0-9 :*,./_~]*$' || die "calendar expressions: letters, digits, space and : * , . / _ ~ - only (or 'none')"
 done
 case "$TOKEN_DAYS" in ''|*[!0-9]*) [ -z "$TOKEN_DAYS" ] || die "--token-check-days takes a number" ;; esac
 case "$BACKUP_DIR" in ''|/*) ;; *) die "--backup-dir must be an absolute path" ;; esac

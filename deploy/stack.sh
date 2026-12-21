@@ -320,6 +320,51 @@ install_cron() {
   wsl_cron_caveat
 }
 
+# --- the Screener jobs: cron lines on hosts without systemd (D73, 2026-12-20) --------------------------------------------------------------
+# Defaults are the owner-approved values recorded in DECISIONS.md 73; the SC_CRON_*
+# environment variables override them. On systemd hosts the same jobs are the
+# finndaemon-screener-*.timer units rendered by ubuntu.sh (SC_*_CAL defaults there).
+install_screener_cron() {
+  step "Screener jobs (cron lines tagged finndaemon:screener-*)"
+  local fh="${FINNDAEMON_HOME:-$FD_HOME}" code="${FINNDAEMON_CODE_DIR:-$HOME/FinnancialDaemon}" inst="${FEEDER_INSTANCE:-$INSTANCE:-paper}"
+  local sc="$code/Screener/.venv/bin/screener" fetch="$DEPLOY_DIR/ticker_fetch.sh"
+  if [ ! -x "$sc" ]; then note "no Screener checkout at $code/Screener: no screener cron lines"; return 0; fi
+  cron_available || { note "crontab was not found: no screener cron lines (install cron, or use the systemd timers)"; return 0; }
+  cron_path_ok "$fh/screener"
+  local cur="$WORK/cron.cur" new="$WORK/cron.new" line
+  local -A job=(
+    [run]="${SC_CRON_RUN:-0 18 * * 1-5}|'$sc' --home '$fh/screener' --instance $inst run"
+    [grade]="${SC_CRON_GRADE:-30 18 * * 1-5}|'$sc' --home '$fh/screener' --instance $inst grade"
+    [drop]="${SC_CRON_DROP:-*/30 9-17 * * 1-5}|'$sc' --home '$fh/screener' --instance $inst drop"
+    [fetch]="${SC_CRON_FETCH:-0 * * * *}|'$fetch' --home '$fh' --code-dir '$code' --instance $inst"
+  )
+  cron_read "$cur"
+  : > "$new"
+  local j
+  for j in run grade drop fetch; do
+    line="${job[$j]%%|*} ${job[$j]#*|}  # finndaemon:screener-$j"
+    if grep -qxF -- "$line" "$cur"; then
+      note "screener-$j: line already there (no change)"
+    else
+      if [ -s "$new" ] && [ -n "$(tail -c 1 "$new")" ]; then printf '\n' >> "$new"; fi
+      printf '%s\n' "$line" >> "$new"
+      note "screener-$j: $line"
+    fi
+  done
+  if [ -s "$new" ]; then
+    if [ "$DRY" -eq 1 ]; then echo "+ crontab: (dry run) the lines above would be appended; every other line kept byte for byte"
+    else
+      grep -vF -- "findaemon:screener-" "$cur" > "$WORK/cron.keep" || [ $? -eq 1 ]
+      cat "$WORK/cron.keep" "$new" > "$WORK/cron.all"
+      [ -s "$WORK/cron.all" ] && [ -n "$(tail -c 1 "$WORK/cron.all")" ] && printf '\n' >> "$WORK/cron.all"
+      crontab - < "$WORK/cron.all" || die "crontab refused the new table; nothing was changed"
+      note "cron: screener lines installed (tag finndaemon:screener-*; removed by re-running setup or by hand)"
+    fi
+  fi
+  cron_ensure_running
+  wsl_cron_caveat
+}
+
 # --- the waker: started only when the person has configured it ------------------------------------------------------------------------------
 waker_is_configured() {   # waker_is_configured ANALYSTS_BIN HOME : true when a launcher and at least one rule exist (read-only status)
   local out pre=()
@@ -373,5 +418,6 @@ stack_install() {
   install_links
   if [ "$SKIP_OP" -eq 0 ]; then install_operator; fi
   install_cron
+  install_screener_cron
   politics_print
 }

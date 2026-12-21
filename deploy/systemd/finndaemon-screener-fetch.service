@@ -1,0 +1,24 @@
+[Unit]
+Description=FinnancialDaemon Screener job `ticker-fetch` (fetch bars+news for pending ticker requests)
+After=network-online.target postgresql.service findaemon-datafeeder.service findaemon-newsfeeder.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+Environment=FINDAEMON_HOME=@FINNDAEMON_HOME@
+Environment=FINNDAEMON_CODE_DIR=@CODE_DIR@
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=@CODE_DIR@/InfraSetup/deploy/ticker_fetch.sh --home @FINNDAEMON_HOME@ --code-dir @CODE_DIR@
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=findaemon-screener-fetch
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=@FINNDAEMON_HOME@
+ProtectHome=yes
+UMask=0077
+IPAddressDeny=any
+IPAddressAllow=localhost

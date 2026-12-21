@@ -98,8 +98,11 @@ srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include analysts 
 check "server --include re-adds the old bundle parts the person names, and says it is outside design.md 4.3" \
   '[ $rc -eq 0 ] && for p in Analysts Registrar agentic_trading; do grep -q "git clone .*/$p" "$T/out" || exit 1; done; grep -qi "not part of the Server profile" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include screener --screener-run-calendar 'Mon..Fri *-*-* 22:00:00'; rc=$?
-check "server --include screener: clone, role script, install, setup, unit and its run timer are in the plan; no secret, no default calendar" \
-  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Screener" "$T/out" && grep -q "Screener/scripts/create_pg_role.sql" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "finndaemon-screener.service" "$T/out" && grep -q "finndaemon-screener-run.timer" "$T/out" && ! grep -q "finndaemon-screener-grade.timer\|finndaemon-screener-drop.timer" "$T/out" && grep -q "no Screener grade timer" "$T/out" && grep -q "screener/secrets" "$T/out"'
+check "server --include screener: clone, role script, install, setup, unit and timers are in the plan; D73 defaults for grade/drop/fetch, no secret" \
+  '[ $rc -eq 0 ] && [ ! -s "$CALLS" ] && [ ! -s "$LOG" ] && grep -q "git clone .*/Screener" "$T/out" && grep -q "Screener/scripts/create_pg_role.sql" "$T/out" && grep -q "install.sh --with-tests" "$T/out" && grep -q "finndaemon-screener.service" "$T/out" && grep -q "finndaemon-screener-run.timer" "$T/out" && grep -q "finndaemon-screener-grade.timer" "$T/out" && grep -q "finndaemon-screener-drop.timer" "$T/out" && grep -q "finndaemon-screener-fetch.timer" "$T/out" && grep -q "screener/secrets" "$T/out"'
+srv --profile server --yes --dry-run $SF --backup-dir /srv/b --include screener --screener-grade-calendar none --screener-fetch-calendar none; rc=$?
+check "D73: --screener-grade-calendar none / --screener-fetch-calendar none install no such timer" \
+  '[ $rc -eq 0 ] && grep -q "finndaemon-screener-run.timer" "$T/out" && ! grep -q "finndaemon-screener-grade.timer\|finndaemon-screener-fetch.timer" "$T/out" && grep -q "no Screener grade timer" "$T/out"'
 check "server --include screener: verify is not told to skip the Screener" '! grep -q -- "--skip screener" "$T/out"'
 srv --profile server --yes --dry-run $SF --backup-dir /srv/b; rc=$?
 check "server default: Screener is not cloned or installed, verify skips it" '[ $rc -eq 0 ] && ! grep -q "git clone .*/Screener\|finndaemon-screener" "$T/out" && grep -q -- "--skip screener" "$T/out"'
