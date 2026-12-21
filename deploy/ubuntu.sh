@@ -379,12 +379,12 @@ render_unit() {   # render_unit TEMPLATE DEST
   a="$(sed_esc "$UNIT_AN_HOME")"; h="$(sed_esc "$UNIT_HOME")"; c="$(sed_esc "$UNIT_CODE")"; sd="$(sed_esc "${UNIT_SECRETS:-}")"
   bd="$(sed_esc "$BACKUP_DIR")"; bc="$(sed_esc "$BACKUP_CAL")"; sc="$(sed_esc "$SCAN_CAL")"; ds="$(sed_esc "$DESK_USER")"
   hi="$(sed_esc "$HB_ING_CAL")"; ht="$(sed_esc "$HB_TRK_CAL")"; dr="$(sed_esc "$DK_RUN_CAL")"; px="$(sed_esc "$PX_NETS")"
-  sr="$(sed_esc "$SC_RUN_CAL")"; sg="$(sed_esc "$SC_GRADE_CAL")"; sdr="$(sed_esc "$SC_DROP_CAL")"; ptc="$(sed_esc "${PR_TRAIN_CAL:-}")"; psc="$(sed_esc "${PR_SCORE_CAL:-}")"
+  sr="$(sed_esc "$SC_RUN_CAL")"; sg="$(sed_esc "$SC_GRADE_CAL")"; sdr="$(sed_esc "$SC_DROP_CAL")"; sf="$(sed_esc "$SC_FETCH_CAL")"; ptc="$(sed_esc "${PR_TRAIN_CAL:-}")"; psc="$(sed_esc "${PR_SCORE_CAL:-}")"
   sed -e "s#@ANALYSTS_HOME@#$a#g" -e "s#@FINNDAEMON_HOME@#$h#g" -e "s#@SECRETS_DIR@#$sd#g" -e "s#@CODE_DIR@#$c#g" -e "s#@USER@#$(sed_esc "$SVC_USER")#g" \
       -e "s#@BACKUP_DIR@#$bd#g" -e "s#@BACKUP_CALENDAR@#$bc#g" -e "s#@SCAN_CALENDAR@#$sc#g" \
       -e "s#@TOKEN_WINDOW_DAYS@#${TOKEN_DAYS:-0}#g" \
       -e "s#@DESK_USER@#$ds#g" -e "s#@HUB_INGEST_CALENDAR@#$hi#g" -e "s#@HUB_TRACK_CALENDAR@#$ht#g" -e "s#@DESK_RUN_CALENDAR@#$dr#g" -e "s#@PROXY_ALLOW_NETWORKS@#$px#g" \
-      -e "s#@SCREENER_RUN_CALENDAR@#$sr#g" -e "s#@SCREENER_GRADE_CALENDAR@#$sg#g" -e "s#@SCREENER_DROP_CALENDAR@#$sdr#g" -e "s#@PREDICTOR_TRAIN_CALENDAR@#$ptc#g" -e "s#@PREDICTOR_SCORE_CALENDAR@#$psc#g" "$1" > "$2"
+      -e "s#@SCREENER_RUN_CALENDAR@#$sr#g" -e "s#@SCREENER_GRADE_CALENDAR@#$sg#g" -e "s#@SCREENER_DROP_CALENDAR@#$sdr#g" -e "s#@SCREENER_FETCH_CALENDAR@#$sf#g" -e "s#@PREDICTOR_TRAIN_CALENDAR@#$ptc#g" -e "s#@PREDICTOR_SCORE_CALENDAR@#$psc#g" "$1" > "$2"
 }
 unit_wanted() {   # does this unit apply with the chosen --skip flags?
   case "$1" in
@@ -424,9 +424,10 @@ server_systemd() {
   if [ -n "$SCAN_CAL" ] && unit_wanted waker; then
     for f in finndaemon-scan.service finndaemon-scan.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
   fi
-  # Screener job timers: only for a calendar the owner gave (no default schedule exists); the job service units come with their timer
-  for j in run grade drop; do
-    cal=""; case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
+  # Screener job timers: D73 (2026-12-20) the calendars have owner-approved defaults; "none" skips one; the service units come with the timer
+  for j in run grade drop fetch; do
+    cal=""; case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; fetch) cal="$SC_FETCH_CAL" ;; esac
+    [ "$cal" = none ] && cal=""
     if [ -n "$cal" ] && unit_wanted screener; then
       for f in finndaemon-screener-$j.service finndaemon-screener-$j.timer; do render_unit "$DEPLOY_DIR/systemd/$f" "$WORK/units/$f"; files="$files $f"; done
     fi
@@ -464,7 +465,7 @@ server_systemd() {
   for j in registrar-hub-ingest registrar-hub-track desk-run; do case "$files" in *finndaemon-$j.timer*) en="$en finndaemon-$j.timer" ;; esac; done
   case "$files" in *finndaemon-backup.timer*) en="$en finndaemon-backup.timer" ;; esac
   case "$files" in *finndaemon-scan.timer*) en="$en finndaemon-scan.timer" ;; esac
-  for j in run grade drop; do case "$files" in *finndaemon-screener-$j.timer*) en="$en finndaemon-screener-$j.timer" ;; esac; done
+  for j in run grade drop fetch; do case "$files" in *finndaemon-screener-$j.timer*) en="$en finndaemon-screener-$j.timer" ;; esac; done
   for j in train score; do case "$files" in *finndaemon-predictor-$j.timer*) en="$en finndaemon-predictor-$j.timer" ;; esac; done
   case "$files" in *finndaemon-tokencheck.timer*) en="$en finndaemon-tokencheck.timer" ;; esac
   # shellcheck disable=SC2086
@@ -478,8 +479,9 @@ server_systemd() {
   sudoize_plan
   plan_run "systemd units"
   if [ -z "$BACKUP_DIR" ]; then note "no backup timer: pass --backup-dir DIR to get one (no default)"; fi
-  for j in run grade drop; do case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; esac
-    if [ $SKIP_SC -eq 0 ] && [ -z "$cal" ]; then note "no Screener $j timer: pass --screener-$j-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; the job exits 4 until its profile and settings exist anyway)"; fi; done
+  for j in run grade drop fetch; do case "$j" in run) cal="$SC_RUN_CAL" ;; grade) cal="$SC_GRADE_CAL" ;; drop) cal="$SC_DROP_CAL" ;; fetch) cal="$SC_FETCH_CAL" ;; esac
+    [ "$cal" = none ] && cal=""
+    if [ $SKIP_SC -eq 0 ] && [ -z "$cal" ]; then note "no Screener $j timer: pass --screener-$j-calendar 'EXPR' (systemd OnCalendar; defaults exist per D73 — 'none' skips one)"; fi; done
   [ $SKIP_PR -eq 0 ] && [ -z "$PR_TRAIN_CAL" ] && note "no Predictor train timer: pass --predictor-train-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; train exits 4 until the owner's settings exist anyway)"
   [ $SKIP_PR -eq 0 ] && [ -z "$PR_SCORE_CAL" ] && note "no Predictor score timer: pass --predictor-score-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"
   [ $SKIP_HB -eq 0 ] && [ -z "$HB_ING_CAL" ] && note "no Hub ingest timer: pass --hub-ingest-calendar 'EXPR' (systemd OnCalendar) when you want one (no default; ingest refuses until max_filing_lag_sessions is set)"
@@ -488,7 +490,7 @@ server_systemd() {
   if [ -z "$SCAN_CAL" ]; then note "no scan timer: pass --scan-calendar 'EXPR' (systemd OnCalendar) when you want one (no default)"; fi
 }
 
-ALL_UNITS="finndaemon-predictor.service finndaemon-predictor-train.timer finndaemon-predictor-score.timer finndaemon-predictor-train.service finndaemon-predictor-score.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
+ALL_UNITS="finndaemon-predictor.service finndaemon-predictor-train.timer finndaemon-predictor-score.timer finndaemon-predictor-train.service finndaemon-predictor-score.service finndaemon-registrar-hub-ingest.timer finndaemon-registrar-hub-track.timer finndaemon-desk-run.timer finndaemon-registrar-hub.service finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-track.service finndaemon-desk.service finndaemon-desk-run.service finndaemon-proxy.service finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-screener-drop.timer finndaemon-screener-fetch.timer finndaemon-screener.service finndaemon-screener-run.service finndaemon-screener-grade.service finndaemon-screener-drop.service finndaemon-screener-fetch.service finndaemon-backup.timer finndaemon-scan.timer finndaemon-tokencheck.timer finndaemon.target finndaemon-waker.service finndaemon-newsfeeder.service finndaemon-datafeeder.service finndaemon-eventhub.service finndaemon-backup.service finndaemon-scan.service finndaemon-tokencheck.service"
 server_remove() {
   step "Remove the systemd units (data, users, backups and secrets are NOT touched)"
   plan_reset
@@ -498,7 +500,7 @@ server_remove() {
   done
   [ -n "$present" ] || { note "no finndaemon units are installed"; return 0; }
   for u in $present; do
-    case "$u" in *.service) case "$u" in finndaemon-backup.service|finndaemon-scan.service|finndaemon-tokencheck.service|finndaemon-predictor-train.service|finndaemon-predictor-score.service|finndaemon-screener-run.service|finndaemon-screener-grade.service|finndaemon-screener-drop.service|finndaemon-registrar-hub-ingest.service|finndaemon-registrar-hub-track.service|finndaemon-desk-run.service) continue ;; esac ;; esac
+    case "$u" in *.service) case "$u" in finndaemon-backup.service|finndaemon-scan.service|finndaemon-tokencheck.service|finndaemon-predictor-train.service|finndaemon-predictor-score.service|finndaemon-screener-run.service|finndaemon-screener-grade.service|finndaemon-screener-drop.service|finndaemon-screener-fetch.service|finndaemon-registrar-hub-ingest.service|finndaemon-registrar-hub-track.service|finndaemon-desk-run.service) continue ;; esac ;; esac
     plan_add systemctl disable --now "$u"
   done
   for u in $present; do plan_add rm -f "$UNIT_DIR/$u"; done

@@ -127,7 +127,8 @@ start_process() {   # start_process SERVICE: start the daemon directly
   local s="$1" exe h p envf env
   exe="$(exe_of "$s")"; h="$(home_of "$s")"; p="$(port_of "$s")"
   argv_of "$s"
-  env=(); env+=(FINDDAEMON_HOME="$HV" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1)
+  env=()
+  env+=(FINNDAEMON_HOME="$HV" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1)
   [ "$s" != registrar-hub ] || env+=(REGISTRAR_HOME="$h")
   envf=""
   [ "$s" != desk ] || envf="$SRV/etc/secrets/desk-intake/pg_intake.dsn"
@@ -138,14 +139,11 @@ start_process() {   # start_process SERVICE: start the daemon directly
   if [ -n "$envf" ] && [ -f "$envf" ]; then
     # source the EnvironmentFile, then run the daemon with those vars
     set -a; . "$envf"; set +a
-    env FINNDAEMON_HOME="$HV" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-      ${REGISTRAR_HOME:+REGISTRAR_HOME="$REGISTRAR_HOME"} \
+    env "${env[@]}" \
       ${DESK_PG_DSN_INTAKE:+DESK_PG_DSN_INTAKE="$DESK_PG_DSN_INTAKE"} \
       nohup "$exe" "${ARGV[@]}" > "$(logfile "$s")" 2>&1 &
   else
-    env FINNDAEMON_HOME="$HV" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-      ${REGISTRAR_HOME:+REGISTRAR_HOME="$REGISTRAR_HOME"} \
-      nohup "$exe" "${ARGV[@]}" > "$(logfile "$s")" 2>&1 &
+    env "${env[@]}" nohup "$exe" "${ARGV[@]}" > "$(logfile "$s")" 2>&1 &
   fi
   echo $! > "$(pidfile "$s")"
 }

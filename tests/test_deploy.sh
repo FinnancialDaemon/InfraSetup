@@ -25,13 +25,13 @@ echo "# systemd templates"
 render() {  # render TEMPLATE -> stdout, with test values
   sed -e 's#@SECRETS_DIR@#/opt/FinnDaemon/etc/secrets#g' -e 's#@ANALYSTS_HOME@#/opt/FinnDaemon/var/analysts#g' -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' -e 's#@BACKUP_DIR@#/srv/finndaemon-backup#g' \
       -e 's#@BACKUP_CALENDAR@#*-*-* 03:15:00#g' -e 's#@SCAN_CALENDAR@#*-*-* 21:30:00#g' -e 's#@TOKEN_WINDOW_DAYS@#10#g' \
-      -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' \
+      -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' -e 's#@SCREENER_FETCH_CALENDAR@#hourly#g' \
       -e 's#@SECRETS_DIR@#/opt/FinnDaemon/etc/secrets#g' -e 's#@DESK_USER@#finndaemon-desk#g' -e 's#@HUB_INGEST_CALENDAR@#*-*-* 20:00:00#g' -e 's#@HUB_TRACK_CALENDAR@#*-*-* 22:30:00#g' -e 's#@DESK_RUN_CALENDAR@#*-*-* 23:00:00#g' -e 's#@PROXY_ALLOW_NETWORKS@#10.0.0.0/24#g' -e 's#@PREDICTOR_TRAIN_CALENDAR@#Mon..Fri *-*-* 04:00:00#g' -e 's#@PREDICTOR_SCORE_CALENDAR@#*-*-* 18:30:00#g' "$1"
 }
 mkdir -p "$T/units"
 for f in "$D"/systemd/*; do render "$f" > "$T/units/$(basename "$f")"; done
 nunits="$(ls "$D"/systemd | wc -l | tr -d ' ')"
-check "all 33 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop, Hub daemon/relay/ingest/track, Desk intake/run, Proxy, Predictor daemon and its train/score jobs: service + timer)" '[ "$nunits" -eq 33 ]'
+check "all 35 templates exist (5 services, target, backup, scan, tokencheck: service + timer, Screener run/grade/drop/fetch, Hub daemon/relay/ingest/track, Desk intake/run, Proxy, Predictor daemon and its train/score jobs: service + timer)" '[ "$nunits" -eq 35 ]'
 check "no placeholder is left after rendering" '! grep -l "@[A-Z_]*@" "$T"/units/* >/dev/null 2>&1'
 check "every non-comment line is a section header or Key=Value" \
   '! grep -vE "^\s*(#.*)?$|^\[[A-Za-z]+\]$|^[A-Za-z0-9]+=" "$T"/units/* | grep -q .'

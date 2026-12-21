@@ -52,7 +52,7 @@ check "create_pg_role.sql: least privilege (NOSUPERUSER NOCREATEDB ...), no pass
 
 echo "# Screener systemd units"
 render() { sed -e 's#@FINNDAEMON_HOME@#/opt/FinnDaemon/var#g' -e 's#@CODE_DIR@#/opt/FinnDaemon/lib#g' -e 's#@USER@#finndaemon#g' \
-  -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' "$1"; }
+  -e 's#@SCREENER_RUN_CALENDAR@#Mon..Fri *-*-* 22:00:00#g' -e 's#@SCREENER_GRADE_CALENDAR@#*-*-* 23:00:00#g' -e 's#@SCREENER_DROP_CALENDAR@#*-*-* 23:30:00#g' -e 's#@SCREENER_FETCH_CALENDAR@#hourly#g' "$1"; }
 mkdir -p "$T/u"
 for f in "$D"/systemd/finndaemon-screener*; do render "$f" > "$T/u/$(basename "$f")"; done
 check "seven templates: daemon + run, grade, drop (service and timer each)" '[ "$(ls "$SC"/deploy/systemd | wc -l | tr -d " ")" -eq 7 ]'
@@ -163,6 +163,10 @@ check "server mode with no Screener program: a note, no systemctl line" 'echo "$
 mkdir -p "$T/code/Screener/.venv/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/code/Screener/.venv/bin/screener"; chmod +x "$T/code/Screener/.venv/bin/screener"
 out="$(PATH="$T/stubs:$PATH" HOME="$T/hm" FINNDAEMON_CODE_DIR="$T/code" FINNDAEMON_HOME="$T/nohome" "$F" --mode server --dry-run start screener 2>&1)"
 check "server mode with the Screener installed: sudo systemctl start finndaemon-screener" 'echo "$out" | grep -q "sudo systemctl start finndaemon-screener$"'
+
+echo "# ticker_fetch.sh: D71/D75 deploy script"
+check "ticker_fetch.sh: executable, parses, defines D75 skip_symbol" \
+  '[ -x "$D/ticker_fetch.sh" ] && bash -n "$D/ticker_fetch.sh" && grep -q "^skip_symbol()" "$D/ticker_fetch.sh"'
 
 echo
 echo "passed $pass, failed $fail"
