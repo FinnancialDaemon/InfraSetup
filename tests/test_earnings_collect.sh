@@ -69,8 +69,11 @@ check "dry-run: takes no lock (lockfile not created)" \
   '[ ! -e "$HOME_T/screener/instances/paper/run/ticker_fetch.lock" ]'
 check "dry-run: writes no log (say not called)" \
   '[ ! -e "$HOME_T/screener/instances/paper/logs/earnings_collect.log" ]'
-check "dry-run plan shows collect flags verbatim" \
-  'echo "$out" | grep -q -- "--list universe --days-back 7 --days-ahead 120"'
+check "dry-run plan shows --provider nasdaq after universe, before days-back" \
+  'echo "$out" | grep -q -- "--list universe --provider nasdaq --days-back 7"'
+check "dry-run plan ties --days-ahead to value 120, then --json" \
+  'echo "$out" | grep -A1 -- "--days-ahead" | grep -q "120" && \
+   echo "$out" | grep -q -- "--json"'
 check "dry-run plan pins flock -w 900 9" \
   'echo "$out" | grep -q "flock -w 900 9"'
 
@@ -83,8 +86,10 @@ check "normal run: stub datafeeder called exactly 3 times" \
 check "call 1 is datafeeder stop" '[ "$(c1)" = stop ]'
 check "call 2 is earnings collect" '[ "$(c2)" = collect ]'
 check "call 3 is datafeeder start (via EXIT trap)" '[ "$(c3)" = start ]'
+check "collect call has --provider nasdaq after universe" \
+  'grep -q -- "--list universe --provider nasdaq --days-back 7" "$CALLS_T"'
 check "collect call carried the exact flags" \
-  'grep -q -- "--list universe --days-back 7" "$CALLS_T" && \
+  'grep -q -- "--list universe --provider nasdaq --days-back 7" "$CALLS_T" && \
     grep -q -- "--days-ahead 120 --json" "$CALLS_T"'
 check "order is stop, collect, start" \
   '[ "$(c1)$(c2)$(c3)" = stopcollectstart ]'

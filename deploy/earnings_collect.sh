@@ -7,6 +7,10 @@
 # non-zero when collect fails. Takes the same single-writer lock as the hourly
 # ticker fetch job ($RUNDIR/ticker_fetch.lock, flock -w up to 900s) so the two
 # jobs never run together. Safe to run by hand. Never prints a token.
+# D84 (2026-12-22): collect passes --provider nasdaq.
+# EODHD /api/calendar/earnings returned HTTP 403 on the EOD-prices tier, so
+# the earnings calendar comes from Nasdaq. eodhd stays the only enabled
+# bars provider.
 set -u
 FINNDAEMON_HOME="${FINNDAEMON_HOME:-$HOME/.findaemon}"
 CODE_DIR="${FINNDAEMON_CODE_DIR:-$HOME/FinnancialDaemon}"
@@ -44,8 +48,9 @@ if [ "$DRY" = 1 ]; then
   printf '  datafeeder home: %s\n' "$DF_HOME"
   printf '  command: %s --home %s --instance %s \\\n' \
     "$DF" "$DF_HOME" "$INSTANCE"
-  ec_cmd='    earnings collect --list universe --days-back 7 --days-ahead'
-  printf '%s 120 \\\n' "$ec_cmd"
+  ec_cmd='    earnings collect --list universe --provider nasdaq'
+  printf '%s --days-back 7 --days-ahead \\\n' "$ec_cmd"
+  printf '    120 \\\n'
   printf '    --json\n'
   printf '  log: %s\n' "$LOG"
   printf '  rundir: %s\n' "$RUNDIR"
@@ -78,7 +83,7 @@ trap '
 }
 if [ "$rc" -eq 0 ]; then
   "$DF" --home "$DF_HOME" --instance "$INSTANCE" earnings collect \
-    --list universe --days-back 7 --days-ahead 120 --json \
+    --list universe --provider nasdaq --days-back 7 --days-ahead 120 --json \
     >>"$LOG" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     say "earnings collect: FAILED (rc=$rc)"
