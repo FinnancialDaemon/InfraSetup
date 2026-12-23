@@ -222,3 +222,85 @@ bash tests/docker_ubuntu24.sh   # optional: the offline suites in ubuntu:24.04, 
 
 They use throwaway stub repos, stub `sudo`/`apt`/`systemctl`/`psql`/`pytest` and a temporary HOME: no network, no installs, no root, no real data. `systemd-analyze verify` and `shellcheck` run
 only where they are installed.
+
+## Operator manual — 5 core tasks (with live universe examples)
+
+Canonical copy: `Blueprints/docs/operator_manual.md` (Mode C server prefix `/opt/FinnDaemon-2.1`, active 57-symbol `universe`).
+
+### Opening the Operator (D76)
+
+```bash
+/opt/FinnDaemon-2.1/bin/finndaemon status
+cd ~/FinnancialDaemon/Operator && opencode   # or `operator` if on PATH
+```
+
+Load `@operator` once at the top of the session, then talk in plain English or Spanish. Reads use the read-only `finn_*` MCP tools automatically; writes (`finn submit`, `finn ticker request`, `finn list add|rm`, `registrar decision record`, `registrar order report`) are executed by the Operator itself (D82) after printing the disclosure and asking your host approval on the exact command (WR12).
+
+### 1. Get existing validated theses ("validades")
+
+- **In the Operator:** Ask *"What validated theses do we have?"*, *"Is there a validated thesis for `NVDA`?"*, *"Show full details and outcome for thesis `<THESIS_ID>`"*, or *"Run fit and size for thesis `<THESIS_ID>` on portfolio `main`."* (Calls `theses_list`, `gate_report`, `thesis_get`, `thesis_outcome`, and `finn fit` / `finn size`; labelled **`paper only`** and `analysis_not_advice` while the gate is closed.)
+- **Example (`NVDA`):**
+  - **You say:** `@operator Do we have any validated theses right now, or anything approved for NVDA?`
+  - **Operator calls:** `theses_list(ticker="NVDA")`, `theses_list()`, `gate_report()`.
+  - **Reply (live 2026-12-23):** Gate is `closed` (`0` closed fills vs. `50` required -> **paper only**); `0` validated theses published yet (`theses: []`).
+
+### 2. Evaluate ideas of tickers
+
+- **In the Operator (+ Server batch step):**
+  1. Say **"Please submit `COST` to the Desk for swing evaluation."** *(Do not use the words `watchlist` or `favorites` when submitting an idea — D81 reserves those for `finn list add|rm watchlist <SYM>`. If a ticker is outside `universe`, first say `"Request coverage for <SYM>"`.)*
+  2. Operator runs `finn submit COST --said 'Please submit COST to the Desk for swing evaluation'` (disclosure only, sends nothing).
+  3. Reply **`yes`** and approve the OpenCode prompt -> Operator runs `finn submit COST --said '...' --consent yes` (`HTTP 202`, `queued`).
+  4. In your Owner terminal, run the Server Desk evaluation and Hub ingest (or wait for the scheduled EOD batch):
+     ```bash
+     DESK_PG_DSN_RUN="postgresql://desk_run@127.0.0.1:5432/desk" \
+       /opt/FinnDaemon-2.1/lib/Desk/.venv/bin/desk \
+       --home /opt/FinnDaemon-2.1/var/desk run --max-candidates 5
+
+     REGISTRAR_HOME=/opt/FinnDaemon-2.1/var/registrar-hub \
+     REGISTRAR_FILER_DSN="postgresql://registrar_filer@127.0.0.1:5432/registrar_hub" \
+       /opt/FinnDaemon-2.1/lib/Registrar/.venv/bin/registrar \
+       --plane hub ingest --desk /opt/FinnDaemon-2.1/var/desk
+     ```
+  5. Back in the Operator, ask: *"Poll my submissions and tell me how `COST` finished."*
+
+### 3. Get considered tickers whose thesis is NOT fine (`discarded` / `invalid` / `rejected`)
+
+- **In the Operator (your submitted tickers):** Ask *"Poll my submissions and tell me why `AMZN` did not produce a valid thesis."*
+  - **Operator runs:** `finn submissions poll` and `submission_get(id="087e904b-6ae4-4358-99e5-791220f40c99")`.
+  - **Example reply (`AMZN`, live 2026-12-23):** Submission `087e904b-...` ended **`invalid`** (`failed_rules: ["V1", "V4", "V7"]`), quoting Counsel feedback from `untrusted_text` (look-ahead `2026-12-23` sell-side notes vs. `plan_date` `2026-12-22`; `entry_zone.high` `272.80` below `12/22` close `272.83`). Earlier `COST` (`4128212a-...`) ended **`discarded`**.
+- **Owner terminal (all non-published system + user candidates in Registrar-Hub, since IF-B6 hides non-published system drafts from the public REST API):**
+  ```bash
+  psql "postgresql://registrar_owner@127.0.0.1:5432/registrar_hub" -c "
+  SELECT i.symbol, i.origin, i.plan_date,
+         ld.body->>'decision' AS last_decision,
+         (ld.validator->>'valid')::bool AS validator_ok,
+         left(ld.body->'reasons'->>0, 65) AS first_reason
+  FROM registrar.idea i
+  LEFT JOIN LATERAL (
+    SELECT body, validator FROM registrar.draft d
+    WHERE d.idea_id = i.idea_id ORDER BY d.n DESC LIMIT 1
+  ) ld ON true
+  WHERE NOT EXISTS (
+    SELECT 1 FROM registrar.thesis_version tv WHERE tv.idea_id = i.idea_id
+  )
+  ORDER BY i.received_at DESC LIMIT 10;"
+  ```
+
+### 4. Get tickers value (price, daily bars & technical levels)
+
+- **In the Operator:** Ask for a quote/close (`datafeeder_quote` / `datafeeder_bars`), a multi-ticker comparison (`datafeeder_bars_batch`), or technical anchors (`get_levels`).
+- **Example (`NVDA`):**
+  - **You say:** `What is NVDA's value right now, its last 3 daily bars, and its key price levels as of 2026-12-22?`
+  - **Operator calls:** `datafeeder_quote(symbol="NVDA")`, `datafeeder_bars(symbol="NVDA", limit=3)`, `get_levels(symbol="NVDA", as_of="2026-12-22")`.
+  - **Reply (live 2026-12-23):** EOD close `$134.93` on `2026-12-22` (`2026-12-18` C `141.2200`, `2026-12-21` C `141.4400`, `2026-12-22` O `134.9100` H `136.4500` L `133.8900` C `134.9300` Vol `203,071,043`), plus 15-day ATR, 20/50-day SMAs, swing highs/lows, and 52-week range.
+
+### 5. Get tickers qualification (grades, coverage & analyst ratings)
+
+- **A. Screener idea qualification & grades (Example `SHEL`):**
+  - **You say:** `Check the Screener idea and grades for SHEL.` -> calls `screener_ideas(ticker="SHEL")`, `screener_idea(idea_id="i_61c90c6085d8bc7c")`, `screener_idea_grades`.
+  - **Reply (live 2026-12-23):** Idea `i_61c90c6085d8bc7c` (`STOCK`, `SWING`, `as_of: 2026-12-22`, ref price `$97.51`), currently `ungraded` until its forward horizon elapses (`screener grade` runs `18:30` Mon–Fri).
+- **B. Coverage qualification (Example `COST`):**
+  - **You say:** `Check if COST is covered in our universe.` -> calls `datafeeder_list_members(name="universe")` and `ticker_request_status(symbols=["COST"])` (`COST` is covered and watched).
+- **C. Sell-side analyst ratings (`StrongBuy`/`Buy`/`Hold`/`Sell`/targets):**
+  - Dedicated structured ratings (D79 / A10) are planned in `Blueprints/docs/ticker_ratings_plan_draft_2026-12-22.md` (not built yet).
+  - **Workaround today in the Operator (Example `HPQ`):** Say `Check stored news on HPQ for any analyst ratings, upgrades, downgrades, or price targets.` -> calls `newsfeeder_ticker_news(symbol="HPQ", limit=20)` / `newsfeeder_search` (returns dated items inside `untrusted_text`, e.g., `2026-12-23T00:14:34Z` *"AI Device Push Could Be A Big Moment For HP Stock (HPQ)"* and JPMorgan Underweight `2026-12-14`).
