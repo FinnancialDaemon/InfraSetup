@@ -101,6 +101,14 @@ name = "finndaemon-screener-drop.timer"
 kind = "timer"
 
 [[unit]]
+name = "finndaemon-screener-fetch.service"
+kind = "job"
+
+[[unit]]
+name = "finndaemon-screener-fetch.timer"
+kind = "timer"
+
+[[unit]]
 name = "finndaemon-screener-grade.service"
 kind = "job"
 
@@ -365,6 +373,16 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "status", "finndaemon-screener-fetch.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "status", "finndaemon-screener-fetch.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "status", "finndaemon-screener-grade.service"]
 why = "unit state"
 
@@ -516,6 +534,16 @@ why = "unit state"
 [[command]]
 tier = "A"
 argv = ["systemctl", "is-active", "finndaemon-screener-drop.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-screener-fetch.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-active", "finndaemon-screener-fetch.timer"]
 why = "unit state"
 
 [[command]]
@@ -675,6 +703,16 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-screener-fetch.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "is-enabled", "finndaemon-screener-fetch.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "is-enabled", "finndaemon-screener-grade.service"]
 why = "unit state"
 
@@ -830,6 +868,16 @@ why = "unit state"
 
 [[command]]
 tier = "A"
+argv = ["systemctl", "show", "finndaemon-screener-fetch.service"]
+why = "unit state"
+
+[[command]]
+tier = "A"
+argv = ["systemctl", "show", "finndaemon-screener-fetch.timer"]
+why = "unit state"
+
+[[command]]
+tier = "A"
 argv = ["systemctl", "show", "finndaemon-screener-grade.service"]
 why = "unit state"
 
@@ -981,6 +1029,16 @@ why = "unit hardening score"
 [[command]]
 tier = "A"
 argv = ["systemd-analyze", "security", "finndaemon-screener-drop.timer"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-screener-fetch.service"]
+why = "unit hardening score"
+
+[[command]]
+tier = "A"
+argv = ["systemd-analyze", "security", "finndaemon-screener-fetch.timer"]
 why = "unit hardening score"
 
 [[command]]
@@ -1144,6 +1202,16 @@ why = "unit logs"
 [[command]]
 tier = "A"
 argv = ["journalctl", "-u", "finndaemon-screener-drop.timer", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-fetch.service", "-n", "200", "--no-pager"]
+why = "unit logs"
+
+[[command]]
+tier = "A"
+argv = ["journalctl", "-u", "finndaemon-screener-fetch.timer", "-n", "200", "--no-pager"]
 why = "unit logs"
 
 [[command]]
@@ -1420,6 +1488,16 @@ why = "clears a start-limit state"
 [[command]]
 tier = "B"
 argv = ["systemctl", "reset-failed", "finndaemon-screener-drop.timer"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-screener-fetch.service"]
+why = "clears a start-limit state"
+
+[[command]]
+tier = "B"
+argv = ["systemctl", "reset-failed", "finndaemon-screener-fetch.timer"]
 why = "clears a start-limit state"
 
 [[command]]
