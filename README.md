@@ -16,6 +16,37 @@ One guided installer for the whole FinnancialDaemon system:
 Six projects. The **Registrar** has no daemon and no systemd unit: `setup.sh` clones it, builds its venv, makes its five PostgreSQL roles (hidden password prompts), writes `secrets/db.env` (four DSNs), `secrets/release.env` (the release role alone) and `secrets/test.env`, runs `registrar migrate` then `registrar doctor`, and creates its DataFeeder read token. With SQLite storage (the default) it is skipped with a note, because it has no SQLite backend. Scheduling its jobs is yours: cron and systemd-timer examples are in `docs/deploy_ubuntu.md` (Registrar) and nothing is enabled.
 This system predicts and analyses; real orders are placed manually. Nothing here wires the trading engine to anything new.
 
+## Tokens & Credentials — Who Provides What
+
+> **IMPORTANT:** Keep external vendor/provider API keys strictly separate from internal daemon/service tokens. **Internal service tokens MUST be freshly regenerated at install (never copied from old installs or shared across environments)**, stored mode `600`, and rotated before `--token-ttl` expires.
+
+### 1. User / Owner-Provided (External Credentials)
+
+You must obtain and place these mode-`600` secret files yourself before running live collection or Desk evaluation:
+
+| Credential | File / Location | Used By | Notes |
+|---|---|---|---|
+| **EODHD API key** | `<datafeeder>/secrets/eodhd.token`, `<newsfeeder>/secrets/eodhd.token` | DataFeeder, NewsFeeder | Required for real daily bars (`COST`, `MSFT`, `NVDA`, `SPY`, `_VIX`) and ticker news. |
+| **CBOE access** | *(public adapter; no key)* | DataFeeder | May return HTTP `403` on some networks/WSL — disable `cboe` and use EODHD instead. |
+| **Optional market providers** | `<datafeeder>/secrets/{tiingo,alphavantage,finnhub}.token` | DataFeeder | Only if you enable those providers (e.g., ratings binding / earnings calendar fallback). |
+| **Model Host API key (LLM host / OpenAI-compat / Anthropic)** | `<desk>/secrets/model.analyst.key`, `<desk>/secrets/model.counsel.key` (or configured `credential_var`) | Desk (`analyst`, `counsel`) | Required for `desk run`. Set `host.*.ca_cert` when using an internal CA. |
+| **PostgreSQL passwords / DSNs** | `<component>/secrets/pg*.dsn`, `db.env`, `release.env` | Registrar, Registrar-Hub, Screener, Desk | Entered at install (hidden prompts) or generated per DB role; never committed or printed. |
+
+### 2. Installer-Generated / Regenerated at Install (Internal Service Tokens)
+
+Every internal bearer token for daemon-to-daemon or Operator-to-daemon authentication **must be generated fresh by `setup.sh` / each component's `token` CLI during install** (using `--token-ttl D`, 1d–90d). If a component is reinstalled or upgraded, **regenerate and redistribute its consumer token files** — stale tokens cause silent `HTTP 401` failures (e.g., Screener failing to read DataFeeder lists/bars or Desk/Registrar-Hub failing to read feeders).
+
+| Internal Token | Issued By | Consumer File(s) (mode `600`) | Purpose |
+|---|---|---|---|
+| DataFeeder read token | `datafeeder token` | `<analysts>/secrets/datafeeder.token`, `<screener>/secrets/datafeeder.token`, `<registrar-hub>/secrets/datafeeder.token`, `<desk>` (`feeder_token_file.DataFeeder`) | Read bars, quotes, lists (`universe`, `priority`, `benchmarks`), and ratings. |
+| NewsFeeder read token | `newsfeeder token` | `<analysts>/secrets/newsfeeder.token`, `<screener>/secrets/newsfeeder.token`, `<desk>` (`feeder_token_file.NewsFeeder`) | Read ticker news and search results. |
+| Screener read token | `screener token` | `<analysts>/secrets/screener.token`, `<desk>` (`feeder_token_file.Screener`) | Read Screener ideas and grades. |
+| Desk intake / submit token | `desk token` | `<analysts>/secrets/desk.token` (`<user>.desk`) | Submit user ideas (`finn submit`) and poll submission status. |
+| Registrar-Hub read token | `registrar token` | `<analysts>/secrets/registrar.token`, `<desk>` (`feeder_token_file.Registrar-Hub`) | Read theses, gate report, and stats. |
+| EventHub publish / read tokens | `eventhub token` | `<screener>/secrets/eventhub-publish.token`, `<registrar-hub>` / `<localhub>` tokens (`op-lh2`, etc.) | Publish events to `8704` (public) or `8714` (local private hub; 7-day TTL cap where enforced). |
+
+**Verify after every install or rotation:** run `screener doctor`, `bin/finndaemon check`, and confirm every consumer token returns `HTTP 200` (not `401`).
+
 ```
 ./setup.sh                 # the wizard
 ./setup.sh --dry-run       # show every step, change nothing
