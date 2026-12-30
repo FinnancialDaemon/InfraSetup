@@ -47,6 +47,20 @@ Every internal bearer token for daemon-to-daemon or Operator-to-daemon authentic
 
 **Verify after every install or rotation:** run `screener doctor`, `bin/finndaemon check`, and confirm every consumer token returns `HTTP 200` (not `401`).
 
+### 3. Recommended Automated Job Schedule (Screener / Desk / Registrar-Hub)
+
+DataFeeder runs its own internal provider loop (`eodhd` every `3600s`), whereas **Screener, Desk, and Registrar-Hub** require explicit cron entries (WSL/user install) or systemd timers (server install). Use `flock -n` to prevent overlapping runs:
+
+| Job | Schedule (local, Mon–Fri) | Command |
+|---|---|---|
+| Screener coverage | `15 8-18 * * 1-5` | `screener --home <screener> coverage` |
+| Screener EOD run | `30 16 * * 1-5` | `screener --home <screener> run` |
+| Screener grading | `0 17 * * 1-5` | `screener --home <screener> grade` |
+| Desk queue drain | `*/15 8-20 * * 1-5` | `desk --home <desk> run --max-candidates 5` |
+| Registrar-Hub ingest | `5,20,35,50 8-20 * * 1-5` | `REGISTRAR_HOME=<hub> registrar --plane hub ingest --desk <desk>` |
+
+*Note:* on WSL, `cron` only fires while the WSL instance is running (for stopped VMs, trigger via Windows Task Scheduler: `wsl.exe -d Ubuntu -- <cmd>`).
+
 ```
 ./setup.sh                 # the wizard
 ./setup.sh --dry-run       # show every step, change nothing
