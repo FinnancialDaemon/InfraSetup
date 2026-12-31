@@ -235,6 +235,11 @@ if [ "$DRY" -eq 1 ]; then note "would ask for it, hidden (Enter skips), for: $HV
 elif [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: $HV/datafeeder and $HV/newsfeeder"
 elif [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked (put the key in <home>/secrets/eodhd.token yourself, mode 600)"   # piped lines are never taken as a key
 else "$HERE/eodhdkey.sh" "$HV/datafeeder" "$HV/newsfeeder" || note "the EODHD key was not stored (above); the install goes on"; fi
+if [ "$DRY" -eq 1 ]; then
+  note "eodhd-refresh: if NewsFeeder supports it and $HV/newsfeeder/secrets/eodhd.token exists, runs: newsfeeder --home $HV/newsfeeder eodhd-refresh set --list universe --limit 20 --business-interval 3600 --off-interval 21600"
+elif [ -s "$HV/newsfeeder/secrets/eodhd.token" ] && [ -x "$L/NewsFeeder/.venv/bin/newsfeeder" ] && "$L/NewsFeeder/.venv/bin/newsfeeder" --home "$HV/newsfeeder" eodhd-refresh --help >/dev/null 2>&1; then
+  runok "$L/NewsFeeder/.venv/bin/newsfeeder" --home "$HV/newsfeeder" eodhd-refresh set --list universe --limit 20 --business-interval 3600 --off-interval 21600 || note "could not configure NewsFeeder eodhd-refresh (above)"
+fi
 echo "-- Screener (S5, 8705)"
 if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token" "$HV/screener/secrets/eventhub-publish.token"; then :; else
 must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
@@ -249,12 +254,14 @@ ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" idea_graded "idea_id
 ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" price_drop "price,prev_close,change_bp,level,quote_ts,list" screener no
 ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" ticker_status "symbol,status,reason" screener no
 echo "-- Registrar-Hub (S13, 8707; the Registrar checkout, plane hub)"
-if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token"; then :; else
+if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token" "$HV/registrar-hub/secrets/eventhub-publish.token"; then :; else
 venv "$L/Registrar" "[test]"
 run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
 runok env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
+mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" registrar-hub-publish "$HV/registrar-hub/secrets/eventhub-publish.token" publish registrar
 mark "$STEPS" registrar-hub; fi
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" thesis_published "thesis_id,horizon,origin,url" registrar no
 ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" thesis_updated "thesis_id,move,price,url" registrar no
 echo "-- Predictor (S14, 8708)"
 if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; else
@@ -306,10 +313,26 @@ note "Workstation Scheduler (W11): not built yet (design.md 5.2: to build); noth
 step "9. Service management (user-level launchd agents; started on demand by the supervisor)"
 SUP=("$HERE/supervisor.sh" --prefix "$RT" --ws-prefix "$WS"); [ "$DRY" -eq 0 ] || SUP+=(--dry-run)
 if [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh agents   (writes finndaemon.<component>.plist for each installed daemon into $SRV/share/launchd-user)"; else "${SUP[@]}" agents || die "the agent plists could not be written (above)"; fi
-if [ "${#CALS[@]}" -gt 0 ] && [ "$DEFER" = 1 ]; then note "another version is live: its job agents in ~/Library/LaunchAgents are NOT replaced; install your calendars with ./setup.sh upgrade --mode C"
-elif [ "${#CALS[@]}" -gt 0 ] && [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh jobs install ${CALS[*]}   (validated above; each becomes a StartCalendarInterval agent linked into $LA)"
-elif [ "${#CALS[@]}" -gt 0 ]; then "${SUP[@]}" --backup-dir "$BK" jobs install "${CALS[@]}" || die "the jobs were not installed (above)"
-else note "no --calendar given: no job is scheduled (Screener run/grade/drop, Predictor train/score, Hub ingest/track, Desk run and the backups stay manual until you give a calendar)"; fi
+ALL_CALS=(${CALS[@]+"${CALS[@]}"})
+_has_hub_relay=0; _has_hub_track=0; _has_hub_ingest=0; _has_desk_run=0
+_has_scr_cov=0; _has_scr_run=0; _has_scr_grade=0
+for _c in ${ALL_CALS[@]+"${ALL_CALS[@]}"}; do
+  case "${_c%%=*}" in
+    hub-relay) _has_hub_relay=1 ;; hub-track) _has_hub_track=1 ;;
+    hub-ingest) _has_hub_ingest=1 ;; desk-run) _has_desk_run=1 ;;
+    screener-coverage) _has_scr_cov=1 ;; screener-run) _has_scr_run=1 ;; screener-grade) _has_scr_grade=1 ;;
+  esac
+done
+[ "$_has_hub_track" -eq 1 ] || ALL_CALS+=("hub-track=${HUB_TRACK_CAL:-Mon..Fri *-*-* 18:45}")
+[ "$_has_hub_relay" -eq 1 ] || ALL_CALS+=("hub-relay=${HUB_RELAY_CAL:-Mon..Fri *-*-* 18:50}")
+[ "$_has_hub_ingest" -eq 1 ] || ALL_CALS+=("hub-ingest=${HUB_INGEST_CAL:-Mon..Fri *-*-* *:0/15}")
+[ "$_has_desk_run" -eq 1 ] || ALL_CALS+=("desk-run=${DESK_RUN_CAL:-Mon..Fri *-*-* *:0/15}")
+[ "$_has_scr_cov" -eq 1 ] || ALL_CALS+=("screener-coverage=${SCREENER_COVERAGE_CAL:-Mon..Fri *-*-* 18:15}")
+[ "$_has_scr_run" -eq 1 ] || ALL_CALS+=("screener-run=${SCREENER_RUN_CAL:-Mon..Fri *-*-* 18:30}")
+[ "$_has_scr_grade" -eq 1 ] || ALL_CALS+=("screener-grade=${SCREENER_GRADE_CAL:-Mon..Fri *-*-* 18:40}")
+if [ "$DEFER" = 1 ]; then note "another version is live: its job agents in ~/Library/LaunchAgents are NOT replaced; install your calendars with ./setup.sh upgrade --mode C"
+elif [ "$DRY" -eq 1 ] && [ ! -d "$SRV" ]; then echo "+ supervisor.sh jobs install ${ALL_CALS[*]}   (default Hub/Desk/Screener jobs included; each becomes a StartCalendarInterval agent linked into $LA)"
+else "${SUP[@]}" --backup-dir "$BK" jobs install "${ALL_CALS[@]}" || die "the jobs were not installed (above)"; fi
 
 step "10. What is yours to do next (nothing below was done or defaulted)"
 "$HERE/postinstall_help.sh" --platform macos --role full --bin "$LINK/bin" --ws-bin "$WS/bin" --backup-dir "$BK" --infra "$ROOT"

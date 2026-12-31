@@ -13,6 +13,7 @@ Environment=FINNDAEMON_HOME=@FINNDAEMON_HOME@
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=REGISTRAR_HOME=@FINNDAEMON_HOME@/registrar-hub
 ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub track
+ExecStart=@CODE_DIR@/Registrar/.venv/bin/registrar --plane hub gate-snapshot
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=finndaemon-registrar-hub-track

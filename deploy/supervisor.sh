@@ -222,18 +222,20 @@ job_cmd() {   # job_cmd NAME: sets JCMD and JENV; returns 1 for an unknown job
   local h
   JENV=(--env "FINNDAEMON_HOME=$HV" --env PYTHONDONTWRITEBYTECODE=1)
   case "$1" in
-    screener-run|screener-grade|screener-drop) JCMD=("$CODE/Screener/.venv/bin/screener" --home "$HV/screener" "${1#screener-}") ;;
+    screener-coverage|screener-run|screener-grade|screener-drop) JCMD=("$CODE/Screener/.venv/bin/screener" --home "$HV/screener" "${1#screener-}") ;;
     predictor-train|predictor-score) JCMD=("$CODE/Predictor/.venv/bin/predictor" --home "$HV/predictor" "${1#predictor-}") ;;
-    desk-run) JCMD=("$CODE/Desk/.venv/bin/desk" --home "$HV/desk" run); JENV+=(--env DESK_STARTED_BY=scheduler) ;;
+    desk-run) JCMD=("$CODE/Desk/.venv/bin/desk" --home "$HV/desk" run --max-candidates 5); JENV+=(--env DESK_STARTED_BY=scheduler) ;;
     hub-ingest) JCMD=("$CODE/Registrar/.venv/bin/registrar" --plane hub ingest --desk "$HV/desk"); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub") ;;
-    hub-track) JCMD=("$CODE/Registrar/.venv/bin/registrar" --plane hub track); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub") ;;
+    hub-relay) JCMD=("$CODE/Registrar/.venv/bin/registrar" --plane hub relay --once); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub" --env "EVENTHUB_URL=http://127.0.0.1:${EVENTS_PORT:-8704}/v1" --env "EVENTHUB_TOKEN_FILE=$HV/registrar-hub/secrets/eventhub-publish.token") ;;
+    hub-track) JCMD=(/bin/sh -c 'r="$1"; "$r" --plane hub track && "$r" --plane hub gate-snapshot' sh "$CODE/Registrar/.venv/bin/registrar"); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub") ;;
+    hub-gate-snapshot) JCMD=("$CODE/Registrar/.venv/bin/registrar" --plane hub gate-snapshot); JENV+=(--env "REGISTRAR_HOME=$HV/registrar-hub") ;;
     backup) [ -n "$BK" ] || die "the backup job needs --backup-dir"; JCMD=("$SRV/share/libexec/backup.sh" --backup-dir "$BK" --home "$HV") ;;
     personal-label|personal-track) JCMD=("$CODE/Registrar/.venv/bin/registrar" "${1#personal-}"); JENV+=(--env "REGISTRAR_HOME=$WS/var/registrar") ;;   # the personal plane: no --plane hub
     submissions-poll) JCMD=("$CODE/Analysts/.venv/bin/finn" submissions poll); JENV+=(--env FINN_AGENT_ROLE=scheduler); [ -z "${FINN_HOME:-}" ] || JENV+=(--env "FINN_HOME=$FINN_HOME") ;;
     *) return 1 ;;
   esac
 }
-JOBS="screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-track desk-run backup personal-label personal-track submissions-poll"
+JOBS="screener-coverage screener-run screener-grade screener-drop predictor-train predictor-score hub-ingest hub-relay hub-track hub-gate-snapshot desk-run backup personal-label personal-track submissions-poll"
 do_jobs() {
   local sub="${1:-}" a n e out tmp JCMD=() JENV=() bad=0 lrc=0; shift 2>/dev/null
   [ "$sub" = install ] || die "usage: jobs install NAME=CALENDAR ...   (jobs: $JOBS; no default calendar exists)"

@@ -11,17 +11,7 @@ import argparse, plistlib, re, shlex, sys
 DAYS = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 0}
 
 
-def calendar(expr):
-    m = re.fullmatch(r"(?:(\w{3})(?:\.\.(\w{3}))? )?\*-\*-\* (\d{1,2}):(\d{2})(?::\d{2})?", expr.strip())
-    if not m:
-        raise SystemExit("launchd.py: cannot convert the calendar %r exactly; accepted shapes: '*-*-* HH:MM[:SS]' and 'Mon..Fri *-*-* HH:MM[:SS]' (or one weekday). Write the plist's StartCalendarInterval yourself." % expr)
-    d1, d2, hh, mm = m.groups()
-    if int(hh) > 23 or int(mm) > 59: raise SystemExit("launchd.py: %r is not a valid time of day" % expr)
-    sec = re.search(r":(\d{2}):(\d{2})$", expr.strip())
-    if sec and sec.group(2) != "00": raise SystemExit("launchd.py: %r has seconds, which launchd cannot honour; use HH:MM(:00)" % expr)
-    base = {"Hour": int(hh), "Minute": int(mm)}
-    if not d1:
-        return base
+def _weekdays(d1, d2, expr):
     a = DAYS.get(d1.lower()); b = DAYS.get((d2 or d1).lower())
     if a is None or b is None:
         raise SystemExit("launchd.py: unknown weekday in %r" % expr)
@@ -31,7 +21,31 @@ def calendar(expr):
         if i == b: break
         i = (i % 6) + 1 if i != 6 else 0
         if len(days) > 7: raise SystemExit("launchd.py: bad weekday range")
-    return [dict(base, Weekday=x) for x in days]
+    return days
+
+
+def calendar(expr):
+    s = expr.strip()
+    mi = re.fullmatch(r"(?:(\w{3})(?:\.\.(\w{3}))? \*-\*-\* )?\*:0/(\d{1,2})", s)
+    if mi:
+        d1, d2, step = mi.group(1), mi.group(2), int(mi.group(3))
+        if step < 1 or step >= 60 or 60 % step != 0:
+            raise SystemExit("launchd.py: cannot convert the calendar %r exactly (step must divide 60)" % expr)
+        mins = list(range(0, 60, step))
+        if not d1:
+            return [{"Minute": m} for m in mins]
+        return [{"Weekday": w, "Minute": m} for w in _weekdays(d1, d2, expr) for m in mins]
+    m = re.fullmatch(r"(?:(\w{3})(?:\.\.(\w{3}))? )?\*-\*-\* (\d{1,2}):(\d{2})(?::\d{2})?", s)
+    if not m:
+        raise SystemExit("launchd.py: cannot convert the calendar %r exactly; accepted shapes: '*-*-* HH:MM[:SS]', 'Mon..Fri *-*-* HH:MM[:SS]' (or one weekday), and 'Mon..Fri *-*-* *:0/N' (N divides 60). Write the plist's StartCalendarInterval yourself." % expr)
+    d1, d2, hh, mm = m.groups()
+    if int(hh) > 23 or int(mm) > 59: raise SystemExit("launchd.py: %r is not a valid time of day" % expr)
+    sec = re.search(r":(\d{2}):(\d{2})$", s)
+    if sec and sec.group(2) != "00": raise SystemExit("launchd.py: %r has seconds, which launchd cannot honour; use HH:MM(:00)" % expr)
+    base = {"Hour": int(hh), "Minute": int(mm)}
+    if not d1:
+        return base
+    return [dict(base, Weekday=x) for x in _weekdays(d1, d2, expr)]
 
 
 def render(a):

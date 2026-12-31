@@ -284,6 +284,11 @@ if already "$STEPS" newsfeeder "$L/NewsFeeder/.venv/bin/newsfeeder" 8701 "$HV/ne
   run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$(phys_file "$HV/newsfeeder/secrets/agents.token")" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
   mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
   mark "$STEPS" newsfeeder; fi
+if [ "$DRY" -eq 1 ]; then
+  note "eodhd-refresh: if NewsFeeder supports it and $HV/newsfeeder/secrets/eodhd.token exists, runs: newsfeeder --home $HV/newsfeeder eodhd-refresh set --list universe --limit 20 --business-interval 3600 --off-interval 21600"
+elif [ -s "$HV/newsfeeder/secrets/eodhd.token" ] && [ -x "$L/NewsFeeder/.venv/bin/newsfeeder" ] && "$L/NewsFeeder/.venv/bin/newsfeeder" --home "$HV/newsfeeder" eodhd-refresh --help >/dev/null 2>&1; then
+  runok "$L/NewsFeeder/.venv/bin/newsfeeder" --home "$HV/newsfeeder" eodhd-refresh set --list universe --limit 20 --business-interval 3600 --off-interval 21600 || note "could not configure NewsFeeder eodhd-refresh (above)"
+fi
 echo "-- Screener (S5, 8705)"
 if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token" "$HV/screener/secrets/eventhub-publish.token"; then :; else
   must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
@@ -298,13 +303,15 @@ ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" idea_graded "idea_id
 ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" price_drop "price,prev_close,change_bp,level,quote_ts,list" screener no
 ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" ticker_status "symbol,status,reason" screener no
 echo "-- Registrar-Hub (S13, 8707; Registrar checkout, plane hub)"
-if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token"; then :; else
+if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token" "$HV/registrar-hub/secrets/eventhub-publish.token"; then :; else
   must "$L/Registrar/pyproject.toml"
   if [ "$DRY" -eq 1 ] || [ -x "$L/Registrar/install.sh" ]; then run "$L/Registrar/install.sh" --python "$(command -v "$PY" || echo "$PY")"; else echo "+ (Registrar needs a venv)"; fi
   run env FINNDAEMON_HOME="$HV" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
   runok env FINNDAEMON_HOME="$HV" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
   mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
+  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" registrar-hub-publish "$HV/registrar-hub/secrets/eventhub-publish.token" publish registrar
   mark "$STEPS" registrar-hub; fi
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" thesis_published "thesis_id,horizon,origin,url" registrar no
 ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" thesis_updated "thesis_id,move,price,url" registrar no
 echo "-- Predictor (S14, 8708)"
 if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; else
@@ -401,22 +408,147 @@ if [ "$HAVE_SYSTEMD" = 1 ]; then
           "$HERE/systemd/$f" > "$SRV/share/systemd-user/$f"
     fi
   done
+  if [ "$PG_MODE" != no ]; then
+    render_user_unit() {   # render_user_unit TEMPLATE_FILE OUT_FILE [EXTRA_SED...]
+      local src="$1" dst="$2"; shift 2
+      sed -e "s#@CODE_DIR@#$LINK/lib#g" \
+          -e "s#@FINNDAEMON_HOME@#$LINK/var#g" \
+          -e "s#@SECRETS_DIR@#$SRV/etc/secrets#g" \
+          -e "s#@USER@#$ME#g" -e "s#@DESK_USER@#$ME#g" \
+          -e "s#@HUB_INGEST_CALENDAR@#${HUB_INGEST_CAL:-Mon..Fri *-*-* *:0/15}#g" \
+          -e "s#@DESK_RUN_CALENDAR@#${DESK_RUN_CAL:-${DK_RUN_CAL:-Mon..Fri *-*-* *:0/15}}#g" \
+          -e "s#@SCREENER_RUN_CALENDAR@#${SCREENER_RUN_CAL:-Mon..Fri *-*-* 18:30:00}#g" \
+          -e "s#@SCREENER_GRADE_CALENDAR@#${SCREENER_GRADE_CAL:-Mon..Fri *-*-* 18:40:00}#g" \
+          -e "/^User=/d" -e "/^Group=/d" \
+          -e "/^Protect[A-Za-z]*=/d" -e "/^ReadWritePaths=/d" \
+          -e "/^Private[A-Za-z]*=/d" -e "/^Restrict[A-Za-z]*=/d" \
+          -e "/^SystemCall/d" -e "/^Capability/d" -e "/^NoNewPrivileges=/d" \
+          -e "/^IPAddress/d" -e "/^LockPersonality=/d" -e "/^UMask=/d" \
+          -e "s#^WantedBy=finndaemon.target#WantedBy=default.target#" \
+          -e "/^PartOf=finndaemon.target/d" \
+          "$@" "$src" > "$dst"
+    }
+    echo "+ render finndaemon-registrar-hub-relay.{service,timer} -> $LINK/share/systemd-user/ (default: ${HUB_RELAY_CAL:-*:0/5})"
+    echo "+ render finndaemon-registrar-hub-track.{service,timer} -> $LINK/share/systemd-user/ (default: ${HUB_TRACK_CAL:-Mon..Fri *-*-* 18:45:00}; runs track then gate-snapshot)"
+    echo "+ render finndaemon-registrar-hub-ingest.{service,timer} -> $LINK/share/systemd-user/ (default: ${HUB_INGEST_CAL:-Mon..Fri *-*-* *:0/15})"
+    echo "+ render finndaemon-desk-run.{service,timer} -> $LINK/share/systemd-user/ (default: ${DESK_RUN_CAL:-${DK_RUN_CAL:-Mon..Fri *-*-* *:0/15}}; --max-candidates 5)"
+    echo "+ render finndaemon-screener-coverage.{service,timer} -> $LINK/share/systemd-user/ (default: ${SCREENER_COVERAGE_CAL:-Mon..Fri *-*-* 18:15:00})"
+    echo "+ render finndaemon-screener-run.{service,timer} -> $LINK/share/systemd-user/ (default: ${SCREENER_RUN_CAL:-Mon..Fri *-*-* 18:30:00})"
+    echo "+ render finndaemon-screener-grade.{service,timer} -> $LINK/share/systemd-user/ (default: ${SCREENER_GRADE_CAL:-Mon..Fri *-*-* 18:40:00})"
+    RENDERED="$RENDERED finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.service finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.service finndaemon-desk-run.timer finndaemon-screener-coverage.service finndaemon-screener-coverage.timer finndaemon-screener-run.service finndaemon-screener-run.timer finndaemon-screener-grade.service finndaemon-screener-grade.timer"
+    if [ "$DRY" -ne 1 ]; then
+      mkdir -p "$SRV/share/systemd-user"
+      cat > "$SRV/share/systemd-user/finndaemon-registrar-hub-relay.service" <<EOF
+[Unit]
+Description=FinnancialDaemon Registrar-Hub job: relay outbox to EventHub
+After=network-online.target postgresql.service finndaemon-eventhub.service
+
+[Service]
+Type=oneshot
+Environment=FINNDAEMON_HOME=$LINK/var
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=REGISTRAR_HOME=$LINK/var/registrar-hub
+Environment=EVENTHUB_URL=http://127.0.0.1:8704/v1
+Environment=EVENTHUB_TOKEN_FILE=$LINK/var/registrar-hub/secrets/eventhub-publish.token
+ExecStart=$LINK/lib/Registrar/.venv/bin/registrar --plane hub relay --once
+EOF
+      cat > "$SRV/share/systemd-user/finndaemon-registrar-hub-relay.timer" <<EOF
+[Unit]
+Description=FinnancialDaemon Registrar-Hub relay schedule (default: every 5 minutes)
+
+[Timer]
+OnCalendar=${HUB_RELAY_CAL:-*:0/5}
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+EOF
+      cat > "$SRV/share/systemd-user/finndaemon-registrar-hub-track.service" <<EOF
+[Unit]
+Description=FinnancialDaemon Registrar-Hub job: shadow tracking and gate snapshot
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+Environment=FINNDAEMON_HOME=$LINK/var
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=REGISTRAR_HOME=$LINK/var/registrar-hub
+ExecStart=$LINK/lib/Registrar/.venv/bin/registrar --plane hub track
+ExecStart=$LINK/lib/Registrar/.venv/bin/registrar --plane hub gate-snapshot
+EOF
+      cat > "$SRV/share/systemd-user/finndaemon-registrar-hub-track.timer" <<EOF
+[Unit]
+Description=FinnancialDaemon Registrar-Hub track and gate-snapshot schedule (default: weekday after close)
+
+[Timer]
+OnCalendar=${HUB_TRACK_CAL:-Mon..Fri *-*-* 18:45:00}
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+EOF
+      render_user_unit "$HERE/systemd/finndaemon-registrar-hub-ingest.service" "$SRV/share/systemd-user/finndaemon-registrar-hub-ingest.service"
+      render_user_unit "$HERE/systemd/finndaemon-registrar-hub-ingest.timer" "$SRV/share/systemd-user/finndaemon-registrar-hub-ingest.timer"
+      render_user_unit "$HERE/systemd/finndaemon-desk-run.service" "$SRV/share/systemd-user/finndaemon-desk-run.service" -e "s#/desk run\$#/desk run --max-candidates 5#"
+      render_user_unit "$HERE/systemd/finndaemon-desk-run.timer" "$SRV/share/systemd-user/finndaemon-desk-run.timer"
+      cat > "$SRV/share/systemd-user/finndaemon-screener-coverage.service" <<EOF
+[Unit]
+Description=FinnancialDaemon Screener job: coverage
+After=network-online.target postgresql.service finndaemon-datafeeder.service finndaemon-eventhub.service
+
+[Service]
+Type=oneshot
+Environment=FINNDAEMON_HOME=$LINK/var
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener coverage
+SuccessExitStatus=3
+EOF
+      cat > "$SRV/share/systemd-user/finndaemon-screener-coverage.timer" <<EOF
+[Unit]
+Description=FinnancialDaemon Screener coverage schedule (default: weekday after close)
+
+[Timer]
+OnCalendar=${SCREENER_COVERAGE_CAL:-Mon..Fri *-*-* 18:15:00}
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+EOF
+      render_user_unit "$HERE/systemd/finndaemon-screener-run.service" "$SRV/share/systemd-user/finndaemon-screener-run.service"
+      render_user_unit "$HERE/systemd/finndaemon-screener-run.timer" "$SRV/share/systemd-user/finndaemon-screener-run.timer"
+      render_user_unit "$HERE/systemd/finndaemon-screener-grade.service" "$SRV/share/systemd-user/finndaemon-screener-grade.service"
+      render_user_unit "$HERE/systemd/finndaemon-screener-grade.timer" "$SRV/share/systemd-user/finndaemon-screener-grade.timer"
+    fi
+  fi
   run install -d -m 755 "$SRV/share/systemd-user"
   if [ "$DRY" = 1 ]; then
     for f in $RENDERED; do run systemctl --user link "$LINK/share/systemd-user/$f"; done
   else
-    for f in "$SRV/share/systemd-user/"*.service; do
+    for f in "$SRV/share/systemd-user/"*.service "$SRV/share/systemd-user/"*.timer; do
       [ -e "$f" ] || continue
       b="$(basename "$f")"
       run systemctl --user link "$LINK/share/systemd-user/$b"
     done
   fi
   run systemctl --user daemon-reload
+  if [ "$PG_MODE" != no ]; then
+    run systemctl --user enable --now finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.timer finndaemon-screener-coverage.timer finndaemon-screener-run.timer finndaemon-screener-grade.timer
+  fi
   note "linked, not enabled or started: nothing runs until you start it"
   note "to survive logout, run yourself: loginctl enable-linger $ME (NOT VERIFIED; WSL2 needs systemd enabled)"
   if [ "$PG_MODE" = no ]; then note "no job timers: PostgreSQL is off and the Registrar jobs need it"; fi
 elif [ -n "${CALS[*]}" ]; then
   note "systemd not available (WSL2 default): jobs need systemd --user timers; the pidfile supervisor is installed at share/libexec/supervisor.sh"
+fi
+if [ "$HAVE_SYSTEMD" = 0 ] && [ "$PG_MODE" != no ]; then
+  note "default Hub cron lines (without systemd, add to crontab -e with flock -n):"
+  note "  */5 * * * * flock -n /tmp/finn-hub-relay.lock env REGISTRAR_HOME=$LINK/var/registrar-hub EVENTHUB_URL=http://127.0.0.1:8704/v1 EVENTHUB_TOKEN_FILE=$LINK/var/registrar-hub/secrets/eventhub-publish.token $LINK/lib/Registrar/.venv/bin/registrar --plane hub relay --once"
+  note "  45 18 * * 1-5 flock -n /tmp/finn-hub-track.lock env REGISTRAR_HOME=$LINK/var/registrar-hub sh -c '$LINK/lib/Registrar/.venv/bin/registrar --plane hub track && $LINK/lib/Registrar/.venv/bin/registrar --plane hub gate-snapshot'"
+  note "  */15 * * * 1-5 flock -n /tmp/finn-hub-ingest.lock env REGISTRAR_HOME=$LINK/var/registrar-hub $LINK/lib/Registrar/.venv/bin/registrar --plane hub ingest --desk $LINK/var/desk"
+  note "  */15 * * * 1-5 flock -n /tmp/finn-desk-run.lock env FINNDAEMON_HOME=$LINK/var DESK_STARTED_BY=scheduler $LINK/lib/Desk/.venv/bin/desk --home $LINK/var/desk run --max-candidates 5"
+  note "  15 18 * * 1-5 flock -n /tmp/finn-screener-coverage.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener coverage"
+  note "  30 18 * * 1-5 flock -n /tmp/finn-screener-run.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener run"
+  note "  40 18 * * 1-5 flock -n /tmp/finn-screener-grade.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener grade"
 fi
 
 # Step 9b: Calendar timers (systemd --user; only the calendars you give)
