@@ -432,6 +432,8 @@ check "P0 regressions: default ticker lists seeded in DataFeeder and NewsFeeder"
    done'
 check "P0 regressions: registrar --plane hub settings show called with REGISTRAR_HOME" \
   'grep -qF "REGISTRAR_HOME=$SRV/var/registrar-hub Registrar/registrar --plane hub settings show" "$LOG"'
+check "P0 regressions: predictor config show called with --home" \
+  'grep -qF "Predictor/predictor --home $SRV/var/predictor config show" "$LOG"'
 export DPKG_INSTALLED=""
 
 echo "# linux_c.sh: mode C stubbed run, systemd absent (WSL2 default)"
@@ -479,7 +481,9 @@ rc=$?
 check "linux dry run: dedicated screener-publish token (source screener) planned" \
   '[ $rc -eq 0 ] && grep -q "tokens create screener-publish --scopes publish --source screener --ttl 30d --file .*screener/secrets/eventhub-publish.token" "$T/out"'
 check "linux dry run (no systemd): registrar-hub-publish token (source registrar) and default cron lines planned" \
-  'grep -q "tokens create registrar-hub-publish --scopes publish --source registrar --ttl 30d --file .*registrar-hub/secrets/eventhub-publish.token" "$T/out" && grep -q "default Hub cron lines" "$T/out" && grep -q "registrar --plane hub relay --once" "$T/out" && grep -q "registrar --plane hub track && .*registrar --plane hub gate-snapshot" "$T/out" && grep -q "registrar --plane hub ingest --desk" "$T/out" && grep -q "desk --home .* run --max-candidates 5" "$T/out" && grep -q "screener --home .* coverage" "$T/out" && grep -q "screener --home .* run" "$T/out" && grep -q "screener --home .* grade" "$T/out"'
+  'grep -q "tokens create registrar-hub-publish --scopes publish --source registrar --ttl 30d --file .*registrar-hub/secrets/eventhub-publish.token" "$T/out" && grep -q "default Hub cron lines" "$T/out" && grep -q "registrar --plane hub relay --once" "$T/out" && grep -q "registrar --plane hub track && .*registrar --plane hub gate-snapshot" "$T/out" && grep -q "registrar --plane hub ingest --desk" "$T/out" && grep -q "desk --home .* run --max-candidates 5" "$T/out" && grep -q "screener --home .* coverage" "$T/out" && grep -q "screener --home .* run" "$T/out" && grep -q "screener --home .* grade" "$T/out" && grep -q "30 17 \* \* 1-5 .*predictor --home .* score" "$T/out" && grep -q "0 9 \* \* 6 .*predictor --home .* train" "$T/out"'
+check "linux dry run: predictor default settings planned" \
+  'grep -q "config set min_sample_size 50" "$T/out" && grep -q "config set evaluation.train_months 6" "$T/out" && grep -q "config set evaluation.test_months 2" "$T/out" && grep -q "config set evaluation.step_months 1" "$T/out" && grep -q "config set holdout.start 2027-01-01" "$T/out" && grep -q "config set holdout.end 2027-03-31" "$T/out" && grep -q "config set http.timeout_s 15" "$T/out" && grep -q "config set hub.url http://127.0.0.1:" "$T/out" && grep -q "config set hub.token_file .*predictor/secrets/hub.token" "$T/out" && grep -q "config set screener.url http://127.0.0.1:" "$T/out" && grep -q "config set screener.token_file .*predictor/secrets/screener.token" "$T/out"'
 check "linux dry run: eodhd-refresh default config noted" \
   'grep -q "eodhd-refresh set --list universe --limit 20 --business-interval 3600 --off-interval 21600" "$T/out"'
 check "linux dry run: all 5 Screener kinds (source screener), thesis_published and thesis_updated (source registrar) planned with exact keys" \
@@ -488,7 +492,7 @@ fresh
 INFRA_FORCE_SYSTEMD=1 STUB_EXEC=1 inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
 rc=$?
 check "linux dry run (systemd): default Hub/Desk/Screener timers planned and enabled" \
-  '[ $rc -eq 0 ] && grep -q "finndaemon-registrar-hub-relay.{service,timer}" "$T/out" && grep -q "finndaemon-registrar-hub-track.{service,timer}" "$T/out" && grep -q "finndaemon-registrar-hub-ingest.{service,timer}" "$T/out" && grep -q "finndaemon-desk-run.{service,timer}" "$T/out" && grep -q "finndaemon-screener-coverage.{service,timer}" "$T/out" && grep -q "finndaemon-screener-run.{service,timer}" "$T/out" && grep -q "finndaemon-screener-grade.{service,timer}" "$T/out" && grep -q "systemctl --user enable --now finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.timer finndaemon-screener-coverage.timer finndaemon-screener-run.timer finndaemon-screener-grade.timer" "$T/out"'
+  '[ $rc -eq 0 ] && grep -q "finndaemon-registrar-hub-relay.{service,timer}" "$T/out" && grep -q "finndaemon-registrar-hub-track.{service,timer}" "$T/out" && grep -q "finndaemon-registrar-hub-ingest.{service,timer}" "$T/out" && grep -q "finndaemon-desk-run.{service,timer}" "$T/out" && grep -q "finndaemon-screener-coverage.{service,timer}" "$T/out" && grep -q "finndaemon-screener-run.{service,timer}" "$T/out" && grep -q "finndaemon-screener-grade.{service,timer}" "$T/out" && grep -q "finndaemon-predictor-score.{service,timer}.*Mon\.\.Fri \*-\*-\* 17:30:00" "$T/out" && grep -q "finndaemon-predictor-train.{service,timer}.*Sat \*-\*-\* 09:00:00" "$T/out" && grep -q "systemctl --user enable --now finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.timer finndaemon-screener-coverage.timer finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-predictor-score.timer finndaemon-predictor-train.timer" "$T/out"'
 
 echo "# linux_c.sh: dry-run mutates nothing (no files created)"
 fresh

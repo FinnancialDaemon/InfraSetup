@@ -315,6 +315,48 @@ seed_hub_settings() {
     fi
   done
 }
+seed_predictor_settings() {
+  local pr_cli="$L/Predictor/.venv/bin/predictor" pr_home="$HV/predictor"
+  local kv k v k_re out rc
+  local defaults=(
+    "min_sample_size=50"
+    "evaluation.train_months=6"
+    "evaluation.test_months=2"
+    "evaluation.step_months=1"
+    "holdout.start=2027-01-01"
+    "holdout.end=2027-03-31"
+    "http.timeout_s=15"
+    "hub.url=http://127.0.0.1:${HUB_PORT:-8707}"
+    "hub.token_file=$pr_home/secrets/hub.token"
+    "screener.url=http://127.0.0.1:${SCREENER_PORT:-8705}"
+    "screener.token_file=$pr_home/secrets/screener.token"
+  )
+  if [ "$DRY" -eq 1 ]; then
+    for kv in "${defaults[@]}"; do
+      k="${kv%%=*}"; v="${kv#*=}"
+      echo "+ (if unset) $pr_cli --home $pr_home config set $k $v"
+    done
+    return 0
+  fi
+  if [ ! -x "$pr_cli" ]; then
+    note "Predictor CLI not found at $pr_cli: skipping Predictor settings seed"
+    return 0
+  fi
+  out="$("$pr_cli" --home "$pr_home" config show 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    note "warning: predictor config show failed (exit $rc); skipping Predictor settings seed"
+    return 0
+  fi
+  for kv in "${defaults[@]}"; do
+    k="${kv%%=*}"; v="${kv#*=}"
+    k_re="${k//./\\.}"
+    if printf '%s\n' "$out" | grep -qE "^${k_re}[[:space:]]+unset$"; then
+      runok "$pr_cli" --home "$pr_home" config set "$k" "$v" || note "could not set Predictor setting $k (above)"
+    else
+      note "Predictor setting $k: already set (kept)"
+    fi
+  done
+}
 echo "-- EventHub (S4, 8704)"
 if already "$STEPS" eventhub "$L/EventHub/.venv/bin/eventhub" 8704; then :; else
 must "$L/EventHub/install.sh"; run "$L/EventHub/install.sh"
@@ -373,6 +415,7 @@ if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; e
 must "$L/Predictor/pyproject.toml"
 if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/install.sh" --python "$(command -v "$PY" || echo "$PY")"; else venv "$L/Predictor" ""; fi
 run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
+seed_predictor_settings
 mark "$STEPS" predictor; fi
 echo "-- Desk (S12, intake 8706; run job)"
 if already "$STEPS" desk "$L/Desk/.venv/bin/desk" 8706; then :; else

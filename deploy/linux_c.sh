@@ -366,6 +366,48 @@ seed_hub_settings() {
     fi
   done
 }
+seed_predictor_settings() {
+  local pr_cli="$L/Predictor/.venv/bin/predictor" pr_home="$HV/predictor"
+  local kv k v k_re out rc
+  local defaults=(
+    "min_sample_size=50"
+    "evaluation.train_months=6"
+    "evaluation.test_months=2"
+    "evaluation.step_months=1"
+    "holdout.start=2027-01-01"
+    "holdout.end=2027-03-31"
+    "http.timeout_s=15"
+    "hub.url=http://127.0.0.1:${HUB_PORT:-8707}"
+    "hub.token_file=$pr_home/secrets/hub.token"
+    "screener.url=http://127.0.0.1:${SCREENER_PORT:-8705}"
+    "screener.token_file=$pr_home/secrets/screener.token"
+  )
+  if [ "$DRY" -eq 1 ]; then
+    for kv in "${defaults[@]}"; do
+      k="${kv%%=*}"; v="${kv#*=}"
+      echo "+ (if unset) $pr_cli --home $pr_home config set $k $v"
+    done
+    return 0
+  fi
+  if [ ! -x "$pr_cli" ]; then
+    note "Predictor CLI not found at $pr_cli: skipping Predictor settings seed"
+    return 0
+  fi
+  out="$("$pr_cli" --home "$pr_home" config show 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    note "warning: predictor config show failed (exit $rc); skipping Predictor settings seed"
+    return 0
+  fi
+  for kv in "${defaults[@]}"; do
+    k="${kv%%=*}"; v="${kv#*=}"
+    k_re="${k//./\\.}"
+    if printf '%s\n' "$out" | grep -qE "^${k_re}[[:space:]]+unset$"; then
+      runok "$pr_cli" --home "$pr_home" config set "$k" "$v" || note "could not set Predictor setting $k (above)"
+    else
+      note "Predictor setting $k: already set (kept)"
+    fi
+  done
+}
 
 if [ "$PG_MODE" != no ]; then
 echo "-- EventHub (S4, 8704)"
@@ -439,6 +481,7 @@ if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; e
       [ -f "$hub_tok" ] && chmod 600 "$hub_tok" 2>/dev/null || true
     fi
   fi
+  seed_predictor_settings
   mark "$STEPS" predictor; fi
 echo "-- Desk (S12, intake 8706)"
 if already "$STEPS" desk "$L/Desk/.venv/bin/desk" 8706; then :; else
@@ -536,6 +579,8 @@ if [ "$HAVE_SYSTEMD" = 1 ]; then
           -e "s#@DESK_RUN_CALENDAR@#${DESK_RUN_CAL:-${DK_RUN_CAL:-Mon..Fri *-*-* *:0/15}}#g" \
           -e "s#@SCREENER_RUN_CALENDAR@#${SCREENER_RUN_CAL:-Mon..Fri *-*-* 18:30:00}#g" \
           -e "s#@SCREENER_GRADE_CALENDAR@#${SCREENER_GRADE_CAL:-Mon..Fri *-*-* 18:40:00}#g" \
+          -e "s#@PREDICTOR_SCORE_CALENDAR@#${PREDICTOR_SCORE_CAL:-Mon..Fri *-*-* 17:30:00}#g" \
+          -e "s#@PREDICTOR_TRAIN_CALENDAR@#${PREDICTOR_TRAIN_CAL:-Sat *-*-* 09:00:00}#g" \
           -e "/^User=/d" -e "/^Group=/d" \
           -e "/^Protect[A-Za-z]*=/d" -e "/^ReadWritePaths=/d" \
           -e "/^Private[A-Za-z]*=/d" -e "/^Restrict[A-Za-z]*=/d" \
@@ -552,7 +597,9 @@ if [ "$HAVE_SYSTEMD" = 1 ]; then
     echo "+ render finndaemon-screener-coverage.{service,timer} -> $LINK/share/systemd-user/ (default: ${SCREENER_COVERAGE_CAL:-Mon..Fri *-*-* 18:15:00})"
     echo "+ render finndaemon-screener-run.{service,timer} -> $LINK/share/systemd-user/ (default: ${SCREENER_RUN_CAL:-Mon..Fri *-*-* 18:30:00})"
     echo "+ render finndaemon-screener-grade.{service,timer} -> $LINK/share/systemd-user/ (default: ${SCREENER_GRADE_CAL:-Mon..Fri *-*-* 18:40:00})"
-    RENDERED="$RENDERED finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.service finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.service finndaemon-desk-run.timer finndaemon-screener-coverage.service finndaemon-screener-coverage.timer finndaemon-screener-run.service finndaemon-screener-run.timer finndaemon-screener-grade.service finndaemon-screener-grade.timer"
+    echo "+ render finndaemon-predictor-score.{service,timer} -> $LINK/share/systemd-user/ (default: ${PREDICTOR_SCORE_CAL:-Mon..Fri *-*-* 17:30:00})"
+    echo "+ render finndaemon-predictor-train.{service,timer} -> $LINK/share/systemd-user/ (default: ${PREDICTOR_TRAIN_CAL:-Sat *-*-* 09:00:00})"
+    RENDERED="$RENDERED finndaemon-registrar-hub-relay.service finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.service finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.service finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.service finndaemon-desk-run.timer finndaemon-screener-coverage.service finndaemon-screener-coverage.timer finndaemon-screener-run.service finndaemon-screener-run.timer finndaemon-screener-grade.service finndaemon-screener-grade.timer finndaemon-predictor-score.service finndaemon-predictor-score.timer finndaemon-predictor-train.service finndaemon-predictor-train.timer"
     if [ "$DRY" -ne 1 ]; then
       mkdir -p "$SRV/share/systemd-user"
       cat > "$SRV/share/systemd-user/finndaemon-registrar-hub-relay.service" <<EOF
@@ -635,6 +682,10 @@ EOF
       render_user_unit "$HERE/systemd/finndaemon-screener-run.timer" "$SRV/share/systemd-user/finndaemon-screener-run.timer"
       render_user_unit "$HERE/systemd/finndaemon-screener-grade.service" "$SRV/share/systemd-user/finndaemon-screener-grade.service"
       render_user_unit "$HERE/systemd/finndaemon-screener-grade.timer" "$SRV/share/systemd-user/finndaemon-screener-grade.timer"
+      render_user_unit "$HERE/systemd/finndaemon-predictor-score.service" "$SRV/share/systemd-user/finndaemon-predictor-score.service"
+      render_user_unit "$HERE/systemd/finndaemon-predictor-score.timer" "$SRV/share/systemd-user/finndaemon-predictor-score.timer"
+      render_user_unit "$HERE/systemd/finndaemon-predictor-train.service" "$SRV/share/systemd-user/finndaemon-predictor-train.service"
+      render_user_unit "$HERE/systemd/finndaemon-predictor-train.timer" "$SRV/share/systemd-user/finndaemon-predictor-train.timer"
     fi
   fi
   run install -d -m 755 "$SRV/share/systemd-user"
@@ -649,7 +700,7 @@ EOF
   fi
   run systemctl --user daemon-reload
   if [ "$PG_MODE" != no ]; then
-    run systemctl --user enable --now finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.timer finndaemon-screener-coverage.timer finndaemon-screener-run.timer finndaemon-screener-grade.timer
+    run systemctl --user enable --now finndaemon-registrar-hub-relay.timer finndaemon-registrar-hub-track.timer finndaemon-registrar-hub-ingest.timer finndaemon-desk-run.timer finndaemon-screener-coverage.timer finndaemon-screener-run.timer finndaemon-screener-grade.timer finndaemon-predictor-score.timer finndaemon-predictor-train.timer
   fi
   note "linked, not enabled or started: nothing runs until you start it"
   note "to survive logout, run yourself: loginctl enable-linger $ME (NOT VERIFIED; WSL2 needs systemd enabled)"
@@ -666,6 +717,8 @@ if [ "$HAVE_SYSTEMD" = 0 ] && [ "$PG_MODE" != no ]; then
   note "  15 18 * * 1-5 flock -n /tmp/finn-screener-coverage.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener coverage"
   note "  30 18 * * 1-5 flock -n /tmp/finn-screener-run.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener run"
   note "  40 18 * * 1-5 flock -n /tmp/finn-screener-grade.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Screener/.venv/bin/screener --home $LINK/var/screener grade"
+  note "  30 17 * * 1-5 flock -n /tmp/finn-predictor-score.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Predictor/.venv/bin/predictor --home $LINK/var/predictor score"
+  note "  0 9 * * 6 flock -n /tmp/finn-predictor-train.lock env FINNDAEMON_HOME=$LINK/var $LINK/lib/Predictor/.venv/bin/predictor --home $LINK/var/predictor train"
 fi
 
 # Step 9b: Calendar timers (systemd --user; only the calendars you give)
