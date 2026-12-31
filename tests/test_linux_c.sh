@@ -39,7 +39,7 @@ E2
   for c in eventhub datafeeder newsfeeder analysts finn registrar screener desk finnproxy predictor; do
     cat > "$d/.venv/bin/$c" <<E2
 #!/bin/sh
-echo "$1/$c \$*" >> "\$LOG"
+echo "\${REGISTRAR_HOME:+REGISTRAR_HOME=\$REGISTRAR_HOME }$1/$c \$*" >> "\$LOG"
 f=""; p=""; for a in "\$@"; do [ "\$p" = "--file" ] && f="\$a"; p="\$a"; done
 if [ -n "\$f" ]; then d="\$f"; case "\$f" in *..*) echo "stub: .. in \$f" >&2; exit 1 ;; esac; while [ "\$d" != / ] && [ "\$d" != . ]; do d="\$(dirname "\$d")"; [ ! -L "\$d" ] || { echo "stub: symlink ancestor \$d in \$f" >&2; exit 1; }; done; ( umask 077; echo stub-not-a-token > "\$f" ); fi
 exit 0
@@ -390,6 +390,49 @@ check "systemd: timers enabled with --now, loginctl enable-linger is printed not
   'grep -q "systemctl --user enable --now finndaemon-submissions-poll.timer" "$T/out" && ! grep -q "^+ loginctl\|loginctl enable-linger" "$CALLS"'
 check "deskhosts not invoked under --yes --postgres no (section is skipped)" \
   '! grep -q "deskhosts" "$CALLS"'
+
+echo "# linux_c.sh: mode C stubbed run with postgres (P0 regressions)"
+fresh
+export DPKG_INSTALLED="postgresql-17 postgresql-client-17"
+STUB_EXEC=1 inst --mode C --yes --approve-sudo --generate-passwords --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "stubbed mode C with postgres: exit 0" '[ $rc -eq 0 ]'
+check "P0 regressions: no literal NAME token name in any logged CLI call" \
+  '! grep -qE "tokens? create NAME( |$)" "$LOG"'
+check "P0 regressions: registrar --plane hub migrate and doctor called with REGISTRAR_HOME=.../registrar-hub" \
+  'grep -qF "REGISTRAR_HOME=$SRV/var/registrar-hub Registrar/registrar --plane hub migrate" "$LOG" && grep -qF "REGISTRAR_HOME=$SRV/var/registrar-hub Registrar/registrar --plane hub doctor" "$LOG"'
+check "P0 regressions: registrar --plane hub token create predictor (singular token, REGISTRAR_HOME, not tokens)" \
+  'grep -qE "^REGISTRAR_HOME=$SRV/var/registrar-hub Registrar/registrar --plane hub token create predictor --ttl 30d --file .*/etc/secrets/predictor/hub\.token$" "$LOG" && ! grep -q "registrar --plane hub tokens create" "$LOG"'
+check "P0 regressions: eventhub tokens create arg order, count, and --source on all publish tokens" \
+  'grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create screener-publish --scopes publish --source screener --ttl 30d --file .*/etc/secrets/screener/eventhub-publish\.token$" "$LOG" &&
+   grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --ttl 30d --file .*/etc/secrets/registrar-hub/eventhub-publish\.token$" "$LOG" &&
+   grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create predictor-publish --scopes publish --source predictor --ttl 30d --file .*/etc/secrets/predictor/eventhub-publish\.token$" "$LOG" &&
+   grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create desk-publish --scopes publish --source desk --ttl 30d --file .*/etc/secrets/desk/eventhub-publish\.token$" "$LOG" &&
+   grep -qE "^EventHub/eventhub --home $WS/var/eventhub-local --instance local tokens create eventhub-manual --scopes publish --source manual --ttl 30d --file .*/etc/secrets/analysts/eventhub-manual\.token$" "$LOG"'
+check "P0 regressions: every eventhub tokens create call with --scopes publish has a valid non-empty --source" \
+  '! grep "EventHub/eventhub " "$LOG" | grep "tokens create " | grep -- "--scopes publish" | grep -qvE -- "--source [a-z][a-z0-9_-]*( |$)"'
+check "P0 regressions: minted token files exist with mode 0600" \
+  'for tf in \
+     "$SRV/etc/secrets/datafeeder/eventhub-publish.token" \
+     "$SRV/etc/secrets/newsfeeder/eventhub-publish.token" \
+     "$SRV/etc/secrets/screener/eventhub-publish.token" \
+     "$SRV/etc/secrets/registrar-hub/eventhub-publish.token" \
+     "$SRV/etc/secrets/predictor/hub.token" \
+     "$SRV/etc/secrets/predictor/eventhub-publish.token" \
+     "$SRV/etc/secrets/desk/eventhub-publish.token" \
+     "$WS/etc/secrets/analysts/eventhub-manual.token"; do
+     [ -f "$tf" ] && [ "$(mode_of "$tf")" = 600 ] || { echo "bad mode or missing: $tf"; exit 1; }
+   done'
+check "P0 regressions: default ticker lists seeded in DataFeeder and NewsFeeder" \
+  'for ln in priority benchmarks; do
+     grep -qE "^DataFeeder/datafeeder --home $SRV/var/datafeeder lists show $ln$" "$LOG" &&
+     grep -qE "^DataFeeder/datafeeder --home $SRV/var/datafeeder lists add $ln " "$LOG" &&
+     grep -qE "^NewsFeeder/newsfeeder --home $SRV/var/newsfeeder lists show $ln$" "$LOG" &&
+     grep -qE "^NewsFeeder/newsfeeder --home $SRV/var/newsfeeder lists import $ln .*/default_lists/$ln\.txt$" "$LOG" || exit 1
+   done'
+check "P0 regressions: registrar --plane hub settings show called with REGISTRAR_HOME" \
+  'grep -qF "REGISTRAR_HOME=$SRV/var/registrar-hub Registrar/registrar --plane hub settings show" "$LOG"'
+export DPKG_INSTALLED=""
 
 echo "# linux_c.sh: mode C stubbed run, systemd absent (WSL2 default)"
 # systemctl --user show-environment exits 1: no user systemd manager

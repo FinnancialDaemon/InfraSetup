@@ -235,8 +235,8 @@ mk_token() {
   must "$cli"
   echo "+ env FINNDAEMON_HOME=$HV $cli --home $home ${inst:+--instance $inst }tokens create $name ${scopes:+--scopes $scopes }${source:+--source $source }--ttl $TTL --file $file"
   [ "$DRY" -eq 1 ] && return 0
-  mkdir -p "$(dirname "$file")" 2>/dev/null
-  env FINNDAEMON_HOME="$HV" "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --ttl "$TTL" --file "$file" || note "token create failed (above): create it yourself"
+  ( umask 077; mkdir -p "$(dirname "$file")" 2>/dev/null; env FINNDAEMON_HOME="$HV" "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --ttl "$TTL" --file "$file" ) || note "token create failed (above): create it yourself"
+  [ -f "$file" ] && chmod 600 "$file" 2>/dev/null || true
 }
 ensure_kind() {   # ensure_kind CLI HOME NAME KEYS SOURCES [WATCH_FLAG]
   local cli="$1" home="$2" name="$3" keys="$4" sources="$5" wf="${6:-no}"
@@ -265,6 +265,107 @@ already() {
   return 0
 }
 mark() { [ "$DRY" -eq 1 ] || [ -z "$FP" ] && return 0; grep -qxF "$2 $FP" "$1" 2>/dev/null && return 0; ( umask 077; echo "$2 $FP" >> "$1" ) 2>/dev/null || true; }
+seed_lists() {
+  local dl_dir="$HERE/default_lists"
+  local df_cli="$L/DataFeeder/.venv/bin/datafeeder" nf_cli="$L/NewsFeeder/.venv/bin/newsfeeder"
+  local df_home="$HV/datafeeder" nf_home="$HV/newsfeeder"
+  local name f out rc line syms=()
+  if [ ! -d "$dl_dir" ]; then
+    note "default_lists dir not found at $dl_dir: skipping list seeding"
+    return 0
+  fi
+  for name in universe watchlist priority benchmarks; do
+    f="$dl_dir/$name.txt"
+    [ -f "$f" ] || continue
+    syms=()
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%%#*}"
+      line="${line#"${line%%[![:space:]]*}"}"
+      line="${line%"${line##*[![:space:]]}"}"
+      [ -n "$line" ] && syms+=("$line")
+    done < "$f"
+    if [ "${#syms[@]}" -eq 0 ]; then
+      note "default_lists/$name.txt has no symbols: skipping"
+      continue
+    fi
+    if [ "$DRY" -eq 1 ]; then
+      echo "+ (if missing/empty) $df_cli --home $df_home lists create $name && $df_cli --home $df_home lists add $name ${syms[*]}"
+      echo "+ (if missing/empty) $nf_cli --home $nf_home lists import $name $f"
+      continue
+    fi
+    if [ -x "$df_cli" ]; then
+      out="$("$df_cli" --home "$df_home" lists show "$name" 2>&1)"; rc=$?
+      if [ "$rc" -eq 0 ]; then
+        if printf '%s\n' "$out" | grep -qE '^  [^[:space:](].*[[:space:]]+since '; then
+          note "DataFeeder list $name: already has members (kept)"
+        else
+          runok "$df_cli" --home "$df_home" lists add "$name" ${syms[@]+"${syms[@]}"} || note "could not seed DataFeeder list $name (above)"
+        fi
+      elif [ "$rc" -eq 2 ]; then
+        runok "$df_cli" --home "$df_home" lists create "$name" && runok "$df_cli" --home "$df_home" lists add "$name" ${syms[@]+"${syms[@]}"} || note "could not create/seed DataFeeder list $name (above)"
+      else
+        note "DataFeeder list $name: skipped (lists show exited $rc)"
+      fi
+    else
+      note "DataFeeder CLI not found at $df_cli: skipping list $name"
+    fi
+    if [ -x "$nf_cli" ]; then
+      out="$("$nf_cli" --home "$nf_home" lists show "$name" 2>&1)"; rc=$?
+      if [ "$rc" -eq 0 ]; then
+        if printf '%s\n' "$out" | grep -qE '^  [^[:space:](].*[[:space:]]+since '; then
+          note "NewsFeeder list $name: already has members (kept)"
+        else
+          runok "$nf_cli" --home "$nf_home" lists import "$name" "$f" || note "could not seed NewsFeeder list $name (above)"
+        fi
+      elif [ "$rc" -eq 2 ]; then
+        runok "$nf_cli" --home "$nf_home" lists import "$name" "$f" || note "could not create/seed NewsFeeder list $name (above)"
+      else
+        note "NewsFeeder list $name: skipped (lists show exited $rc)"
+      fi
+    else
+      note "NewsFeeder CLI not found at $nf_cli: skipping list $name"
+    fi
+  done
+}
+seed_hub_settings() {
+  local rg_cli="$L/Registrar/.venv/bin/registrar" rg_home="$HV/registrar-hub"
+  local kv k v out rc
+  local defaults=(
+    "calendar_symbol=SPY"
+    "max_filing_lag_sessions=1"
+    "min_sample_size=30"
+    "confidence_level=0.95"
+    "bootstrap_seed=42"
+    "bootstrap_resamples=10000"
+    "gate_min_closed_filled=50"
+    "gate_min_span_days=90"
+    "gate_min_mean_excess_pct=0.50"
+  )
+  if [ "$DRY" -eq 1 ]; then
+    for kv in "${defaults[@]}"; do
+      k="${kv%%=*}"; v="${kv#*=}"
+      echo "+ (if UNSET) env REGISTRAR_HOME=$rg_home $rg_cli --plane hub settings set $k $v"
+    done
+    return 0
+  fi
+  if [ ! -x "$rg_cli" ]; then
+    note "Registrar CLI not found at $rg_cli: skipping Hub settings seed"
+    return 0
+  fi
+  out="$(env REGISTRAR_HOME="$rg_home" "$rg_cli" --plane hub settings show 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    note "warning: registrar --plane hub settings show failed (exit $rc); skipping Hub settings seed"
+    return 0
+  fi
+  for kv in "${defaults[@]}"; do
+    k="${kv%%=*}"; v="${kv#*=}"
+    if printf '%s\n' "$out" | grep -qxF "$k = UNSET"; then
+      runok env REGISTRAR_HOME="$rg_home" "$rg_cli" --plane hub settings set "$k" "$v" || note "could not set Hub setting $k (above)"
+    else
+      note "Hub setting $k: already set (kept)"
+    fi
+  done
+}
 
 if [ "$PG_MODE" != no ]; then
 echo "-- EventHub (S4, 8704)"
@@ -284,6 +385,13 @@ if already "$STEPS" newsfeeder "$L/NewsFeeder/.venv/bin/newsfeeder" 8701 "$HV/ne
   run "$L/NewsFeeder/setup.sh" --non-interactive --home "$HV/newsfeeder" --token-name agents --token-file "$(phys_file "$HV/newsfeeder/secrets/agents.token")" --backend postgres --pg-dsn-file "$HV/newsfeeder/secrets/pg.dsn"
   mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
   mark "$STEPS" newsfeeder; fi
+echo "-- Default ticker lists (seed if missing/empty)"
+seed_lists
+echo "-- EODHD API key (optional; prices and news counts)"
+if [ "$DRY" -eq 1 ]; then note "would ask for it, hidden (Enter skips), for: $HV/datafeeder and $HV/newsfeeder"
+elif [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secrets/eodhd.token yourself (one line, mode 600) for: $HV/datafeeder and $HV/newsfeeder"
+elif [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked (put the key in <home>/secrets/eodhd.token yourself, mode 600)"   # piped lines are never taken as a key
+else "$HERE/eodhdkey.sh" "$HV/datafeeder" "$HV/newsfeeder" || note "the EODHD key was not stored (above); the install goes on"; fi
 if [ "$DRY" -eq 1 ]; then
   note "eodhd-refresh: if NewsFeeder supports it and $HV/newsfeeder/secrets/eodhd.token exists, runs: newsfeeder --home $HV/newsfeeder eodhd-refresh set --list universe --limit 20 --business-interval 3600 --off-interval 21600"
 elif [ -s "$HV/newsfeeder/secrets/eodhd.token" ] && [ -x "$L/NewsFeeder/.venv/bin/newsfeeder" ] && "$L/NewsFeeder/.venv/bin/newsfeeder" --home "$HV/newsfeeder" eodhd-refresh --help >/dev/null 2>&1; then
@@ -306,8 +414,9 @@ echo "-- Registrar-Hub (S13, 8707; Registrar checkout, plane hub)"
 if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token" "$HV/registrar-hub/secrets/eventhub-publish.token"; then :; else
   must "$L/Registrar/pyproject.toml"
   if [ "$DRY" -eq 1 ] || [ -x "$L/Registrar/install.sh" ]; then run "$L/Registrar/install.sh" --python "$(command -v "$PY" || echo "$PY")"; else echo "+ (Registrar needs a venv)"; fi
-  run env FINNDAEMON_HOME="$HV" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
-  runok env FINNDAEMON_HOME="$HV" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
+  run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub migrate
+  runok env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
+  seed_hub_settings
   mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
   mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" registrar-hub-publish "$HV/registrar-hub/secrets/eventhub-publish.token" publish registrar
   mark "$STEPS" registrar-hub; fi
@@ -318,16 +427,26 @@ if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; e
   must "$L/Predictor/pyproject.toml"
   if [ "$DRY" -eq 1 ] || [ -x "$L/Predictor/install.sh" ]; then run "$L/Predictor/install.sh" --python "$(command -v "$PY" || echo "$PY")"; else echo "+ (Predictor needs a venv)"; fi
   run env FINNDAEMON_HOME="$HV" "$L/Predictor/setup.sh" --home "$HV/predictor"
-  if [ "$DRY" -eq 1 ]; then echo "+ $L/Predictor/.venv/bin/predictor token create NAME --ttl $TTL --file $HV/predictor/secrets/hub.token"; fi
-  mk_token "$L/Predictor/.venv/bin/predictor" "$HV/predictor" NAME "$HV/predictor/secrets/hub.token" ""
-  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" predictor-publish "$HV/predictor/secrets/eventhub-publish.token" publish ""
+  if [ -e "$HV/predictor/secrets/hub.token" ]; then
+    note "token file $HV/predictor/secrets/hub.token already exists (kept)"
+  else
+    hub_tok="$(phys_file "$HV/predictor/secrets/hub.token")"
+    if [ "$DRY" -eq 1 ]; then
+      echo "+ env REGISTRAR_HOME=$HV/registrar-hub $L/Registrar/.venv/bin/registrar --plane hub token create predictor --ttl $TTL --file $hub_tok"
+    else
+      must "$L/Registrar/.venv/bin/registrar"
+      ( umask 077; mkdir -p "$(dirname "$hub_tok")" 2>/dev/null; env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub token create predictor --ttl "$TTL" --file "$hub_tok" ) || note "registrar hub token create failed (above): create it yourself"
+      [ -f "$hub_tok" ] && chmod 600 "$hub_tok" 2>/dev/null || true
+    fi
+  fi
+  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" predictor-publish "$HV/predictor/secrets/eventhub-publish.token" publish predictor
   mark "$STEPS" predictor; fi
 echo "-- Desk (S12, intake 8706)"
 if already "$STEPS" desk "$L/Desk/.venv/bin/desk" 8706; then :; else
   must "$L/Desk/pyproject.toml"
   if [ "$DRY" -eq 1 ] || [ -x "$L/Desk/install.sh" ]; then run "$L/Desk/install.sh"; else echo "+ (Desk needs a venv)"; fi
   run "$L/Desk/setup.sh" --home "$HV/desk"
-  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" desk-publish "$HV/desk/secrets/eventhub-publish.token" publish ""
+  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" desk-publish "$HV/desk/secrets/eventhub-publish.token" publish desk
   mark "$STEPS" desk; fi
 echo "-- private EventHub (W6, instance local, 127.0.0.1:8714)"
 if already "$WSTEPS" events-local "$L/EventHub/.venv/bin/eventhub" 8714; then :; else
@@ -341,7 +460,7 @@ if already "$WSTEPS" analysts "$L/Analysts/.venv/bin/finn" "" "$WV/analysts/secr
   run "$L/Analysts/setup.sh" --non-interactive --home "$WV/analysts"
   mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" analysts "$WV/analysts/secrets/datafeeder.token" ""
   mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" analysts "$WV/analysts/secrets/newsfeeder.token" ""
-  mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" analysts "$WV/analysts/secrets/eventhub-manual.token" publish manual "" local
+  mk_token "$L/EventHub/.venv/bin/eventhub" "$WV/eventhub-local" eventhub-manual "$WV/analysts/secrets/eventhub-manual.token" publish manual local
   mark "$WSTEPS" analysts; fi
 echo "-- Analyst and Counsel hosts (optional)"
 DH=("$L/Desk/.venv/bin/desk" "$HV/desk" "$SRV/etc/secrets/desk" "$HV/desk/hosts")
