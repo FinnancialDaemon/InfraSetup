@@ -439,14 +439,12 @@ if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; e
       [ -f "$hub_tok" ] && chmod 600 "$hub_tok" 2>/dev/null || true
     fi
   fi
-  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" predictor-publish "$HV/predictor/secrets/eventhub-publish.token" publish predictor
   mark "$STEPS" predictor; fi
 echo "-- Desk (S12, intake 8706)"
 if already "$STEPS" desk "$L/Desk/.venv/bin/desk" 8706; then :; else
   must "$L/Desk/pyproject.toml"
   if [ "$DRY" -eq 1 ] || [ -x "$L/Desk/install.sh" ]; then run "$L/Desk/install.sh"; else echo "+ (Desk needs a venv)"; fi
   run "$L/Desk/setup.sh" --home "$HV/desk"
-  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" desk-publish "$HV/desk/secrets/eventhub-publish.token" publish desk
   mark "$STEPS" desk; fi
 echo "-- private EventHub (W6, instance local, 127.0.0.1:8714)"
 if already "$WSTEPS" events-local "$L/EventHub/.venv/bin/eventhub" 8714; then :; else

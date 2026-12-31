@@ -406,9 +406,9 @@ check "P0 regressions: registrar --plane hub token create predictor (singular to
 check "P0 regressions: eventhub tokens create arg order, count, and --source on all publish tokens" \
   'grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create screener-publish --scopes publish --source screener --ttl 30d --file .*/etc/secrets/screener/eventhub-publish\.token$" "$LOG" &&
    grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create registrar-hub-publish --scopes publish --source registrar --ttl 30d --file .*/etc/secrets/registrar-hub/eventhub-publish\.token$" "$LOG" &&
-   grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create predictor-publish --scopes publish --source predictor --ttl 30d --file .*/etc/secrets/predictor/eventhub-publish\.token$" "$LOG" &&
-   grep -qE "^EventHub/eventhub --home $SRV/var/eventhub tokens create desk-publish --scopes publish --source desk --ttl 30d --file .*/etc/secrets/desk/eventhub-publish\.token$" "$LOG" &&
-   grep -qE "^EventHub/eventhub --home $WS/var/eventhub-local --instance local tokens create eventhub-manual --scopes publish --source manual --ttl 30d --file .*/etc/secrets/analysts/eventhub-manual\.token$" "$LOG"'
+   grep -qE "^EventHub/eventhub --home $WS/var/eventhub-local --instance local tokens create eventhub-manual --scopes publish --source manual --ttl 30d --file .*/etc/secrets/analysts/eventhub-manual\.token$" "$LOG" &&
+   ! grep -q "predictor-publish" "$LOG" &&
+   ! grep -q "desk-publish" "$LOG"'
 check "P0 regressions: every eventhub tokens create call with --scopes publish has a valid non-empty --source" \
   '! grep "EventHub/eventhub " "$LOG" | grep "tokens create " | grep -- "--scopes publish" | grep -qvE -- "--source [a-z][a-z0-9_-]*( |$)"'
 check "P0 regressions: minted token files exist with mode 0600" \
@@ -418,11 +418,11 @@ check "P0 regressions: minted token files exist with mode 0600" \
      "$SRV/etc/secrets/screener/eventhub-publish.token" \
      "$SRV/etc/secrets/registrar-hub/eventhub-publish.token" \
      "$SRV/etc/secrets/predictor/hub.token" \
-     "$SRV/etc/secrets/predictor/eventhub-publish.token" \
-     "$SRV/etc/secrets/desk/eventhub-publish.token" \
      "$WS/etc/secrets/analysts/eventhub-manual.token"; do
      [ -f "$tf" ] && [ "$(mode_of "$tf")" = 600 ] || { echo "bad mode or missing: $tf"; exit 1; }
-   done'
+   done
+   [ ! -e "$SRV/etc/secrets/predictor/eventhub-publish.token" ] &&
+   [ ! -e "$SRV/etc/secrets/desk/eventhub-publish.token" ]'
 check "P0 regressions: default ticker lists seeded in DataFeeder and NewsFeeder" \
   'for ln in priority benchmarks; do
      grep -qE "^DataFeeder/datafeeder --home $SRV/var/datafeeder lists show $ln$" "$LOG" &&
