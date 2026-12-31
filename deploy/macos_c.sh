@@ -172,6 +172,21 @@ mk_token() {   # mk_token CLI HOME NAME FILE SCOPES [SOURCE [INSTANCE]]: at the 
   must "$cli"
   run "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --ttl "$TTL" --file "$file"
 }
+ensure_kind() {   # ensure_kind CLI HOME NAME KEYS SOURCES [WATCH_FLAG]
+  local cli="$1" home="$2" name="$3" keys="$4" sources="$5" wf="${6:-no}"
+  local add_wf=() set_wf=(--no-watch-filtered)
+  if [ "$wf" = yes ]; then add_wf=(--watch-filtered); set_wf=(--watch-filtered); fi
+  must "$cli"
+  if [ "$DRY" -eq 1 ]; then
+    echo "+ $cli --home $home kinds add $name --keys $keys --sources $sources${add_wf:+ ${add_wf[*]}}   (or kinds set if present)"
+    return 0
+  fi
+  if "$cli" --home "$home" kinds list 2>/dev/null | awk '{print $1}' | grep -qxF "$name"; then
+    runok "$cli" --home "$home" kinds set "$name" --keys "$keys" --sources "$sources" "${set_wf[@]}" || note "could not update event kind $name (above)"
+  else
+    runok "$cli" --home "$home" kinds add "$name" --keys "$keys" --sources "$sources" ${add_wf[@]+"${add_wf[@]}"} || note "could not register event kind $name (above)"
+  fi
+}
 venv() {   # venv DIR EXTRA: a plain venv for a checkout that ships no install.sh
   must "$1/pyproject.toml"
   if [ "$DRY" -eq 0 ] && [ -x "$1/.venv/bin/python" ]; then note "$1/.venv already exists (kept)"; else run "$PY" -m venv "$1/.venv"; fi
@@ -221,12 +236,18 @@ elif [ "$YES" -eq 1 ]; then note "--yes: not asked; put the key in <home>/secret
 elif [ ! -t 0 ] && [ -z "${INFRA_PIPED_KEY:-}" ]; then note "no terminal: not asked (put the key in <home>/secrets/eodhd.token yourself, mode 600)"   # piped lines are never taken as a key
 else "$HERE/eodhdkey.sh" "$HV/datafeeder" "$HV/newsfeeder" || note "the EODHD key was not stored (above); the install goes on"; fi
 echo "-- Screener (S5, 8705)"
-if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token"; then :; else
+if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token" "$HV/screener/secrets/eventhub-publish.token"; then :; else
 must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
 run "$L/Screener/setup.sh" --home "$HV/screener"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" screener "$HV/screener/secrets/datafeeder.token" ""
 mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" screener "$HV/screener/secrets/newsfeeder.token" ""
+mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" screener-publish "$HV/screener/secrets/eventhub-publish.token" publish screener
 mark "$STEPS" screener; fi
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" eod_closed "as_of,symbols_with_bar,universe_size" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" idea_published "idea_id,horizon,strategy,asset_class,profile,url" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" idea_graded "idea_id,horizon_days,excess_bp,url" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" price_drop "price,prev_close,change_bp,level,quote_ts,list" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" ticker_status "symbol,status,reason" screener no
 echo "-- Registrar-Hub (S13, 8707; the Registrar checkout, plane hub)"
 if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token"; then :; else
 venv "$L/Registrar" "[test]"
@@ -234,6 +255,7 @@ run env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --
 runok env REGISTRAR_HOME="$HV/registrar-hub" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
 mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
 mark "$STEPS" registrar-hub; fi
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" thesis_updated "thesis_id,move,price,url" registrar no
 echo "-- Predictor (S14, 8708)"
 if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; else
 must "$L/Predictor/pyproject.toml"

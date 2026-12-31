@@ -229,17 +229,29 @@ L="$SRV/lib"
 must() { [ "$DRY" -eq 1 ] || [ -e "$1" ] || die "$1 is missing"; }
 phys_file() { local r; r="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null)" && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }; r="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" && printf '%s/%s\n' "$r" "$(basename "$1")" || printf '%s\n' "$1"; }
 mk_token() {
-  local cli="$1" home="$2" name="$3" file="$4" scopes="${5:-}" source="${6:-}" inst="${7:-}" a=()
+  local cli="$1" home="$2" name="$3" file="$4" scopes="${5:-}" source="${6:-}" inst="${7:-}"
   if [ -e "$file" ]; then note "token file $file already exists (kept)"; return 0; fi
   file="$(phys_file "$file")"
-  [ -n "$inst" ] && a+=(--instance "$inst")
-  [ -n "$scopes" ] && a+=(--scopes "$scopes")
-  [ -n "$source" ] && a+=(--source "$source")
   must "$cli"
-  echo "+ env FINNDAEMON_HOME=$HV $cli --home "$home" ${a[@]+"${a[@]}"} tokens create "$name" --ttl "$TTL" --file "$file" ${inst:+--instance "$inst"}"
+  echo "+ env FINNDAEMON_HOME=$HV $cli --home $home ${inst:+--instance $inst }tokens create $name ${scopes:+--scopes $scopes }${source:+--source $source }--ttl $TTL --file $file"
   [ "$DRY" -eq 1 ] && return 0
   mkdir -p "$(dirname "$file")" 2>/dev/null
-  env FINNDAEMON_HOME="$HV" "$cli" --home "$home" ${a[@]+"${a[@]}"} --ttl "$TTL" --file "$file" ${inst:+--instance "$inst"} 2>/dev/null || note "token create failed (above): create it yourself"
+  env FINNDAEMON_HOME="$HV" "$cli" --home "$home" ${inst:+--instance "$inst"} tokens create "$name" ${scopes:+--scopes "$scopes"} ${source:+--source "$source"} --ttl "$TTL" --file "$file" || note "token create failed (above): create it yourself"
+}
+ensure_kind() {   # ensure_kind CLI HOME NAME KEYS SOURCES [WATCH_FLAG]
+  local cli="$1" home="$2" name="$3" keys="$4" sources="$5" wf="${6:-no}"
+  local add_wf=() set_wf=(--no-watch-filtered)
+  if [ "$wf" = yes ]; then add_wf=(--watch-filtered); set_wf=(--watch-filtered); fi
+  must "$cli"
+  if [ "$DRY" -eq 1 ]; then
+    echo "+ $cli --home $home kinds add $name --keys $keys --sources $sources${add_wf:+ ${add_wf[*]}}   (or kinds set if present)"
+    return 0
+  fi
+  if "$cli" --home "$home" kinds list 2>/dev/null | awk '{print $1}' | grep -qxF "$name"; then
+    runok "$cli" --home "$home" kinds set "$name" --keys "$keys" --sources "$sources" "${set_wf[@]}" || note "could not update event kind $name (above)"
+  else
+    runok "$cli" --home "$home" kinds add "$name" --keys "$keys" --sources "$sources" ${add_wf[@]+"${add_wf[@]}"} || note "could not register event kind $name (above)"
+  fi
 }
 already() {
   local sf="$1" n="$2" cli="$3" port="${4:-}" f up="not running"; shift 4
@@ -273,12 +285,18 @@ if already "$STEPS" newsfeeder "$L/NewsFeeder/.venv/bin/newsfeeder" 8701 "$HV/ne
   mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" newsfeeder-publish "$HV/newsfeeder/secrets/eventhub-publish.token" publish newsfeeder
   mark "$STEPS" newsfeeder; fi
 echo "-- Screener (S5, 8705)"
-if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token"; then :; else
+if already "$STEPS" screener "$L/Screener/.venv/bin/screener" 8705 "$HV/screener/secrets/datafeeder.token" "$HV/screener/secrets/newsfeeder.token" "$HV/screener/secrets/eventhub-publish.token"; then :; else
   must "$L/Screener/install.sh"; run "$L/Screener/install.sh" --with-tests
   run "$L/Screener/setup.sh" --home "$HV/screener"
   mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" screener "$HV/screener/secrets/datafeeder.token" ""
   mk_token "$L/NewsFeeder/.venv/bin/newsfeeder" "$HV/newsfeeder" screener "$HV/screener/secrets/newsfeeder.token" ""
+  mk_token "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" screener-publish "$HV/screener/secrets/eventhub-publish.token" publish screener
   mark "$STEPS" screener; fi
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" eod_closed "as_of,symbols_with_bar,universe_size" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" idea_published "idea_id,horizon,strategy,asset_class,profile,url" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" idea_graded "idea_id,horizon_days,excess_bp,url" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" price_drop "price,prev_close,change_bp,level,quote_ts,list" screener no
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" ticker_status "symbol,status,reason" screener no
 echo "-- Registrar-Hub (S13, 8707; Registrar checkout, plane hub)"
 if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/registrar-hub/secrets/datafeeder.token"; then :; else
   must "$L/Registrar/pyproject.toml"
@@ -287,6 +305,7 @@ if already "$STEPS" registrar-hub "$L/Registrar/.venv/bin/registrar" 8707 "$HV/r
   runok env FINNDAEMON_HOME="$HV" "$L/Registrar/.venv/bin/registrar" --plane hub doctor || note "registrar --plane hub doctor reported problems (expected until the owner's numbers are set)"
   mk_token "$L/DataFeeder/.venv/bin/datafeeder" "$HV/datafeeder" registrar-hub "$HV/registrar-hub/secrets/datafeeder.token" ""
   mark "$STEPS" registrar-hub; fi
+ensure_kind "$L/EventHub/.venv/bin/eventhub" "$HV/eventhub" thesis_updated "thesis_id,move,price,url" registrar no
 echo "-- Predictor (S14, 8708)"
 if already "$STEPS" predictor "$L/Predictor/.venv/bin/predictor" 8708; then :; else
   must "$L/Predictor/pyproject.toml"

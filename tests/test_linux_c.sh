@@ -429,6 +429,15 @@ rc=$?
 check "dry run: deskhosts.sh NOT called" \
   '! grep -q "deskhosts" "$CALLS" 2>/dev/null'
 
+echo "# linux_c.sh: EventHub kind registration and dedicated Screener publish token (dry run)"
+fresh
+STUB_EXEC=1 inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
+rc=$?
+check "linux dry run: dedicated screener-publish token (source screener) planned" \
+  '[ $rc -eq 0 ] && grep -q "tokens create screener-publish --scopes publish --source screener --ttl 30d --file .*screener/secrets/eventhub-publish.token" "$T/out"'
+check "linux dry run: all 5 Screener kinds (source screener) and thesis_updated (source registrar) planned with exact keys" \
+  'grep -q "kinds add eod_closed --keys as_of,symbols_with_bar,universe_size --sources screener" "$T/out" && grep -q "kinds add idea_published --keys idea_id,horizon,strategy,asset_class,profile,url --sources screener" "$T/out" && grep -q "kinds add idea_graded --keys idea_id,horizon_days,excess_bp,url --sources screener" "$T/out" && grep -q "kinds add price_drop --keys price,prev_close,change_bp,level,quote_ts,list --sources screener" "$T/out" && grep -q "kinds add ticker_status --keys symbol,status,reason --sources screener" "$T/out" && grep -q "kinds add thesis_updated --keys thesis_id,move,price,url --sources registrar" "$T/out"'
+
 echo "# linux_c.sh: dry-run mutates nothing (no files created)"
 fresh
 STUB_EXEC=1 inst --mode C --yes --dry-run --backup-dir "$BK" --manifest "$MF"
