@@ -29,7 +29,7 @@ You must obtain and place these mode-`600` secret files yourself before running 
 | **EODHD API key** | `<datafeeder>/secrets/eodhd.token`, `<newsfeeder>/secrets/eodhd.token` | DataFeeder, NewsFeeder | Required for real daily bars (`COST`, `MSFT`, `NVDA`, `SPY`, `_VIX`) and ticker news. |
 | **CBOE access** | *(public adapter; no key)* | DataFeeder | May return HTTP `403` on some networks/WSL — disable `cboe` and use EODHD instead. |
 | **Optional market providers** | `<datafeeder>/secrets/{tiingo,alphavantage,finnhub}.token` | DataFeeder | Only if you enable those providers (e.g., ratings binding / earnings calendar fallback). |
-| **Model Host API key (LLM host / OpenAI-compat / Anthropic)** | `<desk>/secrets/model.analyst.key`, `<desk>/secrets/model.counsel.key` (or configured `credential_var`) | Desk (`analyst`, `counsel`) | Required for `desk run`. Set `host.*.ca_cert` when using an internal CA. |
+| **Model Host API key (OpenAI-compat / Anthropic)** | `<desk>/secrets/model.analyst.key`, `<desk>/secrets/model.counsel.key` (or configured `credential_var`) | Desk (`analyst`, `counsel`) | Required for `desk run`. Set `host.*.ca_cert` when using an internal CA. |
 | **PostgreSQL passwords / DSNs** | `<component>/secrets/pg*.dsn`, `db.env`, `release.env` | Registrar, Registrar-Hub, Screener, Desk | Entered at install (hidden prompts) or generated per DB role; never committed or printed. |
 
 ### 2. Installer-Generated / Regenerated at Install (Internal Service Tokens)
